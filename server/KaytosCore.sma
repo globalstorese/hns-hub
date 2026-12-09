@@ -1,0 +1,1146 @@
+/*
+ * KaytosCore - connects the HNS server to the KAYTOS database.
+ *
+ *  - Whitelist (invite only): unknown SteamIDs are kicked with their SteamID shown.
+ *  - Bans and in-game admins come from the database.
+ *  - Runs admin actions sent from the KAYTOS admin page (kick, slay, ban, map, reload).
+ *  - Writes the live server state and player list every 10 seconds.
+ *  - Logs in-game admin commands (kick, ban, slay, slap, map) to the history.
+ *  - Uploads every mix saved by HnsMatchParses (/parses) with all its rounds.
+ *
+ * Settings: addons/amxmodx/configs/kaytos.cfg
+ * Must be listed in plugins.ini ABOVE admincmd.amxx (so in-game commands can be logged).
+ */
+
+#pragma dynamic 65536
+
+#include <amxmodx>
+#include <amxmisc>
+#include <sqlx>
+#include <json>
+#include <reapi>
+#include <hns_matchsystem>
+#include "kaytos_schema.inc"
+
+#define PLUGIN  "KAYTOS Core"
+#define VERSION "1.0"
+#define AUTHOR  "KAYTOS"
+
+#define TASK_CHECK    71000
+#define TASK_LIVE     71100
+#define TASK_POLL     71101
+#define TASK_REFRESH  71102
+#define TASK_MAP      71103
+#define TASK_FLAGS    71104
+#define TASK_RETRY    71105
+
+#define LIVE_EVERY     10.0
+#define POLL_EVERY     3.0
+#define REFRESH_EVERY  60.0
+#define COMMAND_MAX_AGE 120   // seconds; older panel commands are skipped (except reload)
+
+#define STEAM_LEN 35
+#define FILE_LEN  48
+
+// Every flag a-y (everything except "z" = user): having any of these counts as an admin.
+#define KT_ADMIN_ANY (((1 << 26) - 1) & ~ADMIN_USER)
+
+new g_pHost, g_pUser, g_pPass, g_pDb, g_pWhitelist;
+
+new Handle:g_hTuple = Empty_Handle;
+new bool:g_bDb;
+
+// Lists used when players join. Loaded from the database, cached to a file.
+new Trie:g_tWhite;
+new Trie:g_tAdmins;
+new Trie:g_tBanExp;
+new Trie:g_tBanReason;
+new bool:g_bListsLoaded;
+new g_szCacheFile[160];
+
+// Refresh in progress: new lists are filled here, then swapped in.
+new Trie:g_tNewWhite, Trie:g_tNewAdmins, Trie:g_tNewBanExp, Trie:g_tNewBanReason;
+new g_iRefreshLeft;
+new bool:g_bRefreshFailed;
+new bool:g_bRefreshAgain;
+
+new bool:g_bPolling;
+new g_szNextMap[64];
+
+// Mix progress for the live card.
+new g_iMixRound;
+new bool:g_bRoundOpen;
+
+// Mix upload queue.
+new Array:g_aUploads;
+new bool:g_bUploading;
+new JSON:g_jUp = Invalid_JSON;
+new g_szUpFile[FILE_LEN];
+new g_iUpMatch;
+new g_iUpLeft;
+new bool:g_bUpFailed;
+new g_szParsesDir[128];
+new g_szUploadedFile[160];
+
+public plugin_init() {
+	register_plugin(PLUGIN, VERSION, AUTHOR);
+
+	g_pHost = create_cvar("kt_sql_host", "", FCVAR_PROTECTED, "Database host (host or host:port)");
+	g_pUser = create_cvar("kt_sql_user", "", FCVAR_PROTECTED, "Database user");
+	g_pPass = create_cvar("kt_sql_pass", "", FCVAR_PROTECTED, "Database password");
+	g_pDb = create_cvar("kt_sql_db", "", FCVAR_PROTECTED, "Database name");
+	g_pWhitelist = create_cvar("kt_whitelist", "1", FCVAR_NONE, "1: only whitelisted players and admins may join", true, 0.0, true, 1.0);
+
+	// In-game admin commands: logged to history before admincmd.amxx handles them.
+	register_concmd("amx_kick", "hookAdminCmd");
+	register_concmd("amx_ban", "hookAdminCmd");
+	register_concmd("amx_banip", "hookAdminCmd");
+	register_concmd("amx_slay", "hookAdminCmd");
+	register_concmd("amx_slap", "hookAdminCmd");
+	register_concmd("amx_map", "hookAdminCmd");
+
+	register_srvcmd("kt_status", "cmdStatus");
+	register_srvcmd("kt_reload", "cmdReload");
+
+	g_tWhite = TrieCreate();
+	g_tAdmins = TrieCreate();
+	g_tBanExp = TrieCreate();
+	g_tBanReason = TrieCreate();
+
+	g_aUploads = ArrayCreate(FILE_LEN);
+
+	new szData[128];
+	get_datadir(szData, charsmax(szData));
+	formatex(g_szCacheFile, charsmax(g_szCacheFile), "%s/kaytos_cache.txt", szData);
+	formatex(g_szParsesDir, charsmax(g_szParsesDir), "%s/hns_parses", szData);
+	formatex(g_szUploadedFile, charsmax(g_szUploadedFile), "%s/kaytos_uploaded.txt", szData);
+
+	// Use the last known lists right away, so the whitelist works from the first second.
+	load_cache();
+}
+
+public plugin_cfg() {
+	new szCfg[128];
+	get_configsdir(szCfg, charsmax(szCfg));
+	server_cmd("exec %s/kaytos.cfg", szCfg);
+	server_exec();
+	set_task(1.0, "taskDbStart");
+}
+
+public plugin_end() {
+	if (g_hTuple != Empty_Handle) {
+		SQL_FreeHandle(g_hTuple);
+	}
+	if (g_jUp != Invalid_JSON) {
+		json_free(g_jUp);
+	}
+}
+
+/* ------------------------------------------------------------------ */
+/* Database start                                                      */
+/* ------------------------------------------------------------------ */
+
+public taskDbStart() {
+	new szHost[64], szUser[64], szPass[64], szDb[64];
+	get_pcvar_string(g_pHost, szHost, charsmax(szHost));
+	get_pcvar_string(g_pUser, szUser, charsmax(szUser));
+	get_pcvar_string(g_pPass, szPass, charsmax(szPass));
+	get_pcvar_string(g_pDb, szDb, charsmax(szDb));
+
+	if (!szHost[0] || !szUser[0] || !szDb[0]) {
+		log_amx("Database is not set in configs/kaytos.cfg - running from the cached lists only.");
+		return;
+	}
+
+	g_hTuple = SQL_MakeDbTuple(szHost, szUser, szPass, szDb, 10);
+	SQL_SetCharset(g_hTuple, "utf8mb4");
+	g_bDb = true;
+
+	// Create the tables if they do not exist yet (queries run in order).
+	for (new i = 0; i < sizeof(KT_SCHEMA); i++) {
+		SQL_ThreadQuery(g_hTuple, "qhSchema", KT_SCHEMA[i]);
+	}
+
+	refresh_lists();
+	sync_maps();
+	queue_unsent_mixes();
+
+	set_task(LIVE_EVERY, "taskLive", TASK_LIVE, .flags = "b");
+	set_task(POLL_EVERY, "taskPoll", TASK_POLL, .flags = "b");
+	set_task(REFRESH_EVERY, "taskRefresh", TASK_REFRESH, .flags = "b");
+	set_task(2.0, "taskLive");
+}
+
+public qhSchema(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime) {
+	if (failstate != TQUERY_SUCCESS) {
+		log_amx("Could not create a table: %s", error);
+	}
+}
+
+public qhIgnore(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime) {
+	if (failstate != TQUERY_SUCCESS) {
+		log_amx("Database error: %s", error);
+	}
+}
+
+/* ------------------------------------------------------------------ */
+/* Whitelist, admins and bans                                          */
+/* ------------------------------------------------------------------ */
+
+public taskRefresh() {
+	refresh_lists();
+}
+
+refresh_lists() {
+	if (!g_bDb) {
+		return;
+	}
+	if (g_iRefreshLeft > 0) {
+		g_bRefreshAgain = true;
+		return;
+	}
+
+	g_tNewWhite = TrieCreate();
+	g_tNewAdmins = TrieCreate();
+	g_tNewBanExp = TrieCreate();
+	g_tNewBanReason = TrieCreate();
+	g_iRefreshLeft = 3;
+	g_bRefreshFailed = false;
+
+	new data[1];
+	data[0] = 1;
+	SQL_ThreadQuery(g_hTuple, "qhList", "SELECT steamid FROM kt_whitelist", data, sizeof(data));
+	data[0] = 2;
+	SQL_ThreadQuery(g_hTuple, "qhList", "SELECT steamid, flags FROM kt_admins", data, sizeof(data));
+	data[0] = 3;
+	SQL_ThreadQuery(g_hTuple, "qhList", "SELECT steamid, expires, reason FROM kt_bans WHERE active = 1 AND (expires = 0 OR expires > UNIX_TIMESTAMP())", data, sizeof(data));
+}
+
+public qhList(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime) {
+	if (failstate != TQUERY_SUCCESS) {
+		log_amx("Could not load lists: %s", error);
+		g_bRefreshFailed = true;
+	} else {
+		new szSteam[STEAM_LEN], szText[130];
+		while (SQL_MoreResults(query)) {
+			SQL_ReadResult(query, 0, szSteam, charsmax(szSteam));
+			switch (data[0]) {
+				case 1: TrieSetCell(g_tNewWhite, szSteam, 1);
+				case 2: {
+					SQL_ReadResult(query, 1, szText, charsmax(szText));
+					TrieSetString(g_tNewAdmins, szSteam, szText);
+				}
+				case 3: {
+					TrieSetCell(g_tNewBanExp, szSteam, SQL_ReadResult(query, 1));
+					SQL_ReadResult(query, 2, szText, charsmax(szText));
+					TrieSetString(g_tNewBanReason, szSteam, szText);
+				}
+			}
+			SQL_NextRow(query);
+		}
+	}
+
+	if (--g_iRefreshLeft > 0) {
+		return;
+	}
+
+	if (g_bRefreshFailed) {
+		TrieDestroy(g_tNewWhite);
+		TrieDestroy(g_tNewAdmins);
+		TrieDestroy(g_tNewBanExp);
+		TrieDestroy(g_tNewBanReason);
+	} else {
+		TrieDestroy(g_tWhite);
+		TrieDestroy(g_tAdmins);
+		TrieDestroy(g_tBanExp);
+		TrieDestroy(g_tBanReason);
+		g_tWhite = g_tNewWhite;
+		g_tAdmins = g_tNewAdmins;
+		g_tBanExp = g_tNewBanExp;
+		g_tBanReason = g_tNewBanReason;
+		g_bListsLoaded = true;
+		save_cache();
+		set_task(0.5, "taskApplyAllFlags", TASK_FLAGS);
+		check_online_bans();
+	}
+
+	if (g_bRefreshAgain) {
+		g_bRefreshAgain = false;
+		refresh_lists();
+	}
+}
+
+save_cache() {
+	new f = fopen(g_szCacheFile, "wt");
+	if (!f) {
+		return;
+	}
+	new TrieIter:it, szKey[STEAM_LEN], szText[130], iExp;
+
+	it = TrieIterCreate(g_tWhite);
+	while (!TrieIterEnded(it)) {
+		TrieIterGetKey(it, szKey, charsmax(szKey));
+		fprintf(f, "w %s^n", szKey);
+		TrieIterNext(it);
+	}
+	TrieIterDestroy(it);
+
+	it = TrieIterCreate(g_tAdmins);
+	while (!TrieIterEnded(it)) {
+		TrieIterGetKey(it, szKey, charsmax(szKey));
+		TrieIterGetString(it, szText, charsmax(szText));
+		fprintf(f, "a %s %s^n", szKey, szText);
+		TrieIterNext(it);
+	}
+	TrieIterDestroy(it);
+
+	it = TrieIterCreate(g_tBanExp);
+	while (!TrieIterEnded(it)) {
+		TrieIterGetKey(it, szKey, charsmax(szKey));
+		TrieIterGetCell(it, iExp);
+		szText[0] = EOS;
+		TrieGetString(g_tBanReason, szKey, szText, charsmax(szText));
+		fprintf(f, "b %s %d %s^n", szKey, iExp, szText);
+		TrieIterNext(it);
+	}
+	TrieIterDestroy(it);
+
+	fclose(f);
+}
+
+load_cache() {
+	new f = fopen(g_szCacheFile, "rt");
+	if (!f) {
+		return;
+	}
+	new szLine[256], szType[4], szSteam[STEAM_LEN], szRest[200], szExp[16];
+	while (fgets(f, szLine, charsmax(szLine))) {
+		trim(szLine);
+		if (!szLine[0]) continue;
+		strtok2(szLine, szType, charsmax(szType), szRest, charsmax(szRest), ' ');
+		strtok2(szRest, szSteam, charsmax(szSteam), szRest, charsmax(szRest), ' ');
+		switch (szType[0]) {
+			case 'w': TrieSetCell(g_tWhite, szSteam, 1);
+			case 'a': TrieSetString(g_tAdmins, szSteam, szRest);
+			case 'b': {
+				strtok2(szRest, szExp, charsmax(szExp), szRest, charsmax(szRest), ' ');
+				TrieSetCell(g_tBanExp, szSteam, str_to_num(szExp));
+				TrieSetString(g_tBanReason, szSteam, szRest);
+			}
+		}
+	}
+	fclose(f);
+	g_bListsLoaded = true;
+}
+
+public client_authorized(id) {
+	if (is_user_bot(id) || is_user_hltv(id)) {
+		return;
+	}
+	// Short delay so admin.amxx has given users.ini admins their flags first.
+	remove_task(TASK_CHECK + id);
+	set_task(0.3, "taskCheckPlayer", TASK_CHECK + id);
+}
+
+public taskCheckPlayer(taskid) {
+	new id = taskid - TASK_CHECK;
+	if (!is_user_connected(id) && !is_user_connecting(id)) {
+		return;
+	}
+
+	new szSteam[STEAM_LEN];
+	get_user_authid(id, szSteam, charsmax(szSteam));
+
+	if (is_banned(szSteam)) {
+		new szReason[130], szMsg[192];
+		TrieGetString(g_tBanReason, szSteam, szReason, charsmax(szReason));
+		formatex(szMsg, charsmax(szMsg), "You are banned from this server%s%s", szReason[0] ? ": " : "", szReason);
+		kick_player(id, szMsg);
+		return;
+	}
+
+	apply_db_flags(id);
+
+	if (get_pcvar_num(g_pWhitelist) && g_bListsLoaded
+		&& !TrieKeyExists(g_tWhite, szSteam)
+		&& !TrieKeyExists(g_tAdmins, szSteam)
+		&& !(get_user_flags(id) & KT_ADMIN_ANY)) {
+		new szMsg[160];
+		formatex(szMsg, charsmax(szMsg), "This server is invite only. Ask an admin to add your SteamID: %s", szSteam);
+		kick_player(id, szMsg);
+	}
+}
+
+bool:is_banned(const szSteam[]) {
+	new iExp;
+	if (!TrieGetCell(g_tBanExp, szSteam, iExp)) {
+		return false;
+	}
+	return iExp == 0 || iExp > get_systime();
+}
+
+check_online_bans() {
+	new szSteam[STEAM_LEN];
+	for (new id = 1; id <= MaxClients; id++) {
+		if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id)) continue;
+		get_user_authid(id, szSteam, charsmax(szSteam));
+		if (is_banned(szSteam)) {
+			new szReason[130], szMsg[192];
+			TrieGetString(g_tBanReason, szSteam, szReason, charsmax(szReason));
+			formatex(szMsg, charsmax(szMsg), "You are banned from this server%s%s", szReason[0] ? ": " : "", szReason);
+			kick_player(id, szMsg);
+		}
+	}
+}
+
+apply_db_flags(id) {
+	new szSteam[STEAM_LEN], szFlags[32];
+	get_user_authid(id, szSteam, charsmax(szSteam));
+	if (TrieGetString(g_tAdmins, szSteam, szFlags, charsmax(szFlags)) && szFlags[0]) {
+		set_user_flags(id, read_flags(szFlags));
+		remove_user_flags(id, ADMIN_USER);
+	}
+}
+
+public taskApplyAllFlags() {
+	for (new id = 1; id <= MaxClients; id++) {
+		if (is_user_connected(id) && !is_user_bot(id) && !is_user_hltv(id)) {
+			apply_db_flags(id);
+		}
+	}
+}
+
+/* ------------------------------------------------------------------ */
+/* Players and live state                                              */
+/* ------------------------------------------------------------------ */
+
+public client_putinserver(id) {
+	if (!g_bDb || is_user_bot(id) || is_user_hltv(id)) {
+		return;
+	}
+	new szSteam[STEAM_LEN], szName[MAX_NAME_LENGTH], szE[2][80], szQ[400];
+	get_user_authid(id, szSteam, charsmax(szSteam));
+	get_user_name(id, szName, charsmax(szName));
+	if (!valid_steam(szSteam)) {
+		return;
+	}
+	sql_escape(szSteam, szE[0], charsmax(szE[]));
+	sql_escape(szName, szE[1], charsmax(szE[]));
+	new t = get_systime();
+	formatex(szQ, charsmax(szQ),
+		"INSERT INTO kt_players (steamid, name, first_seen, last_seen) VALUES ('%s', '%s', %d, %d) ON DUPLICATE KEY UPDATE name = VALUES(name), last_seen = VALUES(last_seen)",
+		szE[0], szE[1], t, t);
+	SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+}
+
+public client_disconnected(id) {
+	remove_task(TASK_CHECK + id);
+	if (!g_bDb || is_user_bot(id) || is_user_hltv(id)) {
+		return;
+	}
+	new szSteam[STEAM_LEN], szE[80], szQ[200];
+	get_user_authid(id, szSteam, charsmax(szSteam));
+	if (!valid_steam(szSteam)) {
+		return;
+	}
+	sql_escape(szSteam, szE, charsmax(szE));
+	formatex(szQ, charsmax(szQ), "UPDATE kt_players SET last_seen = %d WHERE steamid = '%s'", get_systime(), szE);
+	SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+}
+
+public hns_match_started() {
+	g_iMixRound = 1;
+	g_bRoundOpen = false;
+}
+
+public hns_round_start() {
+	if (hns_get_mode() == MODE_MIX && hns_get_state() == STATE_ENABLED) {
+		g_bRoundOpen = true;
+	}
+}
+
+public hns_match_reset_round() {
+	g_bRoundOpen = false;
+}
+
+public hns_round_end() {
+	if (g_bRoundOpen && hns_get_mode() == MODE_MIX && hns_get_state() == STATE_ENABLED) {
+		g_iMixRound++;
+	}
+	g_bRoundOpen = false;
+}
+
+public hns_match_finished() {
+	g_iMixRound = 0;
+}
+
+public hns_match_canceled() {
+	g_iMixRound = 0;
+}
+
+public taskLive() {
+	if (!g_bDb) {
+		return;
+	}
+	new t = get_systime();
+	new szHost[64], szMap[64], szE[2][140];
+	static szQ[8192];
+
+	get_cvar_string("hostname", szHost, charsmax(szHost));
+	get_mapname(szMap, charsmax(szMap));
+	sql_escape(szHost, szE[0], charsmax(szE[]));
+	sql_escape(szMap, szE[1], charsmax(szE[]));
+
+	new bool:bMix = hns_get_mode() == MODE_MIX && hns_get_status() == MATCH_STARTED;
+	new MATCH_RULES:rules = hns_get_rules();
+	new iRounds = (bMix && rules == RULES_MR) ? get_cvar_num("hns_rounds") * 2 : 0;
+
+	formatex(szQ, charsmax(szQ),
+		"REPLACE INTO kt_live (id, updated, hostname, map, players, max_players, mix_active, mix_round, mix_rounds, rules, score_a, score_b) VALUES (1, %d, '%s', '%s', %d, %d, %d, %d, %d, %d, %.1f, %.1f)",
+		t, szE[0], szE[1], get_playersnum(), MaxClients, bMix ? 1 : 0, bMix ? max(g_iMixRound, 1) : 0, iRounds, _:rules,
+		bMix ? hns_get_score_a() : 0.0, bMix ? hns_get_score_b() : 0.0);
+	SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+
+	// Current players: write fresh rows, then drop rows that were not refreshed.
+	new HNS_TEAM:ttTeam = hns_get_is_team_tt();
+	new iLen = formatex(szQ, charsmax(szQ), "REPLACE INTO kt_live_players (steamid, userid, name, team, updated) VALUES ");
+	new iRows;
+	new szSteam[STEAM_LEN], szName[MAX_NAME_LENGTH], szES[80], szEN[140];
+	for (new id = 1; id <= MaxClients; id++) {
+		if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id)) continue;
+		get_user_authid(id, szSteam, charsmax(szSteam));
+		if (!valid_steam(szSteam)) continue;
+		get_user_name(id, szName, charsmax(szName));
+		sql_escape(szSteam, szES, charsmax(szES));
+		sql_escape(szName, szEN, charsmax(szEN));
+
+		new TeamName:side = TeamName:get_member(id, m_iTeam);
+		new team = 0;
+		if (side == TEAM_TERRORIST) team = (ttTeam == HNS_TEAM_A) ? 1 : 2;
+		else if (side == TEAM_CT) team = (ttTeam == HNS_TEAM_A) ? 2 : 1;
+
+		iLen += formatex(szQ[iLen], charsmax(szQ) - iLen, "%s('%s', %d, '%s', %d, %d)", iRows ? ", " : "", szES, get_user_userid(id), szEN, team, t);
+		iRows++;
+	}
+	if (iRows) {
+		SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+	}
+	formatex(szQ, charsmax(szQ), "DELETE FROM kt_live_players WHERE updated < %d", t);
+	SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+}
+
+// Maps the admin page may switch to: everything in hns-maps.ini.
+sync_maps() {
+	new szFile[160];
+	get_configsdir(szFile, charsmax(szFile));
+	add(szFile, charsmax(szFile), "/mixsystem/hns-maps.ini");
+	new f = fopen(szFile, "rt");
+	if (!f) {
+		return;
+	}
+	static szQ[8192];
+	new iLen = formatex(szQ, charsmax(szQ), "INSERT IGNORE INTO kt_maps (name, category) VALUES ");
+	new iRows;
+	new szLine[160], szMap[64], szCat[32], szE[2][140];
+	while (fgets(f, szLine, charsmax(szLine))) {
+		trim(szLine);
+		if (!szLine[0] || szLine[0] == ';' || szLine[0] == '/') continue;
+		if (szLine[0] == '[') {
+			copyc(szCat, charsmax(szCat), szLine[1], ']');
+			continue;
+		}
+		parse(szLine, szMap, charsmax(szMap));
+		if (!szMap[0] || !is_map_valid(szMap)) continue;
+		sql_escape(szMap, szE[0], charsmax(szE[]));
+		sql_escape(szCat, szE[1], charsmax(szE[]));
+		if (iLen > charsmax(szQ) - 300) break;
+		iLen += formatex(szQ[iLen], charsmax(szQ) - iLen, "%s('%s', '%s')", iRows ? ", " : "", szE[0], szE[1]);
+		iRows++;
+	}
+	fclose(f);
+
+	SQL_ThreadQuery(g_hTuple, "qhIgnore", "DELETE FROM kt_maps");
+	if (iRows) {
+		SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+	}
+}
+
+/* ------------------------------------------------------------------ */
+/* Commands from the admin page                                        */
+/* ------------------------------------------------------------------ */
+
+public taskPoll() {
+	if (!g_bDb || g_bPolling) {
+		return;
+	}
+	g_bPolling = true;
+	SQL_ThreadQuery(g_hTuple, "qhCommands",
+		"SELECT id, action, steamid, arg, admin, created FROM kt_commands WHERE status = 'pending' ORDER BY id LIMIT 10");
+}
+
+public qhCommands(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime) {
+	g_bPolling = false;
+	if (failstate != TQUERY_SUCCESS) {
+		log_amx("Could not read panel commands: %s", error);
+		return;
+	}
+
+	new szAction[20], szSteam[STEAM_LEN], szArg[130], szAdmin[70], szResult[128], szStatus[12], szE[2][260], szQ[600];
+	new t = get_systime();
+	new bool:bReload;
+
+	while (SQL_MoreResults(query)) {
+		new iId = SQL_ReadResult(query, 0);
+		SQL_ReadResult(query, 1, szAction, charsmax(szAction));
+		SQL_ReadResult(query, 2, szSteam, charsmax(szSteam));
+		SQL_ReadResult(query, 3, szArg, charsmax(szArg));
+		SQL_ReadResult(query, 4, szAdmin, charsmax(szAdmin));
+		new iCreated = SQL_ReadResult(query, 5);
+
+		if (equal(szAction, "reload") || equal(szAction, "ban") || equal(szAction, "unban")) {
+			bReload = true;
+		}
+
+		if (!equal(szAction, "reload") && iCreated < t - COMMAND_MAX_AGE) {
+			copy(szStatus, charsmax(szStatus), "expired");
+			copy(szResult, charsmax(szResult), "Too old - the server was not reachable in time");
+		} else {
+			run_command(szAction, szSteam, szArg, szAdmin, szStatus, charsmax(szStatus), szResult, charsmax(szResult));
+		}
+
+		sql_escape(szStatus, szE[0], charsmax(szE[]));
+		sql_escape(szResult, szE[1], charsmax(szE[]));
+		formatex(szQ, charsmax(szQ), "UPDATE kt_commands SET status = '%s', result = '%s', done_at = %d WHERE id = %d", szE[0], szE[1], t, iId);
+		SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+
+		SQL_NextRow(query);
+	}
+
+	if (bReload) {
+		refresh_lists();
+		server_cmd("amx_reloadadmins");
+	}
+}
+
+run_command(const szAction[], const szSteam[], const szArg[], const szAdmin[], szStatus[], iStatusLen, szResult[], iResultLen) {
+	copy(szStatus, iStatusLen, "done");
+	new id = find_by_steam(szSteam);
+
+	if (equal(szAction, "kick")) {
+		if (!id) {
+			copy(szStatus, iStatusLen, "failed");
+			copy(szResult, iResultLen, "Player is not on the server");
+			return;
+		}
+		chat_all("^3%n^1 was kicked by ^3%s^1.", id, szAdmin);
+		kick_player(id, szArg[0] ? szArg : "Kicked by an admin");
+		copy(szResult, iResultLen, "Kicked");
+	} else if (equal(szAction, "slay")) {
+		if (!id || !is_user_alive(id)) {
+			copy(szStatus, iStatusLen, "failed");
+			copy(szResult, iResultLen, id ? "Player is not alive" : "Player is not on the server");
+			return;
+		}
+		user_kill(id, 1);
+		chat_all("^3%n^1 was slain by ^3%s^1.", id, szAdmin);
+		copy(szResult, iResultLen, "Slain");
+	} else if (equal(szAction, "ban")) {
+		if (id) {
+			new szMsg[192];
+			formatex(szMsg, charsmax(szMsg), "You are banned from this server%s%s", szArg[0] ? ": " : "", szArg);
+			chat_all("^3%n^1 was banned by ^3%s^1.", id, szAdmin);
+			kick_player(id, szMsg);
+			copy(szResult, iResultLen, "Banned and kicked");
+		} else {
+			copy(szResult, iResultLen, "Banned (player was not on the server)");
+		}
+		// Ban list reloads right after this.
+		TrieSetCell(g_tBanExp, szSteam, 0);
+	} else if (equal(szAction, "unban")) {
+		if (valid_steam(szSteam)) {
+			server_cmd("removeid %s", szSteam);
+			server_cmd("writeid");
+		}
+		TrieDeleteKey(g_tBanExp, szSteam);
+		copy(szResult, iResultLen, "Unbanned");
+	} else if (equal(szAction, "map")) {
+		if (!is_map_valid(szArg)) {
+			copy(szStatus, iStatusLen, "failed");
+			copy(szResult, iResultLen, "Map file not found on the server");
+			return;
+		}
+		copy(g_szNextMap, charsmax(g_szNextMap), szArg);
+		chat_all("Changing map to ^3%s^1 in 3 seconds (^3%s^1).", szArg, szAdmin);
+		remove_task(TASK_MAP);
+		set_task(3.0, "taskChangeMap", TASK_MAP);
+		copy(szResult, iResultLen, "Changing map");
+	} else if (equal(szAction, "reload")) {
+		copy(szResult, iResultLen, "Lists reloaded");
+	} else {
+		copy(szStatus, iStatusLen, "failed");
+		copy(szResult, iResultLen, "Unknown action");
+	}
+}
+
+public taskChangeMap() {
+	if (g_szNextMap[0] && is_map_valid(g_szNextMap)) {
+		server_cmd("changelevel %s", g_szNextMap);
+	}
+}
+
+/* ------------------------------------------------------------------ */
+/* In-game admin commands -> history                                   */
+/* ------------------------------------------------------------------ */
+
+public hookAdminCmd(id) {
+	if (!g_bDb) {
+		return PLUGIN_CONTINUE;
+	}
+	if (id && !(get_user_flags(id) & KT_ADMIN_ANY)) {
+		return PLUGIN_CONTINUE; // not an admin: admincmd refuses it anyway
+	}
+
+	new szCmd[32], szTarget[64], szArg2[64];
+	read_argv(0, szCmd, charsmax(szCmd));
+	read_argv(1, szTarget, charsmax(szTarget));
+	read_argv(2, szArg2, charsmax(szArg2));
+	if (!szTarget[0]) {
+		return PLUGIN_CONTINUE;
+	}
+
+	new szAdmin[MAX_NAME_LENGTH];
+	if (id) get_user_name(id, szAdmin, charsmax(szAdmin));
+	else copy(szAdmin, charsmax(szAdmin), "Server console");
+
+	new szAction[16], szDetails[200], szTSteam[STEAM_LEN], szTName[MAX_NAME_LENGTH];
+
+	if (equal(szCmd, "amx_map")) {
+		copy(szAction, charsmax(szAction), "map");
+		copy(szDetails, charsmax(szDetails), szTarget);
+		log_action(szAdmin, szAction, "", "", szDetails);
+		return PLUGIN_CONTINUE;
+	}
+
+	new target = find_target(szTarget);
+	if (!target) {
+		return PLUGIN_CONTINUE;
+	}
+	get_user_authid(target, szTSteam, charsmax(szTSteam));
+	get_user_name(target, szTName, charsmax(szTName));
+
+	if (equal(szCmd, "amx_kick")) {
+		copy(szAction, charsmax(szAction), "kick");
+		join_args(2, szDetails, charsmax(szDetails));
+	} else if (equal(szCmd, "amx_ban") || equal(szCmd, "amx_banip")) {
+		copy(szAction, charsmax(szAction), "ban");
+		new iMinutes = str_to_num(szArg2);
+		new szReason[128];
+		join_args(3, szReason, charsmax(szReason));
+		formatex(szDetails, charsmax(szDetails), "%s: %s", iMinutes ? fmt("%d min", iMinutes) : "Permanent", szReason[0] ? szReason : "No reason");
+		mirror_ban(szTSteam, szTName, szReason, szAdmin, iMinutes);
+	} else if (equal(szCmd, "amx_slay")) {
+		copy(szAction, charsmax(szAction), "slay");
+	} else if (equal(szCmd, "amx_slap")) {
+		copy(szAction, charsmax(szAction), "slap");
+		copy(szDetails, charsmax(szDetails), szArg2[0] ? fmt("%s damage", szArg2) : "");
+	} else {
+		return PLUGIN_CONTINUE;
+	}
+
+	log_action(szAdmin, szAction, szTSteam, szTName, szDetails);
+	return PLUGIN_CONTINUE;
+}
+
+// A ban done in-game also goes into the database, so it shows in the panel and can be lifted there.
+mirror_ban(const szSteam[], const szName[], const szReason[], const szAdmin[], iMinutes) {
+	if (!valid_steam(szSteam)) {
+		return;
+	}
+	new szE[4][160], szQ[700];
+	sql_escape(szSteam, szE[0], charsmax(szE[]));
+	sql_escape(szName, szE[1], charsmax(szE[]));
+	sql_escape(szReason, szE[2], charsmax(szE[]));
+	sql_escape(szAdmin, szE[3], charsmax(szE[]));
+	new t = get_systime();
+	formatex(szQ, charsmax(szQ),
+		"INSERT INTO kt_bans (steamid, name, reason, admin, created, expires, active) VALUES ('%s', '%s', '%s', '%s', %d, %d, 1)",
+		szE[0], szE[1], szE[2], szE[3], t, iMinutes > 0 ? t + iMinutes * 60 : 0);
+	SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+	set_task(2.0, "taskRefresh");
+}
+
+log_action(const szAdmin[], const szAction[], const szTargetId[], const szTargetName[], const szDetails[]) {
+	new szE[5][420], szQ[2200];
+	sql_escape(szAdmin, szE[0], 140);
+	sql_escape(szAction, szE[1], 60);
+	sql_escape(szTargetId, szE[2], 80);
+	sql_escape(szTargetName, szE[3], 140);
+	sql_escape(szDetails, szE[4], charsmax(szE[]));
+	formatex(szQ, charsmax(szQ),
+		"INSERT INTO kt_actions (at, source, admin, action, target_id, target_name, details) VALUES (%d, 'game', '%s', '%s', '%s', '%s', '%s')",
+		get_systime(), szE[0], szE[1], szE[2], szE[3], szE[4]);
+	SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+}
+
+/* ------------------------------------------------------------------ */
+/* Mix upload                                                          */
+/* ------------------------------------------------------------------ */
+
+public hns_parses_saved(const szFile[]) {
+	queue_upload(szFile);
+}
+
+queue_unsent_mixes() {
+	new szName[FILE_LEN];
+	new szFiles[64][FILE_LEN], iCount;
+	new iDir = open_dir(g_szParsesDir, szName, charsmax(szName));
+	if (!iDir) {
+		return;
+	}
+	do {
+		new iLen = strlen(szName);
+		if (iLen > 11 && equal(szName, "match_", 6) && equal(szName[iLen - 5], ".json") && iCount < sizeof(szFiles)) {
+			if (!was_uploaded(szName)) {
+				copy(szFiles[iCount++], FILE_LEN - 1, szName);
+			}
+		}
+	} while (next_file(iDir, szName, charsmax(szName)));
+	close_dir(iDir);
+
+	SortStrings(szFiles, iCount, Sort_Ascending);
+	for (new i = 0; i < iCount; i++) {
+		queue_upload(szFiles[i]);
+	}
+}
+
+bool:was_uploaded(const szName[]) {
+	new f = fopen(g_szUploadedFile, "rt");
+	if (!f) {
+		return false;
+	}
+	new szLine[FILE_LEN + 4];
+	new bool:bFound;
+	while (fgets(f, szLine, charsmax(szLine))) {
+		trim(szLine);
+		if (equal(szLine, szName)) {
+			bFound = true;
+			break;
+		}
+	}
+	fclose(f);
+	return bFound;
+}
+
+mark_uploaded(const szName[]) {
+	new f = fopen(g_szUploadedFile, "at");
+	if (f) {
+		fprintf(f, "%s^n", szName);
+		fclose(f);
+	}
+}
+
+queue_upload(const szFile[]) {
+	if (!g_bDb) {
+		return;
+	}
+	ArrayPushString(g_aUploads, szFile);
+	if (!g_bUploading) {
+		start_next_upload();
+	}
+}
+
+start_next_upload() {
+	if (g_jUp != Invalid_JSON) {
+		json_free(g_jUp);
+	}
+	g_bUploading = false;
+
+	while (ArraySize(g_aUploads) > 0) {
+		ArrayGetString(g_aUploads, 0, g_szUpFile, charsmax(g_szUpFile));
+		ArrayDeleteItem(g_aUploads, 0);
+
+		new szPath[192];
+		formatex(szPath, charsmax(szPath), "%s/%s", g_szParsesDir, g_szUpFile);
+		g_jUp = json_parse(szPath, true);
+		if (g_jUp == Invalid_JSON) {
+			log_amx("Skipping unreadable mix file %s", g_szUpFile);
+			mark_uploaded(g_szUpFile);
+			continue;
+		}
+
+		new szMap[64], szResult[16], szE[3][140], szQ[700];
+		json_object_get_string(g_jUp, "map", szMap, charsmax(szMap));
+		json_object_get_string(g_jUp, "result", szResult, charsmax(szResult));
+		new iStart = json_object_get_number(g_jUp, "start");
+		if (!iStart) iStart = str_to_num(g_szUpFile[6]); // match_<time>.json
+		new JSON:jRounds = json_object_get_value(g_jUp, "rounds");
+		new iRounds = json_array_get_count(jRounds);
+		json_free(jRounds);
+
+		sql_escape(g_szUpFile, szE[0], charsmax(szE[]));
+		sql_escape(szMap, szE[1], charsmax(szE[]));
+		sql_escape(szResult, szE[2], charsmax(szE[]));
+		formatex(szQ, charsmax(szQ),
+			"INSERT IGNORE INTO kt_matches (file, started, map, rules, result, winner, score_a, score_b, rounds) VALUES ('%s', %d, '%s', %d, '%s', %d, %.2f, %.2f, %d)",
+			szE[0], iStart, szE[1], json_object_get_number(g_jUp, "rules"), szE[2],
+			json_object_get_number(g_jUp, "winner"), json_object_get_real(g_jUp, "a"), json_object_get_real(g_jUp, "b"), iRounds);
+
+		g_bUploading = true;
+		SQL_ThreadQuery(g_hTuple, "qhUploadMatch", szQ);
+		return;
+	}
+}
+
+public qhUploadMatch(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime) {
+	if (failstate != TQUERY_SUCCESS) {
+		log_amx("Could not upload mix %s: %s (will retry in 5 minutes)", g_szUpFile, error);
+		retry_upload_later();
+		return;
+	}
+	if (SQL_AffectedRows(query) == 0) {
+		// Already in the database.
+		mark_uploaded(g_szUpFile);
+		start_next_upload();
+		return;
+	}
+	g_iUpMatch = SQL_GetInsertId(query);
+	g_bUpFailed = false;
+	g_iUpLeft = 0;
+	send_match_rows();
+	if (g_iUpLeft == 0) {
+		finish_upload();
+	}
+}
+
+retry_upload_later() {
+	ArrayInsertStringBefore(g_aUploads, 0, g_szUpFile);
+	if (g_jUp != Invalid_JSON) {
+		json_free(g_jUp);
+	}
+	g_bUploading = false;
+	remove_task(TASK_RETRY);
+	set_task(300.0, "taskRetryUpload", TASK_RETRY);
+}
+
+public taskRetryUpload() {
+	if (!g_bUploading) {
+		start_next_upload();
+	}
+}
+
+send_rows(const szQ[]) {
+	g_iUpLeft++;
+	SQL_ThreadQuery(g_hTuple, "qhUploadRows", szQ);
+}
+
+send_match_rows() {
+	static szQ[12000];
+	new JSON:jPlayers = json_object_get_value(g_jUp, "players");
+	new JSON:jRounds = json_object_get_value(g_jUp, "rounds");
+	new iPlayers = min(json_array_get_count(jPlayers), 64);
+	new iRounds = json_array_get_count(jRounds);
+	new szSteams[64][STEAM_LEN];
+	new szName[MAX_NAME_LENGTH], szE[2][140];
+	new t = get_systime();
+
+	// Players of this mix, and make sure each one exists in kt_players.
+	new iLen = formatex(szQ, charsmax(szQ), "INSERT IGNORE INTO kt_match_players (match_id, steamid, name, team) VALUES ");
+	new iLen2;
+	static szQ2[12000];
+	iLen2 = formatex(szQ2, charsmax(szQ2), "INSERT INTO kt_players (steamid, name, first_seen, last_seen) VALUES ");
+	new iRows;
+	for (new p = 0; p < iPlayers; p++) {
+		new JSON:jP = json_array_get_value(jPlayers, p);
+		json_object_get_string(jP, "steam", szSteams[p], charsmax(szSteams[]));
+		json_object_get_string(jP, "name", szName, charsmax(szName));
+		new iTeam = json_object_get_number(jP, "team");
+		json_free(jP);
+		if (!szSteams[p][0]) {
+			formatex(szSteams[p], charsmax(szSteams[]), "UNKNOWN_%d", p);
+		}
+		sql_escape(szSteams[p], szE[0], charsmax(szE[]));
+		sql_escape(szName, szE[1], charsmax(szE[]));
+		iLen += formatex(szQ[iLen], charsmax(szQ) - iLen, "%s(%d, '%s', '%s', %d)", iRows ? ", " : "", g_iUpMatch, szE[0], szE[1], iTeam);
+		iLen2 += formatex(szQ2[iLen2], charsmax(szQ2) - iLen2, "%s('%s', '%s', %d, %d)", iRows ? ", " : "", szE[0], szE[1], t, t);
+		iRows++;
+	}
+	if (iRows) {
+		send_rows(szQ);
+		add(szQ2, charsmax(szQ2), " ON DUPLICATE KEY UPDATE name = name");
+		send_rows(szQ2);
+	}
+
+	// Rounds.
+	iLen = formatex(szQ, charsmax(szQ), "INSERT IGNORE INTO kt_rounds (match_id, round_no, tt, score_a, score_b) VALUES ");
+	for (new r = 0; r < iRounds; r++) {
+		new JSON:jR = json_array_get_value(jRounds, r);
+		iLen += formatex(szQ[iLen], charsmax(szQ) - iLen, "%s(%d, %d, %d, %.2f, %.2f)", r ? ", " : "", g_iUpMatch, r + 1,
+			json_object_get_number(jR, "tt"), json_object_get_real(jR, "a"), json_object_get_real(jR, "b"));
+		json_free(jR);
+	}
+	if (iRounds) {
+		send_rows(szQ);
+	}
+
+	// Per-player stats of every round, sent in chunks.
+	new szHead[] = "INSERT IGNORE INTO kt_round_stats (match_id, round_no, steamid, side, surv, kills, deaths, assists, stabs, dmg, fall, flashtime, flashes, blinded, ownages, lasttt) VALUES ";
+	iLen = copy(szQ, charsmax(szQ), szHead);
+	iRows = 0;
+	for (new r = 0; r < iRounds; r++) {
+		new JSON:jR = json_array_get_value(jRounds, r);
+		new JSON:jS = json_object_get_value(jR, "s");
+		new iEntries = json_array_get_count(jS);
+		for (new e = 0; e < iEntries; e++) {
+			new JSON:jE = json_array_get_value(jS, e);
+			new p = json_array_get_number(jE, 0);
+			if (0 <= p < iPlayers) {
+				sql_escape(szSteams[p], szE[0], charsmax(szE[]));
+				iLen += formatex(szQ[iLen], charsmax(szQ) - iLen,
+					"%s(%d, %d, '%s', %d, %.2f, %d, %d, %d, %d, %d, %d, %.2f, %d, %d, %d, %.2f)",
+					iRows ? ", " : "", g_iUpMatch, r + 1, szE[0], json_array_get_number(jE, 1),
+					json_array_get_real(jE, 2),
+					floatround(json_array_get_real(jE, 3)), floatround(json_array_get_real(jE, 4)),
+					floatround(json_array_get_real(jE, 5)), floatround(json_array_get_real(jE, 6)),
+					floatround(json_array_get_real(jE, 7)), floatround(json_array_get_real(jE, 8)),
+					json_array_get_real(jE, 9),
+					floatround(json_array_get_real(jE, 10)), floatround(json_array_get_real(jE, 11)),
+					floatround(json_array_get_real(jE, 12)),
+					json_array_get_real(jE, 13));
+				iRows++;
+				if (iRows >= 40) {
+					send_rows(szQ);
+					iLen = copy(szQ, charsmax(szQ), szHead);
+					iRows = 0;
+				}
+			}
+			json_free(jE);
+		}
+		json_free(jS);
+		json_free(jR);
+	}
+	if (iRows) {
+		send_rows(szQ);
+	}
+
+	json_free(jPlayers);
+	json_free(jRounds);
+}
+
+public qhUploadRows(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime) {
+	if (failstate != TQUERY_SUCCESS) {
+		log_amx("Mix upload error (%s): %s", g_szUpFile, error);
+		g_bUpFailed = true;
+	}
+	if (--g_iUpLeft == 0) {
+		finish_upload();
+	}
+}
+
+finish_upload() {
+	if (g_bUpFailed) {
+		// Remove the half-written mix so the next try starts clean.
+		new szQ[160];
+		formatex(szQ, charsmax(szQ), "DELETE FROM kt_round_stats WHERE match_id = %d", g_iUpMatch);
+		SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+		formatex(szQ, charsmax(szQ), "DELETE FROM kt_rounds WHERE match_id = %d", g_iUpMatch);
+		SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+		formatex(szQ, charsmax(szQ), "DELETE FROM kt_match_players WHERE match_id = %d", g_iUpMatch);
+		SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+		formatex(szQ, charsmax(szQ), "DELETE FROM kt_matches WHERE id = %d", g_iUpMatch);
+		SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+		retry_upload_later();
+		return;
+	}
+	mark_uploaded(g_szUpFile);
+	start_next_upload();
+}
+
+/* ------------------------------------------------------------------ */
+/* Server console                                                      */
+/* ------------------------------------------------------------------ */
+
+public cmdStatus() {
+	server_print("[KAYTOS] database: %s | whitelist: %s | whitelisted: %d | db admins: %d | bans: %d | uploads waiting: %d",
+		g_bDb ? "configured" : "NOT SET (configs/kaytos.cfg)",
+		get_pcvar_num(g_pWhitelist) ? "on" : "off",
+		TrieGetSize(g_tWhite), TrieGetSize(g_tAdmins), TrieGetSize(g_tBanExp), ArraySize(g_aUploads));
+	return PLUGIN_HANDLED;
+}
+
+public cmdReload() {
+	refresh_lists();
+	server_print("[KAYTOS] reloading lists from the database");
+	return PLUGIN_HANDLED;
+}
+
+/* ------------------------------------------------------------------ */
+/* Helpers                                                             */
+/* ------------------------------------------------------------------ */
+
+// Command arguments from position "from" onwards, joined with spaces.
+join_args(from, szOut[], iLen) {
+	szOut[0] = EOS;
+	new iArgs = read_argc();
+	new szPart[64];
+	for (new i = from; i < iArgs; i++) {
+		read_argv(i, szPart, charsmax(szPart));
+		if (szOut[0]) add(szOut, iLen, " ");
+		add(szOut, iLen, szPart);
+	}
+}
+
+bool:valid_steam(const szSteam[]) {
+	return equal(szSteam, "STEAM_", 6) && szSteam[6] != EOS;
+}
+
+find_by_steam(const szSteam[]) {
+	if (!szSteam[0]) {
+		return 0;
+	}
+	return find_player_ex(FindPlayer_MatchAuthId | FindPlayer_ExcludeBots, szSteam);
+}
+
+// "#userid" or part of a name.
+find_target(const szArg[]) {
+	if (szArg[0] == '#') {
+		return find_player_ex(FindPlayer_MatchUserId, str_to_num(szArg[1]));
+	}
+	new id = find_player_ex(FindPlayer_MatchName | FindPlayer_CaseInsensitive, szArg);
+	if (!id) {
+		id = find_player_ex(FindPlayer_MatchNameSubstring | FindPlayer_CaseInsensitive, szArg);
+	}
+	return id;
+}
+
+kick_player(id, const szReason[]) {
+	new szSafe[192];
+	copy(szSafe, charsmax(szSafe), szReason);
+	replace_all(szSafe, charsmax(szSafe), "^"", "'");
+	replace_all(szSafe, charsmax(szSafe), ";", ",");
+	replace_all(szSafe, charsmax(szSafe), "^n", " ");
+	server_cmd("kick #%d ^"%s^"", get_user_userid(id), szSafe);
+}
+
+chat_all(const szFmt[], any:...) {
+	new szMsg[190];
+	vformat(szMsg, charsmax(szMsg), szFmt, 2);
+	client_print_color(0, print_team_default, "^4[KAYTOS]^1 %s", szMsg);
+}
+
+// Escapes text for use inside '...' in a MySQL query.
+sql_escape(const szIn[], szOut[], iLen) {
+	new o;
+	for (new i = 0; szIn[i] != EOS && o < iLen - 2; i++) {
+		switch (szIn[i]) {
+			case '\', 0x27, '"': {
+				szOut[o++] = '\';
+				szOut[o++] = szIn[i];
+			}
+			case '^n': { szOut[o++] = '\'; szOut[o++] = 'n'; }
+			case '^r': { szOut[o++] = '\'; szOut[o++] = 'r'; }
+			case 0x1A: { szOut[o++] = '\'; szOut[o++] = 'Z'; }
+			default: szOut[o++] = szIn[i];
+		}
+	}
+	szOut[o] = EOS;
+}

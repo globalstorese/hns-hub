@@ -1,10 +1,12 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
 const sample = require('./src/data/sample');
+const { makeApi } = require('./src/data/api');
+const pkg = require('./package.json');
 const { queryServer } = require('./src/a2s');
 const updater = require('./src/updater');
 
@@ -13,9 +15,12 @@ const updater = require('./src/updater');
 // ---------------------------------------------------------------------------
 
 const DEFAULT_CONFIG = {
-  server: '',          // "ip:port" of the CS 1.6 server for the live card
-  source: 'sample'     // where stats come from: "sample" now, "mysql" later
+  server: '',   // "ip:port" of the CS 1.6 server (empty = use the one the service reports)
+  api: ''       // KAYTOS service address (empty = the one built into this version)
 };
+
+// The service address shipped with the app (set in package.json -> kaytos.api).
+const BUILTIN_API = (pkg.kaytos && pkg.kaytos.api) || '';
 
 function configPath() {
   return path.join(app.getPath('userData'), 'config.json');
@@ -47,9 +52,88 @@ function saveConfig(next) {
 // from sample data to the real database later only changes this function.
 // ---------------------------------------------------------------------------
 
-function dataSource() {
-  return sample;
+let reportedServer = '';   // server address the service told us about
+
+function apiUrl() {
+  const url = loadConfig().api || BUILTIN_API;
+  return /^https?:\/\/[^\s]+$/.test(url) ? url : '';
 }
+
+function dataSource() {
+  const url = apiUrl();
+  if (!url) return sample;
+  const api = makeApi(url);
+  return {
+    ...api,
+    home: async () => {
+      const data = await api.home();
+      if (data && data.serverAddress) reportedServer = data.serverAddress;
+      return data;
+    }
+  };
+}
+
+function serverAddress() {
+  return loadConfig().server || reportedServer;
+}
+
+// ---------------------------------------------------------------------------
+// Admin session. The login token never leaves this process; it is saved
+// encrypted (Windows user account) so admins stay logged in for 12 hours.
+// ---------------------------------------------------------------------------
+
+let adminToken = null;
+let adminUser = null;
+
+function sessionPath() {
+  return path.join(app.getPath('userData'), 'session.bin');
+}
+
+function saveSession() {
+  try {
+    if (adminToken && safeStorage.isEncryptionAvailable()) {
+      fs.writeFileSync(sessionPath(), safeStorage.encryptString(JSON.stringify({ token: adminToken, user: adminUser })));
+    } else {
+      fs.rmSync(sessionPath(), { force: true });
+    }
+  } catch { /* staying logged in is a convenience only */ }
+}
+
+function loadSession() {
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return;
+    const data = JSON.parse(safeStorage.decryptString(fs.readFileSync(sessionPath())));
+    adminToken = data.token || null;
+    adminUser = data.user || null;
+  } catch {
+    adminToken = null;
+    adminUser = null;
+  }
+}
+
+function setSession(result) {
+  adminToken = result.token;
+  adminUser = result.user;
+  saveSession();
+  return adminUser;
+}
+
+function clearSession() {
+  adminToken = null;
+  adminUser = null;
+  saveSession();
+}
+
+function adminApi() {
+  const url = apiUrl();
+  if (!url) {
+    throw new Error('The admin page needs the KAYTOS service. Set its address in Settings.');
+  }
+  return makeApi(url);
+}
+
+const ADMIN_PATH = /^\/(me|overview|kick|slay|ban|unban|map|bans|history|whitelist|admins|users|commands|settings)(\/[A-Za-z0-9_%:.\-]{1,80})?(\?limit=\d{1,3})?$/;
+const ADMIN_METHODS = ['GET', 'POST', 'PATCH', 'DELETE'];
 
 // ---------------------------------------------------------------------------
 // Window
@@ -110,7 +194,7 @@ ipcMain.handle('data:players', (_e, query) => dataSource().players(String(query 
 ipcMain.handle('data:player', (_e, id) => dataSource().player(String(id)));
 
 ipcMain.handle('server:query', async () => {
-  const { server } = loadConfig();
+  const server = serverAddress();
   if (!server) {
     return { ok: false, reason: 'not-set' };
   }
@@ -122,9 +206,43 @@ ipcMain.handle('server:query', async () => {
   }
 });
 
+ipcMain.handle('server:address', () => serverAddress());
+ipcMain.handle('data:source', () => (apiUrl() ? 'service' : 'sample'));
+
+ipcMain.handle('admin:status', () => ({ available: Boolean(apiUrl()), user: adminToken ? adminUser : null }));
+ipcMain.handle('admin:setupStatus', () => adminApi().request('GET', '/setup'));
+ipcMain.handle('admin:setup', async (_e, body) => {
+  const b = body || {};
+  return setSession(await adminApi().request('POST', '/setup', {
+    setupKey: String(b.setupKey || ''), username: String(b.username || ''), password: String(b.password || '')
+  }));
+});
+ipcMain.handle('admin:login', async (_e, body) => {
+  const b = body || {};
+  return setSession(await adminApi().request('POST', '/login', { username: String(b.username || ''), password: String(b.password || '') }));
+});
+ipcMain.handle('admin:logout', () => { clearSession(); return true; });
+ipcMain.handle('admin:call', async (_e, method, apiPath, body) => {
+  const m = String(method || 'GET').toUpperCase();
+  const p = String(apiPath || '');
+  if (!ADMIN_METHODS.includes(m) || !ADMIN_PATH.test(p)) {
+    throw new Error('Not allowed.');
+  }
+  if (!adminToken) {
+    throw new Error('Please log in.');
+  }
+  try {
+    return await adminApi().request(m, '/admin' + p, body && typeof body === 'object' ? body : undefined, adminToken);
+  } catch (err) {
+    if (err.status === 401) clearSession();
+    throw err;
+  }
+});
+
 ipcMain.handle('open:external', (_e, url) => openExternalSafe(String(url)));
 
 app.whenReady().then(() => {
+  loadSession();
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

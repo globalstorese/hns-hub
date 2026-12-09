@@ -1,0 +1,425 @@
+// Admin page: login, owner setup and every admin action.
+// Each action checks the logged-in user's role, and is written to history.
+import { HttpError, now, getSetting, setSetting, ensureSetting } from './db.js';
+import {
+  hashPassword, checkPassword, validPassword, validUsername,
+  makeToken, readToken, can, sameText, ROLE_PERMS
+} from './auth.js';
+import { liveState } from './public.js';
+
+const LOCK_AFTER = 5;           // failed logins before a lock
+const LOCK_SECONDS = 10 * 60;
+
+// In-game admin presets (AMX Mod X flags). HnsMatchSystem: f = Watcher, m = Full Watcher.
+export const ADMIN_PRESETS = {
+  watcher: { label: 'Watcher', flags: 'fi' },
+  fullwatcher: { label: 'Full Watcher', flags: 'cfim' },
+  admin: { label: 'Admin', flags: 'bcdefijmu' },
+  owner: { label: 'Owner', flags: 'abcdefghijklmnopqrstu' }
+};
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+// Accepts STEAM_0:1:123, a 17-digit SteamID64 or a steamcommunity.com/profiles/ link.
+export function normalizeSteamId(input) {
+  const text = String(input || '').trim();
+  const classic = /^STEAM_[0-5]:([01]):(\d{1,10})$/i.exec(text);
+  if (classic) return `STEAM_0:${classic[1]}:${classic[2]}`;
+  const id64 = /(?:profiles\/)?(7656119\d{10})\/?$/.exec(text);
+  if (id64) {
+    const n = BigInt(id64[1]) - 76561197960265728n;
+    return `STEAM_0:${n % 2n}:${n / 2n}`;
+  }
+  return null;
+}
+
+function cleanText(value, max) {
+  return String(value == null ? '' : value).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
+}
+
+function requireSteam(value) {
+  const steam = normalizeSteamId(value);
+  if (!steam) {
+    throw new HttpError(400, 'Enter a SteamID like STEAM_0:1:12345678, or a steamcommunity.com/profiles/… link.');
+  }
+  return steam;
+}
+
+function need(user, perm) {
+  if (!can(user, perm)) throw new HttpError(403, 'Your role is not allowed to do that.');
+}
+
+async function log(db, user, action, targetId, targetName, details) {
+  await db.query(
+    'INSERT INTO kt_actions (at, source, admin, action, target_id, target_name, details) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [now(), 'panel', user.username, action, targetId || '', cleanText(targetName, 64), cleanText(details, 255)]
+  );
+}
+
+async function command(db, user, action, steamid = '', arg = '') {
+  const [res] = await db.query(
+    'INSERT INTO kt_commands (action, steamid, arg, admin, created) VALUES (?, ?, ?, ?, ?)',
+    [action, steamid, cleanText(arg, 128), user.username, now()]
+  );
+  return res.insertId;
+}
+
+async function onlineName(db, steamid) {
+  const [[p]] = await db.query('SELECT name FROM kt_live_players WHERE steamid = ?', [steamid]);
+  if (p) return p.name;
+  const [[k]] = await db.query('SELECT name FROM kt_players WHERE steamid = ?', [steamid]);
+  return k ? k.name : '';
+}
+
+function publicUser(u) {
+  return { id: u.id, username: u.username, role: u.role, perms: ROLE_PERMS[u.role] || [] };
+}
+
+// ---------------------------------------------------------------------------
+// Setup and login
+// ---------------------------------------------------------------------------
+
+// Before the first owner exists, creating one needs a setup code: SETUP_KEY if
+// set, otherwise a code the service makes and the game server prints in its
+// console (kt_setupcode), so only someone with server access can see it.
+function makeSetupCode() {
+  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const b = crypto.getRandomValues(new Uint8Array(12));
+  const code = Array.from(b, (x) => letters[x % letters.length]).join('');
+  return code.slice(0, 4) + '-' + code.slice(4, 8) + '-' + code.slice(8);
+}
+
+export async function setupStatus(db, env) {
+  const [[row]] = await db.query('SELECT COUNT(*) AS n FROM kt_panel_users');
+  const needsOwner = Number(row.n) === 0;
+  if (needsOwner && !env.SETUP_KEY) {
+    await ensureSetting(db, 'setup_code', makeSetupCode);
+  }
+  return { needsOwner, codeFrom: env.SETUP_KEY ? 'key' : 'console' };
+}
+
+export async function setupOwner(db, env, body) {
+  if (!(await setupStatus(db, env)).needsOwner) {
+    throw new HttpError(409, 'An owner already exists. Log in instead.');
+  }
+  const expected = env.SETUP_KEY || (await getSetting(db, 'setup_code'));
+  if (!expected) {
+    throw new HttpError(409, 'Open the login page once more to get a setup code.');
+  }
+  if (!sameText(String(body.setupKey || '').trim().toUpperCase(), String(expected).toUpperCase())) {
+    throw new HttpError(403, 'Wrong setup code.');
+  }
+  if (!validUsername(body.username)) throw new HttpError(400, 'Username: 3-32 letters, numbers, . _ or -');
+  if (!validPassword(body.password)) throw new HttpError(400, 'Password must be at least 8 characters.');
+  const hash = await hashPassword(body.password);
+  const [res] = await db.query(
+    'INSERT INTO kt_panel_users (username, pass_hash, role, created, created_by) VALUES (?, ?, ?, ?, ?)',
+    [body.username, hash, 'owner', now(), 'setup']
+  );
+  const user = { id: res.insertId, username: body.username, role: 'owner' };
+  await db.query("DELETE FROM kt_settings WHERE name = 'setup_code'");
+  await log(db, user, 'panel-setup', '', body.username, 'Owner account created');
+  return { token: await makeToken(db, env, user.id), user: publicUser(user) };
+}
+
+export async function login(db, env, body) {
+  const username = String(body.username || '');
+  const [[u]] = await db.query('SELECT * FROM kt_panel_users WHERE username = ?', [username]);
+  const t = now();
+  if (u && u.locked_until > t) {
+    throw new HttpError(429, 'Too many wrong passwords. Try again in a few minutes.');
+  }
+  const ok = u && !u.disabled && (await checkPassword(String(body.password || ''), u.pass_hash));
+  if (!ok) {
+    if (u) {
+      const failed = u.failed + 1;
+      await db.query('UPDATE kt_panel_users SET failed = ?, locked_until = ? WHERE id = ?',
+        [failed >= LOCK_AFTER ? 0 : failed, failed >= LOCK_AFTER ? t + LOCK_SECONDS : 0, u.id]);
+    } else {
+      await checkPassword('x', 'pbkdf2$100000$AAAAAAAAAAAAAAAAAAAAAA$AAAA'); // same timing as a real check
+    }
+    throw new HttpError(401, 'Wrong username or password.');
+  }
+  await db.query('UPDATE kt_panel_users SET failed = 0, locked_until = 0, last_login = ? WHERE id = ?', [t, u.id]);
+  return { token: await makeToken(db, env, u.id), user: publicUser(u) };
+}
+
+export async function authUser(db, env, request) {
+  const header = request.headers.get('authorization') || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  const data = await readToken(db, env, token);
+  if (!data) throw new HttpError(401, 'Please log in again.');
+  const [[u]] = await db.query('SELECT id, username, role, disabled FROM kt_panel_users WHERE id = ?', [data.uid]);
+  if (!u || u.disabled) throw new HttpError(401, 'This login no longer has access.');
+  return u;
+}
+
+// ---------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------
+
+export async function overview(db, user) {
+  need(user, 'view');
+  const live = await liveState(db);
+  const [maps] = await db.query('SELECT name, category FROM kt_maps ORDER BY category, name');
+  let onlineWhitelisted = new Set();
+  if (live && live.online.length) {
+    const [rows] = await db.query('SELECT steamid FROM kt_whitelist WHERE steamid IN (?)', [live.online.map((p) => p.id)]);
+    onlineWhitelisted = new Set(rows.map((r) => r.steamid));
+  }
+  return {
+    me: publicUser(user),
+    live: live && { ...live, online: live.online.map((p) => ({ ...p, whitelisted: onlineWhitelisted.has(p.id) })) },
+    maps
+  };
+}
+
+export async function kick(db, user, body) {
+  need(user, 'kick');
+  const steam = requireSteam(body.steamid);
+  const reason = cleanText(body.reason, 100) || 'Kicked by an admin';
+  const name = await onlineName(db, steam);
+  const id = await command(db, user, 'kick', steam, reason);
+  await log(db, user, 'kick', steam, name, reason);
+  return { commandId: id };
+}
+
+export async function slay(db, user, body) {
+  need(user, 'slay');
+  const steam = requireSteam(body.steamid);
+  const name = await onlineName(db, steam);
+  const id = await command(db, user, 'slay', steam);
+  await log(db, user, 'slay', steam, name, '');
+  return { commandId: id };
+}
+
+export async function ban(db, user, body) {
+  need(user, 'ban');
+  const steam = requireSteam(body.steamid);
+  const minutes = Math.max(0, Math.min(525600, Math.floor(Number(body.minutes) || 0)));
+  const reason = cleanText(body.reason, 128) || 'Banned';
+  const name = cleanText(body.name, 64) || (await onlineName(db, steam));
+  const t = now();
+  await db.query('UPDATE kt_bans SET active = 0, unbanned_by = ?, unbanned_at = ? WHERE steamid = ? AND active = 1',
+    [user.username + ' (replaced)', t, steam]);
+  await db.query('INSERT INTO kt_bans (steamid, name, reason, admin, created, expires, active) VALUES (?, ?, ?, ?, ?, ?, 1)',
+    [steam, name, reason, user.username, t, minutes ? t + minutes * 60 : 0]);
+  const id = await command(db, user, 'ban', steam, reason);
+  await log(db, user, 'ban', steam, name, (minutes ? `${minutes} min` : 'Permanent') + ': ' + reason);
+  return { commandId: id };
+}
+
+export async function unban(db, user, body) {
+  need(user, 'unban');
+  const [[b]] = await db.query('SELECT * FROM kt_bans WHERE id = ?', [Number(body.id) || 0]);
+  if (!b) throw new HttpError(404, 'Ban not found.');
+  if (!b.active) return { ok: true };
+  await db.query('UPDATE kt_bans SET active = 0, unbanned_by = ?, unbanned_at = ? WHERE id = ?', [user.username, now(), b.id]);
+  const id = await command(db, user, 'unban', b.steamid);
+  await log(db, user, 'unban', b.steamid, b.name, b.reason);
+  return { commandId: id };
+}
+
+export async function changeMap(db, user, body) {
+  need(user, 'map');
+  const [[m]] = await db.query('SELECT name FROM kt_maps WHERE name = ?', [String(body.map || '')]);
+  if (!m) throw new HttpError(400, 'That map is not in the server\'s map list.');
+  const id = await command(db, user, 'map', '', m.name);
+  await log(db, user, 'map', '', '', m.name);
+  return { commandId: id };
+}
+
+export async function bans(db, user) {
+  need(user, 'view');
+  const [rows] = await db.query('SELECT * FROM kt_bans ORDER BY active DESC, created DESC LIMIT 200');
+  const t = now();
+  return rows.map((b) => ({
+    id: b.id, steamid: b.steamid, name: b.name, reason: b.reason, admin: b.admin,
+    created: b.created, expires: b.expires,
+    active: Boolean(b.active) && (b.expires === 0 || b.expires > t),
+    unbannedBy: b.unbanned_by, unbannedAt: b.unbanned_at
+  }));
+}
+
+export async function whitelist(db, user) {
+  need(user, 'view');
+  const [rows] = await db.query('SELECT * FROM kt_whitelist ORDER BY added_at DESC');
+  return rows.map((w) => ({ steamid: w.steamid, name: w.name, note: w.note, addedBy: w.added_by, addedAt: w.added_at }));
+}
+
+export async function whitelistAdd(db, user, body) {
+  need(user, 'whitelist');
+  const steam = requireSteam(body.steamid);
+  const name = cleanText(body.name, 64);
+  const note = cleanText(body.note, 128);
+  await db.query(
+    `INSERT INTO kt_whitelist (steamid, name, note, added_by, added_at) VALUES (?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE name = VALUES(name), note = VALUES(note)`,
+    [steam, name, note, user.username, now()]
+  );
+  await command(db, user, 'reload');
+  await log(db, user, 'whitelist-add', steam, name, note);
+  return { steamid: steam };
+}
+
+export async function whitelistRemove(db, user, steamid) {
+  need(user, 'whitelist');
+  const steam = requireSteam(decodeURIComponent(steamid));
+  const [[w]] = await db.query('SELECT name FROM kt_whitelist WHERE steamid = ?', [steam]);
+  await db.query('DELETE FROM kt_whitelist WHERE steamid = ?', [steam]);
+  await command(db, user, 'reload');
+  await log(db, user, 'whitelist-remove', steam, w ? w.name : '', '');
+  return { ok: true };
+}
+
+export async function admins(db, user) {
+  need(user, 'view');
+  const [rows] = await db.query('SELECT * FROM kt_admins ORDER BY added_at DESC');
+  return {
+    presets: ADMIN_PRESETS,
+    list: rows.map((a) => ({ steamid: a.steamid, name: a.name, flags: a.flags, addedBy: a.added_by, addedAt: a.added_at }))
+  };
+}
+
+export async function adminAdd(db, user, body) {
+  need(user, 'admins');
+  const steam = requireSteam(body.steamid);
+  const preset = ADMIN_PRESETS[body.preset];
+  const flags = preset ? preset.flags : String(body.flags || '').replace(/[^a-z]/g, '').slice(0, 26);
+  if (!flags) throw new HttpError(400, 'Pick a rank.');
+  const name = cleanText(body.name, 64) || (await onlineName(db, steam));
+  await db.query(
+    `INSERT INTO kt_admins (steamid, name, flags, added_by, added_at) VALUES (?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE name = VALUES(name), flags = VALUES(flags)`,
+    [steam, name, flags, user.username, now()]
+  );
+  await command(db, user, 'reload');
+  await log(db, user, 'admin-add', steam, name, preset ? preset.label : `flags ${flags}`);
+  return { steamid: steam };
+}
+
+export async function adminRemove(db, user, steamid) {
+  need(user, 'admins');
+  const steam = requireSteam(decodeURIComponent(steamid));
+  const [[a]] = await db.query('SELECT name FROM kt_admins WHERE steamid = ?', [steam]);
+  await db.query('DELETE FROM kt_admins WHERE steamid = ?', [steam]);
+  await command(db, user, 'reload', steam);
+  await log(db, user, 'admin-remove', steam, a ? a.name : '', '');
+  return { ok: true };
+}
+
+export async function settings(db, user) {
+  need(user, 'view');
+  return { serverAddress: (await getSetting(db, 'server_address')) || '' };
+}
+
+export async function saveSettings(db, user, body) {
+  need(user, 'users');
+  const addr = cleanText(body.serverAddress, 64);
+  if (addr && !/^[A-Za-z0-9.\-]+(:\d{1,5})?$/.test(addr)) {
+    throw new HttpError(400, 'Server address should look like 123.45.67.89:27015');
+  }
+  await setSetting(db, 'server_address', addr);
+  await log(db, user, 'settings', '', '', addr ? 'Server address ' + addr : 'Server address cleared');
+  return { serverAddress: addr };
+}
+
+export async function history(db, user, limit) {
+  need(user, 'view');
+  const n = Math.max(1, Math.min(500, Number(limit) || 150));
+  const [rows] = await db.query('SELECT * FROM kt_actions ORDER BY id DESC LIMIT ?', [n]);
+  return rows.map((a) => ({
+    id: a.id, at: a.at, source: a.source, admin: a.admin, action: a.action,
+    targetId: a.target_id, targetName: a.target_name, details: a.details
+  }));
+}
+
+export async function commandStatus(db, user, id) {
+  need(user, 'view');
+  const [[c]] = await db.query('SELECT id, action, status, result FROM kt_commands WHERE id = ?', [Number(id) || 0]);
+  if (!c) throw new HttpError(404, 'Not found.');
+  return c;
+}
+
+// ---------------------------------------------------------------------------
+// Panel logins (owner only)
+// ---------------------------------------------------------------------------
+
+export async function users(db, user) {
+  need(user, 'users');
+  const [rows] = await db.query('SELECT id, username, role, created, created_by, disabled, last_login FROM kt_panel_users ORDER BY id');
+  return rows.map((u) => ({
+    id: u.id, username: u.username, role: u.role, created: u.created,
+    createdBy: u.created_by, disabled: Boolean(u.disabled), lastLogin: u.last_login
+  }));
+}
+
+function validRole(role) {
+  if (!Object.prototype.hasOwnProperty.call(ROLE_PERMS, role)) throw new HttpError(400, 'Role must be owner, admin or watcher.');
+  return role;
+}
+
+export async function userAdd(db, user, body) {
+  need(user, 'users');
+  if (!validUsername(body.username)) throw new HttpError(400, 'Username: 3-32 letters, numbers, . _ or -');
+  if (!validPassword(body.password)) throw new HttpError(400, 'Password must be at least 8 characters.');
+  const role = validRole(body.role);
+  const [[exists]] = await db.query('SELECT id FROM kt_panel_users WHERE username = ?', [body.username]);
+  if (exists) throw new HttpError(409, 'That username is taken.');
+  await db.query('INSERT INTO kt_panel_users (username, pass_hash, role, created, created_by) VALUES (?, ?, ?, ?, ?)',
+    [body.username, await hashPassword(body.password), role, now(), user.username]);
+  await log(db, user, 'login-add', '', body.username, role);
+  return { ok: true };
+}
+
+async function ownersLeft(db, exceptId) {
+  const [[row]] = await db.query("SELECT COUNT(*) AS n FROM kt_panel_users WHERE role = 'owner' AND disabled = 0 AND id <> ?", [exceptId]);
+  return Number(row.n);
+}
+
+export async function userUpdate(db, user, id, body) {
+  need(user, 'users');
+  const [[target]] = await db.query('SELECT * FROM kt_panel_users WHERE id = ?', [Number(id) || 0]);
+  if (!target) throw new HttpError(404, 'Login not found.');
+  const changes = [];
+  if (body.role !== undefined) {
+    const role = validRole(body.role);
+    if (target.role === 'owner' && role !== 'owner' && (await ownersLeft(db, target.id)) === 0) {
+      throw new HttpError(400, 'There must always be at least one owner.');
+    }
+    await db.query('UPDATE kt_panel_users SET role = ? WHERE id = ?', [role, target.id]);
+    changes.push('role ' + role);
+  }
+  if (body.disabled !== undefined) {
+    const off = Boolean(body.disabled);
+    if (off && target.id === user.id) throw new HttpError(400, 'You cannot disable your own login.');
+    if (off && target.role === 'owner' && (await ownersLeft(db, target.id)) === 0) {
+      throw new HttpError(400, 'There must always be at least one owner.');
+    }
+    await db.query('UPDATE kt_panel_users SET disabled = ? WHERE id = ?', [off ? 1 : 0, target.id]);
+    changes.push(off ? 'disabled' : 'enabled');
+  }
+  if (body.password !== undefined) {
+    if (!validPassword(body.password)) throw new HttpError(400, 'Password must be at least 8 characters.');
+    await db.query('UPDATE kt_panel_users SET pass_hash = ?, failed = 0, locked_until = 0 WHERE id = ?',
+      [await hashPassword(body.password), target.id]);
+    changes.push('new password');
+  }
+  if (changes.length) await log(db, user, 'login-change', '', target.username, changes.join(', '));
+  return { ok: true };
+}
+
+export async function userRemove(db, user, id) {
+  need(user, 'users');
+  const [[target]] = await db.query('SELECT * FROM kt_panel_users WHERE id = ?', [Number(id) || 0]);
+  if (!target) throw new HttpError(404, 'Login not found.');
+  if (target.id === user.id) throw new HttpError(400, 'You cannot remove your own login.');
+  if (target.role === 'owner' && (await ownersLeft(db, target.id)) === 0) {
+    throw new HttpError(400, 'There must always be at least one owner.');
+  }
+  await db.query('DELETE FROM kt_panel_users WHERE id = ?', [target.id]);
+  await log(db, user, 'login-remove', '', target.username, '');
+  return { ok: true };
+}

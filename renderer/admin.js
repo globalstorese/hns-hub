@@ -1,0 +1,580 @@
+'use strict';
+
+/* global hns, esc, when, view, route, cleanError */
+
+// Admin login and admin page. Every action is checked again by the KAYTOS
+// service, so hiding a button here is only for clarity, never for security.
+
+let adminUser = null;
+
+const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', watcher: 'Watcher' };
+const BAN_LENGTHS = [['30', '30 minutes'], ['60', '1 hour'], ['1440', '1 day'], ['10080', '7 days'], ['43200', '30 days'], ['0', 'Permanent']];
+const ACTION_LABEL = {
+  kick: 'Kicked', slay: 'Slew', slap: 'Slapped', ban: 'Banned', unban: 'Unbanned', map: 'Changed map to',
+  'whitelist-add': 'Whitelisted', 'whitelist-remove': 'Removed from whitelist',
+  'admin-add': 'Made in-game admin', 'admin-remove': 'Removed in-game admin',
+  'login-add': 'Created admin login', 'login-change': 'Changed admin login', 'login-remove': 'Removed admin login',
+  'panel-setup': 'Set up the admin page'
+};
+
+const ICON_LOCK = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+
+function unixWhen(sec) {
+  return sec ? when(new Date(sec * 1000).toISOString()) : '';
+}
+
+function perm(p) {
+  return Boolean(adminUser && adminUser.perms && adminUser.perms.includes(p));
+}
+
+async function call(method, path, body) {
+  try {
+    return await hns.admin.call(method, path, body);
+  } catch (err) {
+    const msg = cleanError(err);
+    if (/log in/i.test(msg) || /no longer has access/i.test(msg)) {
+      adminUser = null;
+      await refreshAdminLink();
+      location.hash = '#/login';
+    }
+    throw new Error(msg);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Sidebar link, toasts and dialogs
+// ---------------------------------------------------------------------------
+
+async function refreshAdminLink() {
+  const box = document.getElementById('admin-link');
+  const nav = document.getElementById('nav-admin');
+  let st = { available: false, user: null };
+  try { st = await hns.admin.status(); } catch { /* keep logged out */ }
+  if (st.user) {
+    adminUser = { ...st.user, perms: (adminUser && adminUser.username === st.user.username && adminUser.perms) || st.user.perms || [] };
+  } else {
+    adminUser = null;
+  }
+  nav.hidden = !adminUser;
+  if (adminUser) {
+    box.innerHTML = `<div class="small">Signed in as <b>${esc(adminUser.username)}</b> · ${esc(ROLE_LABEL[adminUser.role] || adminUser.role)}</div>
+      <button class="linkbtn" type="button" id="admin-logout">Log out</button>`;
+    document.getElementById('admin-logout').addEventListener('click', async () => {
+      await hns.admin.logout();
+      adminUser = null;
+      await refreshAdminLink();
+      if ((location.hash || '').startsWith('#/admin')) location.hash = '#/home';
+      toast('Logged out.');
+    });
+  } else {
+    box.innerHTML = `<a class="linkbtn" href="#/login">${ICON_LOCK}Admin login</a>`;
+  }
+}
+
+function toast(text, kind = 'info') {
+  const box = document.getElementById('toasts');
+  const el = document.createElement('div');
+  el.className = 'toast ' + kind;
+  el.setAttribute('role', kind === 'bad' ? 'alert' : 'status');
+  el.textContent = text;
+  box.appendChild(el);
+  setTimeout(() => el.remove(), kind === 'bad' ? 8000 : 5000);
+}
+
+// A small form in a dialog. Resolves with the values, or null if cancelled.
+function ask({ title, text = '', fields = [], submit = 'OK', danger = false }) {
+  const dlg = document.getElementById('dialog');
+  const inputs = fields.map((f) => {
+    const id = 'dlg-' + f.name;
+    let control;
+    if (f.type === 'select') {
+      control = `<select id="${id}" name="${esc(f.name)}">${f.options.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(f.value) ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+    } else {
+      control = `<input id="${id}" name="${esc(f.name)}" type="${f.type === 'password' ? 'password' : 'text'}" value="${esc(f.value || '')}" placeholder="${esc(f.placeholder || '')}" ${f.required ? 'required' : ''} maxlength="${f.max || 128}" autocomplete="off" spellcheck="false">`;
+    }
+    return `<div class="field"><label for="${id}">${esc(f.label)}</label>${control}</div>`;
+  }).join('');
+  dlg.innerHTML = `
+    <form method="dialog" class="dialog-form">
+      <h2>${esc(title)}</h2>
+      ${text ? `<p class="sub">${esc(text)}</p>` : ''}
+      ${inputs}
+      <div class="actions">
+        <button class="btn ${danger ? 'danger' : 'primary'}" type="submit" value="ok">${esc(submit)}</button>
+        <button class="btn ghost" type="button" data-cancel>Cancel</button>
+      </div>
+    </form>`;
+  return new Promise((resolve) => {
+    const form = dlg.querySelector('form');
+    let done = false;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      if (dlg.open) dlg.close();
+      resolve(value);
+    };
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      finish(Object.fromEntries(new FormData(form).entries()));
+    });
+    dlg.querySelector('[data-cancel]').addEventListener('click', () => finish(null));
+    dlg.addEventListener('close', () => finish(null), { once: true });
+    dlg.showModal();
+    const first = dlg.querySelector('input, select');
+    (first || dlg.querySelector('button')).focus();
+  });
+}
+
+// Panel actions run on the server within a few seconds; report how it went.
+async function track(commandId, label) {
+  toast(`${label}: sent to the server…`);
+  for (let i = 0; i < 10; i++) {
+    await new Promise((r) => setTimeout(r, 2000));
+    let c;
+    try { c = await call('GET', '/commands/' + commandId); } catch { return; }
+    if (c.status === 'done') { toast(`${label}: ${c.result || 'done'}.`, 'ok'); return; }
+    if (c.status === 'failed' || c.status === 'expired') { toast(`${label}: ${c.result || 'failed'}.`, 'bad'); return; }
+  }
+  toast(`${label}: the server has not picked it up yet. It runs as soon as the server checks in.`, 'bad');
+}
+
+async function act(fn, okText) {
+  try {
+    const res = await fn();
+    if (okText) toast(okText, 'ok');
+    return res;
+  } catch (err) {
+    toast(err.message, 'bad');
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Login
+// ---------------------------------------------------------------------------
+
+async function screenLogin() {
+  const st = await hns.admin.status();
+  if (st.user) {
+    location.hash = '#/admin';
+    return;
+  }
+  if (!st.available) {
+    view.innerHTML = `
+      <div class="page-head"><div class="titles"><h1>Admin login</h1></div></div>
+      <section class="card form"><div class="field"><label>Not available yet</label>
+      <span class="hint">The admin page needs the KAYTOS service. Once it is set up, logging in works here.</span></div></section>`;
+    return;
+  }
+  const setup = await hns.admin.setupStatus();
+  const owner = setup.needsOwner;
+
+  view.innerHTML = `
+    <div class="page-head"><div class="titles"><h1>${owner ? 'Create the owner account' : 'Admin login'}</h1>
+      <div class="sub">${owner ? (setup.codeFrom === 'console'
+        ? 'First time setup. To get the setup code, open your game server\'s console (ZAP panel → Console) and type <b>kt_setupcode</b>.'
+        : 'First time setup. Enter the setup key from the KAYTOS service settings.') : 'For server admins. Your login is personal; do not share it.'}</div></div></div>
+    <form class="card form" id="login" autocomplete="off" style="max-width:460px">
+      ${owner ? `<div class="field"><label for="setupKey">Setup code</label><input id="setupKey" name="setupKey" required placeholder="XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false"></div>` : ''}
+      <div class="field"><label for="username">Username</label><input id="username" name="username" required maxlength="32" spellcheck="false" autocomplete="username"></div>
+      <div class="field"><label for="password">Password</label><input id="password" name="password" type="password" required maxlength="128" autocomplete="${owner ? 'new-password' : 'current-password'}">
+        ${owner ? '<span class="hint">At least 8 characters.</span>' : ''}</div>
+      <div class="actions">
+        <button class="btn primary" type="submit">${owner ? 'Create owner and log in' : 'Log in'}</button>
+        <span class="result" id="login-result" role="status"></span>
+      </div>
+    </form>`;
+
+  const form = document.getElementById('login');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const out = document.getElementById('login-result');
+    const body = Object.fromEntries(new FormData(form).entries());
+    out.className = 'result';
+    out.textContent = owner ? 'Creating…' : 'Logging in…';
+    try {
+      adminUser = owner ? await hns.admin.setup(body) : await hns.admin.login(body);
+      await refreshAdminLink();
+      location.hash = '#/admin';
+    } catch (err) {
+      out.className = 'result bad';
+      out.textContent = cleanError(err);
+    }
+  });
+  document.getElementById(owner ? 'setupKey' : 'username').focus();
+}
+
+// ---------------------------------------------------------------------------
+// Admin page
+// ---------------------------------------------------------------------------
+
+const TABS = [
+  ['players', 'Players', 'view'],
+  ['bans', 'Bans', 'view'],
+  ['whitelist', 'Whitelist', 'view'],
+  ['admins', 'In-game admins', 'view'],
+  ['logins', 'Admin logins', 'users'],
+  ['history', 'History', 'view']
+];
+
+async function screenAdmin(tab) {
+  if (!adminUser) {
+    location.hash = '#/login';
+    return;
+  }
+  // The overview also tells us the user's current role and permissions.
+  const ov = await call('GET', '/overview');
+  adminUser = { ...adminUser, ...ov.me };
+  await refreshAdminLink();
+  if (!TABS.some(([key, , p]) => key === tab && perm(p))) tab = 'players';
+
+  const tabs = TABS.filter(([, , p]) => perm(p)).map(([key, label]) =>
+    `<a class="tab${key === tab ? ' on' : ''}" role="tab" aria-selected="${key === tab}" href="#/admin/${key}">${esc(label)}</a>`).join('');
+
+  view.innerHTML = `
+    <div class="page-head"><div class="titles"><h1>Admin</h1>
+      <div class="sub">Signed in as ${esc(adminUser.username)} · ${esc(ROLE_LABEL[adminUser.role] || adminUser.role)}</div></div>
+      <button class="btn ghost" type="button" id="admin-refresh">Refresh</button></div>
+    <div class="tabs" role="tablist" aria-label="Admin sections">${tabs}</div>
+    <div id="admin-body" style="display:flex;flex-direction:column;gap:20px"><div class="loading">Loading…</div></div>`;
+  document.getElementById('admin-refresh').addEventListener('click', () => route());
+
+  const body = document.getElementById('admin-body');
+  const render = { players: tabPlayers, bans: tabBans, whitelist: tabWhitelist, admins: tabAdmins, logins: tabLogins, history: tabHistory }[tab];
+  await render(body, ov);
+}
+
+function emptyRow(text) {
+  return `<div class="empty">${esc(text)}</div>`;
+}
+
+// --- Players ---------------------------------------------------------------
+
+async function tabPlayers(body, ov) {
+  const live = ov.live;
+  const mapCard = perm('map') && ov.maps.length ? `
+    <section class="card form inline" aria-label="Change map">
+      <div class="field grow"><label for="map-pick">Change map</label>
+        <select id="map-pick">${ov.maps.map((m) => `<option value="${esc(m.name)}"${live && live.map === m.name ? ' selected' : ''}>${esc(m.name)}${m.category ? ' · ' + esc(m.category) : ''}</option>`).join('')}</select></div>
+      <button class="btn primary" type="button" id="map-go">Change map</button>
+    </section>` : '';
+
+  const rows = live && live.online.length ? live.online.map((p) => `
+    <div class="row arow arow-players">
+      <span class="who-sm"><a class="ellipsis" href="#/player/${encodeURIComponent(p.id)}" style="font-weight:600">${esc(p.name)}</a>
+        <span class="steam">${esc(p.id)}</span></span>
+      <span>${p.team ? `<span class="chip ${p.team === 'A' ? 'a' : 'b'}">Team ${esc(p.team)}</span>` : '<span class="chip">Spectator</span>'}</span>
+      <span>${p.whitelisted ? '<span class="pill on">Whitelisted</span>' : '<span class="pill off">Not whitelisted</span>'}</span>
+      <span class="btns">
+        ${perm('kick') ? `<button class="btn sm ghost" data-kick="${esc(p.id)}" data-name="${esc(p.name)}">Kick</button>` : ''}
+        ${perm('slay') ? `<button class="btn sm ghost" data-slay="${esc(p.id)}" data-name="${esc(p.name)}">Slay</button>` : ''}
+        ${perm('ban') ? `<button class="btn sm danger" data-ban="${esc(p.id)}" data-name="${esc(p.name)}">Ban</button>` : ''}
+        ${perm('whitelist') && !p.whitelisted ? `<button class="btn sm ghost" data-wl="${esc(p.id)}" data-name="${esc(p.name)}">Whitelist</button>` : ''}
+      </span>
+    </div>`).join('') : emptyRow(live ? 'Nobody is on the server right now.' : 'The server is not reporting right now. It may be offline, or KaytosCore is not running yet.');
+
+  let ownerCard = '';
+  if (perm('users')) {
+    const st = await call('GET', '/settings');
+    ownerCard = `
+    <form class="card form inline" id="addr-form" autocomplete="off">
+      <div class="field grow"><label for="addr">Server address for the Join button</label>
+        <input id="addr" name="serverAddress" value="${esc(st.serverAddress)}" placeholder="123.45.67.89:27015" spellcheck="false"></div>
+      <button class="btn ghost" type="submit">Save</button>
+    </form>`;
+  }
+
+  body.innerHTML = `
+    ${mapCard}
+    <section class="card list" aria-label="Players online">
+      <div class="card-head"><h2>On the server${live ? ` · ${esc(live.players)} / ${esc(live.maxPlayers)}` : ''}</h2>
+        <span class="small">${live ? 'Map ' + esc(live.map) : ''}</span></div>
+      ${rows}
+    </section>
+    ${ownerCard}`;
+
+  const addrForm = document.getElementById('addr-form');
+  if (addrForm) {
+    addrForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await act(() => call('POST', '/settings', Object.fromEntries(new FormData(addrForm).entries())), 'Saved. Players see it the next time Home loads.');
+    });
+  }
+
+  const go = document.getElementById('map-go');
+  if (go) {
+    go.addEventListener('click', async () => {
+      const map = document.getElementById('map-pick').value;
+      const ok = await ask({ title: 'Change map?', text: `Everyone on the server moves to ${map} in 3 seconds.`, submit: 'Change map' });
+      if (!ok) return;
+      const res = await act(() => call('POST', '/map', { map }));
+      if (res) track(res.commandId, 'Map change');
+    });
+  }
+
+  body.addEventListener('click', async (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const name = b.dataset.name;
+    if (b.dataset.kick) {
+      const v = await ask({ title: `Kick ${name}?`, fields: [{ name: 'reason', label: 'Reason (shown to the player)', placeholder: 'Kicked by an admin' }], submit: 'Kick' });
+      if (!v) return;
+      const res = await act(() => call('POST', '/kick', { steamid: b.dataset.kick, reason: v.reason }));
+      if (res) track(res.commandId, `Kick ${name}`);
+    } else if (b.dataset.slay) {
+      const v = await ask({ title: `Slay ${name}?`, submit: 'Slay' });
+      if (!v) return;
+      const res = await act(() => call('POST', '/slay', { steamid: b.dataset.slay }));
+      if (res) track(res.commandId, `Slay ${name}`);
+    } else if (b.dataset.ban) {
+      const v = await banDialog(name);
+      if (!v) return;
+      const res = await act(() => call('POST', '/ban', { steamid: b.dataset.ban, name, minutes: Number(v.minutes), reason: v.reason }));
+      if (res) track(res.commandId, `Ban ${name}`);
+    } else if (b.dataset.wl) {
+      const res = await act(() => call('POST', '/whitelist', { steamid: b.dataset.wl, name }), `${name} is now whitelisted.`);
+      if (res) route();
+    }
+  });
+}
+
+function banDialog(name) {
+  return ask({
+    title: name ? `Ban ${name}` : 'Ban a player',
+    fields: [
+      { name: 'minutes', label: 'Length', type: 'select', options: BAN_LENGTHS, value: '1440' },
+      { name: 'reason', label: 'Reason (shown to the player)', placeholder: 'e.g. Cheating' }
+    ],
+    submit: 'Ban',
+    danger: true
+  });
+}
+
+// --- Bans ------------------------------------------------------------------
+
+async function tabBans(body) {
+  const list = await call('GET', '/bans');
+  const form = perm('ban') ? `
+    <form class="card form inline" id="ban-form" autocomplete="off">
+      <div class="field grow"><label for="ban-steam">SteamID or Steam profile link</label><input id="ban-steam" name="steamid" required placeholder="STEAM_0:1:12345678" spellcheck="false"></div>
+      <div class="field"><label for="ban-name">Name (optional)</label><input id="ban-name" name="name" maxlength="64"></div>
+      <div class="field"><label for="ban-len">Length</label><select id="ban-len" name="minutes">${BAN_LENGTHS.map(([v, l]) => `<option value="${v}"${v === '1440' ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="field grow"><label for="ban-reason">Reason</label><input id="ban-reason" name="reason" maxlength="128"></div>
+      <button class="btn danger" type="submit">Ban</button>
+    </form>` : '';
+
+  const rows = list.map((b) => {
+    const status = b.active
+      ? `<span class="pill off">${b.expires ? 'Until ' + esc(unixWhen(b.expires)) : 'Permanent'}</span>`
+      : b.unbannedBy ? `<span class="pill">Unbanned by ${esc(b.unbannedBy)}</span>` : '<span class="pill">Expired</span>';
+    return `
+    <div class="row arow arow-bans">
+      <span class="who-sm"><span class="ellipsis" style="font-weight:600">${esc(b.name || 'Unknown')}</span><span class="steam">${esc(b.steamid)}</span></span>
+      <span class="ellipsis">${esc(b.reason)}</span>
+      <span class="muted">${esc(b.admin)} · ${esc(unixWhen(b.created))}</span>
+      <span>${status}</span>
+      <span class="btns">${b.active && perm('unban') ? `<button class="btn sm ghost" data-unban="${esc(b.id)}" data-name="${esc(b.name || b.steamid)}">Unban</button>` : ''}</span>
+    </div>`;
+  }).join('') || emptyRow('No bans yet.');
+
+  body.innerHTML = `${form}<section class="card list" aria-label="Bans"><div class="card-head"><h2>Bans</h2><span class="small">Active first</span></div>${rows}</section>`;
+
+  const f = document.getElementById('ban-form');
+  if (f) {
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const v = Object.fromEntries(new FormData(f).entries());
+      const res = await act(() => call('POST', '/ban', { ...v, minutes: Number(v.minutes) }), 'Banned.');
+      if (res) route();
+    });
+  }
+  body.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-unban]');
+    if (!b) return;
+    const ok = await ask({ title: `Unban ${b.dataset.name}?`, submit: 'Unban' });
+    if (!ok) return;
+    const res = await act(() => call('POST', '/unban', { id: Number(b.dataset.unban) }), 'Unbanned.');
+    if (res) route();
+  });
+}
+
+// --- Whitelist -------------------------------------------------------------
+
+async function tabWhitelist(body) {
+  const list = await call('GET', '/whitelist');
+  const form = perm('whitelist') ? `
+    <form class="card form inline" id="wl-form" autocomplete="off">
+      <div class="field grow"><label for="wl-steam">SteamID or Steam profile link</label><input id="wl-steam" name="steamid" required placeholder="STEAM_0:1:12345678 or steamcommunity.com/profiles/…" spellcheck="false"></div>
+      <div class="field"><label for="wl-name">Name</label><input id="wl-name" name="name" maxlength="64"></div>
+      <div class="field grow"><label for="wl-note">Note (optional)</label><input id="wl-note" name="note" maxlength="128" placeholder="e.g. friend of Svart"></div>
+      <button class="btn primary" type="submit">Add</button>
+    </form>` : '';
+
+  body.innerHTML = `${form}
+    <section class="card list" aria-label="Whitelist">
+      <div class="card-head"><h2>Whitelist · ${list.length}</h2>
+        <input class="mini-search" id="wl-filter" type="search" placeholder="Filter" aria-label="Filter the whitelist"></div>
+      <div id="wl-rows"></div>
+    </section>`;
+
+  const rowsBox = document.getElementById('wl-rows');
+  const draw = (q) => {
+    const needle = q.trim().toLowerCase();
+    rowsBox.innerHTML = list.filter((w) => !needle || w.name.toLowerCase().includes(needle) || w.steamid.toLowerCase().includes(needle) || w.note.toLowerCase().includes(needle)).map((w) => `
+      <div class="row arow arow-wl">
+        <span class="who-sm"><span class="ellipsis" style="font-weight:600">${esc(w.name || 'No name')}</span><span class="steam">${esc(w.steamid)}</span></span>
+        <span class="ellipsis muted">${esc(w.note)}</span>
+        <span class="muted">${esc(w.addedBy)} · ${esc(unixWhen(w.addedAt))}</span>
+        <span class="btns">${perm('whitelist') ? `<button class="btn sm ghost" data-wlrm="${esc(w.steamid)}" data-name="${esc(w.name || w.steamid)}">Remove</button>` : ''}</span>
+      </div>`).join('') || emptyRow(list.length ? 'No match.' : 'Nobody is whitelisted yet. Add players above; everyone else is kicked when joining.');
+  };
+  draw('');
+  document.getElementById('wl-filter').addEventListener('input', (e) => draw(e.target.value));
+
+  const f = document.getElementById('wl-form');
+  if (f) {
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await act(() => call('POST', '/whitelist', Object.fromEntries(new FormData(f).entries())), 'Added to the whitelist.');
+      if (res) route();
+    });
+  }
+  rowsBox.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-wlrm]');
+    if (!b) return;
+    const ok = await ask({ title: `Remove ${b.dataset.name} from the whitelist?`, text: 'They can no longer join. If they are on the server now, they stay until they leave.', submit: 'Remove', danger: true });
+    if (!ok) return;
+    const res = await act(() => call('DELETE', '/whitelist/' + encodeURIComponent(b.dataset.wlrm)), 'Removed.');
+    if (res) route();
+  });
+}
+
+// --- In-game admins --------------------------------------------------------
+
+async function tabAdmins(body) {
+  const data = await call('GET', '/admins');
+  const presets = data.presets;
+  const rankOf = (flags) => {
+    const hit = Object.values(presets).find((p) => p.flags === flags);
+    return hit ? hit.label : 'Custom (' + flags + ')';
+  };
+  const form = perm('admins') ? `
+    <form class="card form inline" id="adm-form" autocomplete="off">
+      <div class="field grow"><label for="adm-steam">SteamID or Steam profile link</label><input id="adm-steam" name="steamid" required placeholder="STEAM_0:1:12345678" spellcheck="false"></div>
+      <div class="field"><label for="adm-name">Name</label><input id="adm-name" name="name" maxlength="64"></div>
+      <div class="field"><label for="adm-rank">Rank</label><select id="adm-rank" name="preset">${Object.entries(presets).map(([k, p]) => `<option value="${esc(k)}">${esc(p.label)}</option>`).join('')}</select></div>
+      <button class="btn primary" type="submit">Add admin</button>
+    </form>` : '';
+
+  const rows = data.list.map((a) => `
+    <div class="row arow arow-admins">
+      <span class="who-sm"><span class="ellipsis" style="font-weight:600">${esc(a.name || 'No name')}</span><span class="steam">${esc(a.steamid)}</span></span>
+      <span><span class="pill">${esc(rankOf(a.flags))}</span></span>
+      <span class="muted">${esc(a.addedBy)} · ${esc(unixWhen(a.addedAt))}</span>
+      <span class="btns">${perm('admins') ? `<button class="btn sm ghost" data-admrm="${esc(a.steamid)}" data-name="${esc(a.name || a.steamid)}">Remove</button>` : ''}</span>
+    </div>`).join('') || emptyRow('No in-game admins from the panel yet.');
+
+  body.innerHTML = `${form}
+    <section class="card list" aria-label="In-game admins">
+      <div class="card-head"><h2>In-game admins</h2><span class="small">Applied on the server when they join</span></div>
+      ${rows}
+    </section>
+    <p class="sub" style="margin:0">Watcher can run mixes. Full Watcher can also kick and manage watchers. Admin can kick, ban, slay and change maps in-game. Owner has every right.</p>`;
+
+  const f = document.getElementById('adm-form');
+  if (f) {
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await act(() => call('POST', '/admins', Object.fromEntries(new FormData(f).entries())), 'Admin added. Applies on the server within a few seconds.');
+      if (res) route();
+    });
+  }
+  body.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-admrm]');
+    if (!b) return;
+    const ok = await ask({ title: `Remove admin from ${b.dataset.name}?`, submit: 'Remove', danger: true });
+    if (!ok) return;
+    const res = await act(() => call('DELETE', '/admins/' + encodeURIComponent(b.dataset.admrm)), 'Admin removed.');
+    if (res) route();
+  });
+}
+
+// --- Admin logins (owner) --------------------------------------------------
+
+async function tabLogins(body) {
+  const list = await call('GET', '/users');
+  const roleOptions = Object.entries(ROLE_LABEL);
+  body.innerHTML = `
+    <form class="card form inline" id="user-form" autocomplete="off">
+      <div class="field"><label for="u-name">Username</label><input id="u-name" name="username" required maxlength="32" spellcheck="false" autocomplete="off"></div>
+      <div class="field"><label for="u-pass">Password (8+ characters)</label><input id="u-pass" name="password" type="password" required maxlength="128" autocomplete="new-password"></div>
+      <div class="field"><label for="u-role">Role</label><select id="u-role" name="role">${roleOptions.map(([v, l]) => `<option value="${v}"${v === 'watcher' ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+      <button class="btn primary" type="submit">Create login</button>
+    </form>
+    <section class="card list" aria-label="Admin logins">
+      <div class="card-head"><h2>Admin logins</h2><span class="small">Who can open this page</span></div>
+      ${list.map((u) => `
+        <div class="row arow arow-users">
+          <span class="who-sm"><span style="font-weight:600">${esc(u.username)}${u.id === adminUser.id ? ' <span class="muted">(you)</span>' : ''}</span>
+            <span class="steam">${u.lastLogin ? 'Last login ' + esc(unixWhen(u.lastLogin)) : 'Never logged in'}</span></span>
+          <span><select aria-label="Role for ${esc(u.username)}" data-role="${esc(u.id)}">${roleOptions.map(([v, l]) => `<option value="${v}"${v === u.role ? ' selected' : ''}>${l}</option>`).join('')}</select></span>
+          <span>${u.disabled ? '<span class="pill off">Disabled</span>' : '<span class="pill on">Active</span>'}</span>
+          <span class="btns">
+            <button class="btn sm ghost" data-pass="${esc(u.id)}" data-name="${esc(u.username)}">New password</button>
+            ${u.id !== adminUser.id ? `<button class="btn sm ghost" data-toggle="${esc(u.id)}" data-off="${u.disabled ? '0' : '1'}" data-name="${esc(u.username)}">${u.disabled ? 'Enable' : 'Disable'}</button>
+            <button class="btn sm danger" data-del="${esc(u.id)}" data-name="${esc(u.username)}">Remove</button>` : ''}
+          </span>
+        </div>`).join('')}
+    </section>
+    <p class="sub" style="margin:0">Watcher: kick, slay, change map. Admin: also ban, unban and the whitelist. Owner: everything, including in-game admins and these logins.</p>`;
+
+  const f = document.getElementById('user-form');
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const res = await act(() => call('POST', '/users', Object.fromEntries(new FormData(f).entries())), 'Login created. Give the username and password to the person privately.');
+    if (res) route();
+  });
+  body.addEventListener('change', async (e) => {
+    const sel = e.target.closest('[data-role]');
+    if (!sel) return;
+    const res = await act(() => call('PATCH', '/users/' + sel.dataset.role, { role: sel.value }), 'Role changed.');
+    if (!res) route();
+  });
+  body.addEventListener('click', async (e) => {
+    const b = e.target.closest('button[data-pass], button[data-toggle], button[data-del]');
+    if (!b) return;
+    if (b.dataset.pass) {
+      const v = await ask({ title: `New password for ${b.dataset.name}`, fields: [{ name: 'password', label: 'Password (8+ characters)', type: 'password', required: true }], submit: 'Save' });
+      if (!v) return;
+      await act(() => call('PATCH', '/users/' + b.dataset.pass, { password: v.password }), 'Password changed.');
+    } else if (b.dataset.toggle) {
+      const off = b.dataset.off === '1';
+      const res = await act(() => call('PATCH', '/users/' + b.dataset.toggle, { disabled: off }), off ? 'Login disabled.' : 'Login enabled.');
+      if (res) route();
+    } else if (b.dataset.del) {
+      const ok = await ask({ title: `Remove the login ${b.dataset.name}?`, text: 'They can no longer open the admin page.', submit: 'Remove', danger: true });
+      if (!ok) return;
+      const res = await act(() => call('DELETE', '/users/' + b.dataset.del), 'Login removed.');
+      if (res) route();
+    }
+  });
+}
+
+// --- History ---------------------------------------------------------------
+
+async function tabHistory(body) {
+  const list = await call('GET', '/history?limit=200');
+  const rows = list.map((a) => {
+    const target = a.action === 'map' ? a.details : (a.targetName || a.targetId);
+    const details = a.action === 'map' ? '' : a.details;
+    return `
+    <div class="row arow arow-history">
+      <span class="muted">${esc(unixWhen(a.at))}</span>
+      <span><span class="pill ${a.source === 'game' ? '' : 'on'}">${a.source === 'game' ? 'In-game' : 'Panel'}</span></span>
+      <span class="ellipsis" style="font-weight:600">${esc(a.admin)}</span>
+      <span class="ellipsis">${esc(ACTION_LABEL[a.action] || a.action)} <b>${esc(target)}</b></span>
+      <span class="ellipsis muted">${esc(details)}</span>
+    </div>`;
+  }).join('') || emptyRow('Nothing yet.');
+  body.innerHTML = `<section class="card list" aria-label="History"><div class="card-head"><h2>History</h2><span class="small">Newest first, panel and in-game</span></div>${rows}</section>`;
+}

@@ -1,0 +1,52 @@
+'use strict';
+
+// Real data from the KAYTOS service (Cloudflare). Same five functions and
+// shapes as the sample data, plus the admin calls.
+
+const TIMEOUT_MS = 10000;
+
+function makeApi(baseUrl) {
+  const base = String(baseUrl || '').replace(/\/+$/, '');
+
+  async function request(method, path, body, token) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+    try {
+      const res = await fetch(base + '/api' + path, {
+        method,
+        signal: ctrl.signal,
+        headers: {
+          ...(body ? { 'content-type': 'application/json' } : {}),
+          ...(token ? { authorization: 'Bearer ' + token } : {})
+        },
+        body: body ? JSON.stringify(body) : undefined
+      });
+      let data = null;
+      try { data = await res.json(); } catch { data = null; }
+      if (!res.ok) {
+        const err = new Error((data && data.error) || `The service answered ${res.status}.`);
+        err.status = res.status;
+        throw err;
+      }
+      return data;
+    } catch (err) {
+      if (err.status) throw err;
+      const e = new Error(err.name === 'AbortError' ? 'The KAYTOS service did not answer in time.' : 'Could not reach the KAYTOS service.');
+      e.status = 0;
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return {
+    request,
+    home: () => request('GET', '/home'),
+    matches: () => request('GET', '/matches'),
+    match: (id) => request('GET', '/matches/' + encodeURIComponent(id)),
+    players: (q) => request('GET', '/players?q=' + encodeURIComponent(q || '')),
+    player: (id) => request('GET', '/players/' + encodeURIComponent(id))
+  };
+}
+
+module.exports = { makeApi };

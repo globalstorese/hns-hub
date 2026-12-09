@@ -1,0 +1,98 @@
+// KAYTOS API (Cloudflare Worker).
+// Public: home, matches, players. Admin: login + actions, checked per role.
+import { connect, HttpError } from './db.js';
+import * as pub from './public.js';
+import * as adm from './admin.js';
+
+const json = (data, status = 200) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
+  });
+
+async function readBody(request) {
+  const text = await request.text();
+  if (text.length > 10000) throw new HttpError(413, 'Request too large.');
+  if (!text) return {};
+  try {
+    const data = JSON.parse(text);
+    return data && typeof data === 'object' ? data : {};
+  } catch {
+    throw new HttpError(400, 'Bad request.');
+  }
+}
+
+async function route(request, env, db) {
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, '') || '/';
+  const method = request.method;
+  const parts = path.split('/').filter(Boolean); // ['api', ...]
+  if (parts[0] !== 'api') throw new HttpError(404, 'Not found.');
+  const [, a, b, c] = parts;
+
+  // Public
+  if (method === 'GET' && a === 'health') return { ok: true, version: 1 };
+  if (method === 'GET' && a === 'home' && !b) return pub.home(db, env);
+  if (method === 'GET' && a === 'matches' && !b) return pub.matches(db);
+  if (method === 'GET' && a === 'matches' && b) return pub.match(db, decodeURIComponent(b));
+  if (method === 'GET' && a === 'players' && !b) return pub.players(db, url.searchParams.get('q'));
+  if (method === 'GET' && a === 'players' && b) return pub.player(db, decodeURIComponent(b));
+
+  // Setup + login
+  if (a === 'setup' && method === 'GET') return adm.setupStatus(db, env);
+  if (a === 'setup' && method === 'POST') return adm.setupOwner(db, env, await readBody(request));
+  if (a === 'login' && method === 'POST') return adm.login(db, env, await readBody(request));
+
+  if (a !== 'admin') throw new HttpError(404, 'Not found.');
+  const user = await adm.authUser(db, env, request);
+
+  if (method === 'GET' && b === 'me') return { user: { id: user.id, username: user.username, role: user.role } };
+  if (method === 'GET' && b === 'overview') return adm.overview(db, user);
+  if (method === 'POST' && b === 'kick') return adm.kick(db, user, await readBody(request));
+  if (method === 'POST' && b === 'slay') return adm.slay(db, user, await readBody(request));
+  if (method === 'POST' && b === 'ban') return adm.ban(db, user, await readBody(request));
+  if (method === 'POST' && b === 'unban') return adm.unban(db, user, await readBody(request));
+  if (method === 'POST' && b === 'map') return adm.changeMap(db, user, await readBody(request));
+  if (method === 'GET' && b === 'bans') return adm.bans(db, user);
+  if (method === 'GET' && b === 'history') return adm.history(db, user, url.searchParams.get('limit'));
+  if (method === 'GET' && b === 'commands' && c) return adm.commandStatus(db, user, c);
+  if (method === 'GET' && b === 'settings') return adm.settings(db, user);
+  if (method === 'POST' && b === 'settings') return adm.saveSettings(db, user, await readBody(request));
+
+  if (b === 'whitelist') {
+    if (method === 'GET' && !c) return adm.whitelist(db, user);
+    if (method === 'POST' && !c) return adm.whitelistAdd(db, user, await readBody(request));
+    if (method === 'DELETE' && c) return adm.whitelistRemove(db, user, c);
+  }
+  if (b === 'admins') {
+    if (method === 'GET' && !c) return adm.admins(db, user);
+    if (method === 'POST' && !c) return adm.adminAdd(db, user, await readBody(request));
+    if (method === 'DELETE' && c) return adm.adminRemove(db, user, c);
+  }
+  if (b === 'users') {
+    if (method === 'GET' && !c) return adm.users(db, user);
+    if (method === 'POST' && !c) return adm.userAdd(db, user, await readBody(request));
+    if (method === 'PATCH' && c) return adm.userUpdate(db, user, c, await readBody(request));
+    if (method === 'DELETE' && c) return adm.userRemove(db, user, c);
+  }
+  throw new HttpError(404, 'Not found.');
+}
+
+export default {
+  async fetch(request, env) {
+    let db;
+    try {
+      db = await connect(env);
+      return json(await route(request, env, db));
+    } catch (err) {
+      if (err instanceof HttpError) return json({ error: err.message }, err.status);
+      console.error(err);
+      const msg = /ECONNREFUSED|ETIMEDOUT|connect|Access denied/i.test(String(err && err.message))
+        ? 'Could not reach the database.'
+        : 'Something went wrong on the server.';
+      return json({ error: msg }, 500);
+    } finally {
+      if (db) db.end().catch(() => {});
+    }
+  }
+};

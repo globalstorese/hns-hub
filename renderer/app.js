@@ -67,36 +67,37 @@ function scoreLine(m) {
   return `<span class="num"><span class="ta">A ${esc(score(m.rules, m.scoreA))}</span> <span style="color:var(--faint)">–</span> <span class="tb">${esc(score(m.rules, m.scoreB))} B</span></span>`;
 }
 
-let config = { server: '', source: 'sample' };
+let config = { server: '', api: '' };
 let appVersion = '';
-let lastLive = null;
+let lastLive = null;     // direct server query (player count, map)
+let lastService = null;  // live state reported by the KAYTOS service
+let serverAddr = '';
 
 // ---------------------------------------------------------------------------
 // Live server (sidebar + home card)
 // ---------------------------------------------------------------------------
 
 async function refreshLive() {
-  if (config.server) {
-    lastLive = await hns.queryServer();
-  } else {
-    lastLive = null;
-  }
+  serverAddr = await hns.serverAddress();
+  lastLive = serverAddr ? await hns.queryServer() : null;
   renderSideStatus();
   return lastLive;
 }
 
 function renderSideStatus() {
-  if (!config.server) {
+  const svc = lastService;
+  if (svc) {
+    sideStatus.innerHTML = `<div style="display:flex;align-items:center;gap:8px;font-weight:600"><span class="dot"></span>${esc(svc.players)} / ${esc(svc.maxPlayers)} online</div>
+      <div class="small ellipsis">${esc(svc.map)}</div>`;
+  } else if (!serverAddr) {
     sideStatus.innerHTML = `<div style="display:flex;align-items:center;gap:8px;font-weight:600"><span class="dot grey"></span>No server set</div>
       <a class="small" href="#/settings" style="color:var(--a-text)">Add it in Settings</a>`;
-    return;
-  }
-  if (lastLive && lastLive.ok) {
+  } else if (lastLive && lastLive.ok) {
     sideStatus.innerHTML = `<div style="display:flex;align-items:center;gap:8px;font-weight:600"><span class="dot"></span>${esc(lastLive.players)} / ${esc(lastLive.maxPlayers)} online</div>
       <div class="small ellipsis">${esc(lastLive.map)}</div>`;
   } else {
     sideStatus.innerHTML = `<div style="display:flex;align-items:center;gap:8px;font-weight:600"><span class="dot off"></span>Server offline</div>
-      <div class="small ellipsis">${esc(config.server)}</div>`;
+      <div class="small ellipsis">${esc(serverAddr)}</div>`;
   }
 }
 
@@ -104,11 +105,47 @@ function renderSideStatus() {
 // Screens
 // ---------------------------------------------------------------------------
 
-async function screenHome() {
-  const [data, live] = await Promise.all([hns.home(), refreshLive()]);
-  let liveCard;
+function chipsFor(online) {
+  return online.map((p) => {
+    const cls = p.team === 'A' ? 'chip a' : p.team === 'B' ? 'chip b' : 'chip';
+    return `<a class="${cls}" href="#/player/${encodeURIComponent(p.id)}">${esc(p.name)}</a>`;
+  }).join('');
+}
 
-  if (config.server && live && live.ok) {
+async function screenHome() {
+  const data = await hns.home();
+  lastService = data.live || null;
+  // The service already reports the server; only ask the server directly when it does not.
+  let live = null;
+  if (data.live) {
+    serverAddr = await hns.serverAddress();
+    renderSideStatus();
+  } else {
+    live = await refreshLive();
+  }
+  let liveCard;
+  const l = data.live;
+
+  if (l) {
+    const top = l.mix
+      ? `<div class="status-line"><span class="dot"></span><span class="ok">Mix live</span><span class="sub">· Round ${esc(l.mix.round)}${l.mix.rounds ? ' of ' + esc(l.mix.rounds) : ''} · ${esc(l.mix.rules)}</span></div>
+        <div class="score">
+          <div class="team"><span class="label ta">Team A</span><span class="num">${esc(score(l.mix.rules, l.mix.scoreA))}</span></div>
+          <span class="dash">–</span>
+          <div class="team"><span class="label tb">Team B</span><span class="num">${esc(score(l.mix.rules, l.mix.scoreB))}</span></div>
+        </div>`
+      : `<div class="status-line"><span class="dot"></span><span class="ok">Online</span><span class="sub">· No mix running</span></div>
+        <div class="score"><div class="team"><span class="label sub">Players</span><span class="num">${esc(l.players)} / ${esc(l.maxPlayers)}</span></div></div>`;
+    liveCard = `
+      <div class="left">
+        ${top}
+        <div class="sub">Map <span style="color:var(--text)">${esc(l.map)}</span> · Players <span style="color:var(--text)">${esc(l.players)} / ${esc(l.maxPlayers)}</span></div>
+      </div>
+      <div class="right">
+        <div class="overline">On the server now</div>
+        <div class="chips">${chipsFor(l.online) || '<span class="sub">Nobody right now.</span>'}</div>
+      </div>`;
+  } else if (serverAddr && live && live.ok) {
     const names = (live.list || []).map((p) => `<span class="chip">${esc(p.name)}</span>`).join('');
     liveCard = `
       <div class="left">
@@ -118,34 +155,19 @@ async function screenHome() {
       </div>
       <div class="right">
         <div class="overline">On the server now</div>
-        <div class="chips">${names || '<span class="sub">The server does not share its player list.</span>'}</div>
+        <div class="chips">${names || '<span class="sub">Nobody right now.</span>'}</div>
       </div>`;
-  } else if (config.server) {
+  } else if (serverAddr) {
     liveCard = `
       <div class="left">
-        <div class="status-line"><span class="dot off"></span><span class="bad">No reply</span><span class="sub">· ${esc(config.server)}</span></div>
-        <div class="sub">The server is offline, or the address in Settings is wrong.</div>
-        <div><a class="btn ghost" href="#/settings">Check the address</a></div>
+        <div class="status-line"><span class="dot off"></span><span class="bad">No reply</span><span class="sub">· ${esc(serverAddr)}</span></div>
+        <div class="sub">The server is offline or restarting.</div>
       </div>`;
   } else {
-    const l = data.live;
-    const chips = l.online.map((p) => {
-      const cls = p.team === 'A' ? 'chip a' : p.team === 'B' ? 'chip b' : 'chip';
-      return `<a class="${cls}" href="#/player/${encodeURIComponent(p.id)}">${esc(p.name)}</a>`;
-    }).join('');
     liveCard = `
       <div class="left">
-        <div class="status-line"><span class="dot"></span><span class="ok">Mix live</span><span class="sub">· Round ${esc(l.mix.round)} of ${esc(l.mix.rounds)} · ${esc(l.mix.rules)}</span></div>
-        <div class="score">
-          <div class="team"><span class="label ta">Team A</span><span class="num">${esc(mmss(l.mix.scoreA))}</span></div>
-          <span class="dash">–</span>
-          <div class="team"><span class="label tb">Team B</span><span class="num">${esc(mmss(l.mix.scoreB))}</span></div>
-        </div>
-        <div class="sub">Map <span style="color:var(--text)">${esc(l.map)}</span> · Players <span style="color:var(--text)">${esc(l.players)} / ${esc(l.maxPlayers)}</span></div>
-      </div>
-      <div class="right">
-        <div class="overline">On the server now</div>
-        <div class="chips">${chips}</div>
+        <div class="status-line"><span class="dot grey"></span><span class="sub">No server set yet</span></div>
+        <div><a class="btn ghost" href="#/settings">Set your server</a></div>
       </div>`;
   }
 
@@ -165,16 +187,17 @@ async function screenHome() {
       <span class="right num" style="font-weight:600">${esc(mmss(t.avgSurv))}</span>
     </a>`).join('');
 
-  const joinable = config.server && live && live.ok;
+  const name = (l && l.hostname) || (live && live.ok && live.name) || '';
+  const joinable = serverAddr && ((live && live.ok) || l);
   view.innerHTML = `
     <div class="page-head">
       <div class="titles">
         <h1>Home</h1>
-        <div class="sub">${config.server ? esc((live && live.ok && live.name) || config.server) + ' · ' + esc(config.server) : 'No server set yet'}${data.sample ? ' &nbsp;<span class="pill sample">Sample data</span>' : ''}</div>
+        <div class="sub">${serverAddr ? (name ? esc(name) + ' · ' : '') + esc(serverAddr) : 'No server set yet'}${data.sample ? ' &nbsp;<span class="pill sample">Sample data</span>' : ''}</div>
       </div>
       ${joinable
-        ? `<a class="btn primary" href="#" data-join="${esc(config.server)}">Join server</a>`
-        : `<a class="btn ghost" href="#/settings">${config.server ? 'Server settings' : 'Set your server'}</a>`}
+        ? `<a class="btn primary" href="#" data-join="${esc(serverAddr)}">Join server</a>`
+        : `<a class="btn ghost" href="#/settings">Server settings</a>`}
     </div>
     <section class="card live" aria-label="Live server">${liveCard}</section>
     <div class="cols">
@@ -369,7 +392,7 @@ async function screenPlayer(id) {
     ['Stabs', p.stabsPerMix.toFixed(1), 'Per mix'],
     ['Flash time', p.flashPerMix.toFixed(1) + 's', 'CTs blinded per mix'],
     ['Ownages', p.ownages, 'All time'],
-    ['Best survive', mmss(p.bestSurv), p.fullRounds ? `Full round, ${p.fullRounds} times` : 'No full rounds yet']
+    ['Best survive', mmss(p.bestSurv), p.fullRounds == null ? 'Longest round as TT' : p.fullRounds ? `Full round, ${p.fullRounds} times` : 'No full rounds yet']
   ].map(([k, v, n]) => `<div class="card tile"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span><span class="n">${esc(n)}</span></div>`).join('');
 
   const last10 = p.recent.slice(0, 10).reverse();
@@ -413,12 +436,13 @@ async function screenPlayer(id) {
 }
 
 async function screenSettings() {
+  const source = await hns.dataSource();
   view.innerHTML = `
     <div class="page-head"><div class="titles"><h1>Settings</h1><div class="sub">Saved on this computer only.</div></div></div>
     <form class="card form" id="settings" autocomplete="off">
       <div class="field">
         <label for="server">Server address</label>
-        <span class="hint">The IP and port players use to connect, for example 123.45.67.89:27015. Used for the live player count and the Join button.</span>
+        <span class="hint">The IP and port players use to connect, for example 123.45.67.89:27015. Leave empty to use the address the KAYTOS service reports.</span>
         <input id="server" name="server" value="${esc(config.server)}" placeholder="123.45.67.89:27015" spellcheck="false">
       </div>
       <div class="actions">
@@ -437,12 +461,32 @@ async function screenSettings() {
         <span id="update-result"></span>
       </div>
     </section>
-    <section class="card form" aria-label="Stats source">
+    <form class="card form" id="service" autocomplete="off">
       <div class="field">
-        <label>Match and player stats</label>
-        <span class="hint">Showing sample data. Real mixes, rounds and player stats appear here once the server's stats database is connected.</span>
+        <label for="api">KAYTOS service</label>
+        <span class="hint">${source === 'service' ? 'Connected: stats and the admin page come from the KAYTOS service.' : 'Showing sample data. Real stats appear once the KAYTOS service is connected.'} Only change this if an admin asks you to.</span>
+        <input id="api" name="api" value="${esc(config.api)}" placeholder="Built-in address" spellcheck="false">
       </div>
-    </section>`;
+      <div class="actions">
+        <button class="btn ghost" type="submit">Save</button>
+        <span class="result" id="api-result" role="status"></span>
+      </div>
+    </form>`;
+
+  document.getElementById('service').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const value = document.getElementById('api').value.trim();
+    const out = document.getElementById('api-result');
+    if (value && !/^https?:\/\/\S+$/.test(value)) {
+      out.className = 'result bad';
+      out.textContent = 'The address should start with https://';
+      return;
+    }
+    config = await hns.setConfig({ api: value });
+    out.className = 'result ok';
+    out.textContent = 'Saved.';
+    refreshAdminLink();
+  });
 
   document.getElementById('update-result').replaceWith(updateResultLine());
   document.getElementById('check-update').addEventListener('click', async () => {
@@ -469,7 +513,7 @@ async function screenSettings() {
 
   document.getElementById('test').addEventListener('click', async () => {
     await save();
-    if (!config.server) {
+    if (!config.server && !(await hns.serverAddress())) {
       result.className = 'result bad';
       result.textContent = 'Enter an address first.';
       return;
@@ -551,16 +595,38 @@ hns.onUpdate(renderUpdate);
 // Router
 // ---------------------------------------------------------------------------
 
-async function route() {
+// One page load at a time; if the user moves on meanwhile, load the newest
+// page right after, so a slow page can never paint over the current one.
+let routing = false;
+let routeAgain = false;
+
+async function route(quiet) {
+  if (routing) {
+    routeAgain = true;
+    return;
+  }
+  routing = true;
+  try {
+    await loadPage(quiet === true);
+  } finally {
+    routing = false;
+    if (routeAgain) {
+      routeAgain = false;
+      route();
+    }
+  }
+}
+
+async function loadPage(quiet) {
   const hash = location.hash || '#/home';
   const [, page, arg] = hash.split('/');
-  const navKey = page === 'match' ? 'matches' : page === 'player' ? 'players' : page;
+  const navKey = page === 'match' ? 'matches' : page === 'player' ? 'players' : page === 'login' ? 'admin' : page;
   document.querySelectorAll('[data-nav]').forEach((a) => {
     a.classList.toggle('active', a.dataset.nav === navKey);
     if (a.dataset.nav === navKey) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
 
-  view.innerHTML = '<div class="loading">Loading…</div>';
+  if (!quiet) view.innerHTML = '<div class="loading">Loading…</div>';
   try {
     switch (page) {
       case 'matches': await screenMatches(); break;
@@ -568,16 +634,31 @@ async function route() {
       case 'players': await screenPlayers(); break;
       case 'player': await screenPlayer(decodeURIComponent(arg || '')); break;
       case 'settings': await screenSettings(); break;
+      case 'login': await screenLogin(); break;
+      case 'admin': await screenAdmin(arg || 'players'); break;
       default: await screenHome();
     }
   } catch (err) {
-    view.innerHTML = `<div class="empty">Something went wrong: ${esc(err && err.message || err)}</div>`;
+    view.innerHTML = `
+      <section class="card form" style="max-width:560px">
+        <div class="field"><label>Could not load this page</label><span class="hint">${esc(cleanError(err))}</span></div>
+        <div class="actions"><button class="btn ghost" type="button" data-retry>Try again</button><a class="btn ghost" href="#/settings">Settings</a></div>
+      </section>`;
   }
-  window.scrollTo(0, 0);
+  if (!quiet) window.scrollTo(0, 0);
 }
 
 // Join and Steam buttons go through the app so only safe links open.
+// Errors from the app's background process arrive wrapped; show only the message.
+function cleanError(err) {
+  return String((err && err.message) || err || 'Unknown error').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+}
+
 document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-retry]')) {
+    route();
+    return;
+  }
   const join = e.target.closest('[data-join]');
   if (join) {
     e.preventDefault();
@@ -599,16 +680,19 @@ window.addEventListener('hashchange', route);
   appVersion = upd.current;
   renderUpdate(upd);
   renderSideStatus();
+  await refreshAdminLink();
   await route();
   // Keep the player count fresh.
   setInterval(async () => {
-    if (!config.server) return;
-    await refreshLive();
-    if ((location.hash || '#/home').startsWith('#/home')) {
-      // Light refresh of the home card without losing scroll position.
-      const y = window.scrollY;
-      await screenHome();
-      window.scrollTo(0, y);
-    }
+    try {
+      if ((location.hash || '#/home').startsWith('#/home')) {
+        // Light refresh of the home card without losing scroll position.
+        const y = window.scrollY;
+        await route(true);
+        window.scrollTo(0, y);
+      } else {
+        await refreshLive();
+      }
+    } catch { /* the next refresh tries again */ }
   }, 30000);
 })();

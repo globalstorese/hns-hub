@@ -12,6 +12,16 @@ contextBridge.exposeInMainWorld('hns', {
   players: (query) => ipcRenderer.invoke('data:players', query),
   player: (id) => ipcRenderer.invoke('data:player', id),
   queryServer: () => ipcRenderer.invoke('server:query'),
+  serverAddress: () => ipcRenderer.invoke('server:address'),
+  dataSource: () => ipcRenderer.invoke('data:source'),
+  admin: {
+    status: () => ipcRenderer.invoke('admin:status'),
+    setupStatus: () => ipcRenderer.invoke('admin:setupStatus'),
+    setup: (body) => ipcRenderer.invoke('admin:setup', body),
+    login: (body) => ipcRenderer.invoke('admin:login', body),
+    logout: () => ipcRenderer.invoke('admin:logout'),
+    call: (method, path, body) => ipcRenderer.invoke('admin:call', method, path, body)
+  },
   openExternal: (url) => ipcRenderer.invoke('open:external', url),
   updateState: () => ipcRenderer.invoke('update:get'),
   checkForUpdate: () => ipcRenderer.invoke('update:check'),

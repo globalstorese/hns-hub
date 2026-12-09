@@ -1,0 +1,13 @@
+// Cloudflare Worker config for the KAYTOS API.
+// Database: the DATABASE_URL secret (mysql://user:pass@host:port/db), set by the
+// Deploy API workflow. Optional: a Hyperdrive binding instead (needs MySQL with TLS).
+// The login secret and the owner setup code are created by the service itself.
+{
+  "name": "kaytos-api",
+  "main": "src/index.js",
+  "compatibility_date": "2026-09-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "workers_dev": true
+  // "hyperdrive": [ { "binding": "HYPERDRIVE", "id": "PUT-HYPERDRIVE-ID-HERE" } ]
+}
