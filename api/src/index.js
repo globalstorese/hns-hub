@@ -88,10 +88,14 @@ export default {
     } catch (err) {
       if (err instanceof HttpError) return json({ error: err.message }, err.status);
       console.error(err);
-      const msg = /ECONNREFUSED|ETIMEDOUT|connect|Access denied/i.test(String(err && err.message))
-        ? 'Could not reach the database.'
-        : 'Something went wrong on the server.';
-      return json({ error: msg }, 500);
+      const text = String(err && err.message);
+      const dbProblem = /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|connect|Access denied|handshake|socket|closed/i.test(text)
+        || /^(ER_|E[A-Z]+$|PROTOCOL_)/.test(String(err && err.code));
+      // Only the error code is returned (never addresses or passwords), to make setup problems easy to spot.
+      return json({
+        error: dbProblem ? 'Could not reach the database.' : 'Something went wrong on the server.',
+        code: String((err && (err.code || err.name)) || 'unknown').slice(0, 40)
+      }, 500);
     } finally {
       if (db) db.end().catch(() => {});
     }
