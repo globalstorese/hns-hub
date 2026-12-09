@@ -1,6 +1,6 @@
 // KAYTOS API (Cloudflare Worker).
 // Public: home, matches, players. Admin: login + actions, checked per role.
-import { connect, HttpError } from './db.js';
+import { connect, ensureSchema, HttpError } from './db.js';
 import * as pub from './public.js';
 import * as adm from './admin.js';
 
@@ -83,6 +83,7 @@ export default {
     let db;
     try {
       db = await connect(env);
+      await ensureSchema(db);
       return json(await route(request, env, db));
     } catch (err) {
       if (err instanceof HttpError) return json({ error: err.message }, err.status);

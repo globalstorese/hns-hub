@@ -8,6 +8,8 @@
   "compatibility_date": "2026-09-01",
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
-  "workers_dev": true
+  "workers_dev": true,
+  // schema.sql is bundled as text so the service can create missing tables.
+  "rules": [{ "type": "Text", "globs": ["**/*.sql"], "fallthrough": true }]
   // "hyperdrive": [ { "binding": "HYPERDRIVE", "id": "PUT-HYPERDRIVE-ID-HERE" } ]
 }

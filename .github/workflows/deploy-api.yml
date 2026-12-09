@@ -64,3 +64,13 @@ jobs:
           node -e 'process.stdout.write(JSON.stringify({ DATABASE_URL: process.env.KAYTOS_DATABASE_URL }))' > secrets.json
           npx wrangler secret bulk secrets.json
           rm -f secrets.json
+
+      - name: Check the live service
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          sleep 5
+          for path in health setup; do
+            echo "== /api/$path"
+            curl -s -m 30 "https://kaytos-api.${{ vars.WORKERS_SUBDOMAIN || 'kevinerza1999' }}.workers.dev/api/$path"
+            echo
+          done

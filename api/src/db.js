@@ -2,6 +2,20 @@
 //  - Hyperdrive (Cloudflare's connector, needs a TLS-capable MySQL), or
 //  - directly, with DB_HOST / DB_PORT / DB_USER / DB_PASSWORD / DB_NAME.
 import { createConnection } from 'mysql2/promise';
+import SCHEMA from '../../server/schema.sql';
+
+let schemaReady = false;
+
+// Creates any missing kt_ tables (same schema the game server plugin uses).
+// Runs once per Worker instance; every statement is CREATE TABLE IF NOT EXISTS.
+export async function ensureSchema(db) {
+  if (schemaReady) return;
+  const statements = SCHEMA.replace(/--[^\n]*/g, '').split(';').map((s) => s.trim()).filter(Boolean);
+  for (const sql of statements) {
+    await db.query(sql);
+  }
+  schemaReady = true;
+}
 
 export async function connect(env) {
   const opts = env.HYPERDRIVE
