@@ -1,7 +1,7 @@
 {
   "name": "kaytos",
   "productName": "KAYTOS",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "KAYTOS - match history, rounds and player stats for an HnsMatchSystem CS 1.6 server",
   "main": "main.js",
   "private": true,
@@ -68,6 +68,6 @@
     "url": "https://github.com/globalstorese/hns-hub.git"
   },
   "kaytos": {
-    "api": ""
+    "api": "https://kaytos-api.kevinerza1999.workers.dev"
   }
 }
