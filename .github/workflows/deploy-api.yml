@@ -50,6 +50,25 @@ jobs:
           cache: npm
           cache-dependency-path: api/package-lock.json
 
+      - name: Check the database address format (prints no secrets)
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          node -e '
+            const raw = process.env.KAYTOS_DATABASE_URL;
+            const show = (label, ok) => console.log((ok ? "ok   " : "FAIL ") + label);
+            show("starts with mysql://", raw.startsWith("mysql://"));
+            show("no spaces or line breaks", !/\s/.test(raw));
+            show("no placeholder words left", !/PASSWORD|USERNAME|HOST|DATABASENAME|YOURPASSWORD/.test(raw));
+            let u;
+            try { u = new URL(raw); } catch { show("readable as an address", false); process.exit(0); }
+            show("readable as an address", true);
+            console.log("     user length " + decodeURIComponent(u.username).length +
+              ", password length " + decodeURIComponent(u.password).length +
+              ", host length " + u.hostname.length +
+              ", port " + (u.port || "(none)") +
+              ", database length " + u.pathname.replace(/^\//, "").length);
+          '
+
       - name: Install
         if: steps.check.outputs.ready == 'true'
         run: npm ci
