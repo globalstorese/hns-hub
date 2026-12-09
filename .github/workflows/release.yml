@@ -1,5 +1,6 @@
 # Builds the Windows installer and publishes it as a GitHub release.
-# Start it from the Actions tab ("Run workflow"), or by pushing a tag like v0.2.0.
+# Start it from the Actions tab: Release -> Run workflow.
+# It uses the "version" in package.json (bump it first for a new release).
 # The app's Update button then picks the new version up.
 
 name: Release
@@ -17,14 +18,25 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
 
       - run: npm ci
+
+      - name: Tag this version (v + package.json version)
+        shell: bash
+        run: |
+          V="v$(node -p "require('./package.json').version")"
+          if git ls-remote --exit-code --tags origin "refs/tags/$V" >/dev/null; then
+            echo "Tag $V already exists"
+          else
+            git tag "$V"
+            git push origin "$V"
+          fi
 
       - name: Build installer and publish release
         run: npx electron-builder --win --publish always
