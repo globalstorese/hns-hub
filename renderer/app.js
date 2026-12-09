@@ -1,0 +1,614 @@
+'use strict';
+
+/* global hns */
+
+const view = document.getElementById('view');
+const sideStatus = document.getElementById('side-status');
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function esc(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function mmss(seconds) {
+  const s = Math.max(0, Math.round(seconds || 0));
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+
+function score(rules, seconds) {
+  return rules === 'Duel' ? String(Math.round(seconds)) : mmss(seconds);
+}
+
+const monthFmt = new Intl.DateTimeFormat('en', { month: 'short' });
+const dayFmt = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+
+// "Dec 9 18:40" in the viewer's own time zone.
+function when(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return monthFmt.format(d) + ' ' + d.getDate() + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+
+function pct(x) {
+  return Math.round((x || 0) * 100) + '%';
+}
+
+const AVATAR_COLORS = ['#ff9a4d', '#5aa9ff', '#c58cff', '#3ddc84', '#ffd166'];
+function avatar(name, big) {
+  const letters = Array.from(String(name)).filter((c) => /\p{L}|\p{N}/u.test(c));
+  const initial = (letters[0] || '?').toUpperCase();
+  const color = AVATAR_COLORS[Array.from(String(name)).length % AVATAR_COLORS.length];
+  return `<span class="avatar${big ? ' big' : ''}" style="background:${color}" aria-hidden="true">${esc(initial)}</span>`;
+}
+
+const ICON_BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>';
+const ICON_SEARCH = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>';
+const ICON_EXT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>';
+
+function steam64(steam) {
+  const m = /^STEAM_[0-5]:([01]):(\d+)$/.exec(steam || '');
+  if (!m) return null;
+  return (76561197960265728n + BigInt(m[2]) * 2n + BigInt(m[1])).toString();
+}
+
+function winnerBadge(winner, result) {
+  if (result && result !== 'finished') return '<span class="badge n">Not finished</span>';
+  if (winner === 'A') return '<span class="badge a">Won A</span>';
+  if (winner === 'B') return '<span class="badge b">Won B</span>';
+  return '<span class="badge n">Draw</span>';
+}
+
+function scoreLine(m) {
+  return `<span class="num"><span class="ta">A ${esc(score(m.rules, m.scoreA))}</span> <span style="color:var(--faint)">–</span> <span class="tb">${esc(score(m.rules, m.scoreB))} B</span></span>`;
+}
+
+let config = { server: '', source: 'sample' };
+let appVersion = '';
+let lastLive = null;
+
+// ---------------------------------------------------------------------------
+// Live server (sidebar + home card)
+// ---------------------------------------------------------------------------
+
+async function refreshLive() {
+  if (config.server) {
+    lastLive = await hns.queryServer();
+  } else {
+    lastLive = null;
+  }
+  renderSideStatus();
+  return lastLive;
+}
+
+function renderSideStatus() {
+  if (!config.server) {
+    sideStatus.innerHTML = `<div style="display:flex;align-items:center;gap:8px;font-weight:600"><span class="dot grey"></span>No server set</div>
+      <a class="small" href="#/settings" style="color:var(--a-text)">Add it in Settings</a>`;
+    return;
+  }
+  if (lastLive && lastLive.ok) {
+    sideStatus.innerHTML = `<div style="display:flex;align-items:center;gap:8px;font-weight:600"><span class="dot"></span>${esc(lastLive.players)} / ${esc(lastLive.maxPlayers)} online</div>
+      <div class="small ellipsis">${esc(lastLive.map)}</div>`;
+  } else {
+    sideStatus.innerHTML = `<div style="display:flex;align-items:center;gap:8px;font-weight:600"><span class="dot off"></span>Server offline</div>
+      <div class="small ellipsis">${esc(config.server)}</div>`;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Screens
+// ---------------------------------------------------------------------------
+
+async function screenHome() {
+  const [data, live] = await Promise.all([hns.home(), refreshLive()]);
+  let liveCard;
+
+  if (config.server && live && live.ok) {
+    const names = (live.list || []).map((p) => `<span class="chip">${esc(p.name)}</span>`).join('');
+    liveCard = `
+      <div class="left">
+        <div class="status-line"><span class="dot"></span><span class="ok">Online</span><span class="sub">· ${esc(live.name)}</span></div>
+        <div class="score"><div class="team"><span class="label sub">Players</span><span class="num">${esc(live.players)} / ${esc(live.maxPlayers)}</span></div></div>
+        <div class="sub">Map <span style="color:var(--text)">${esc(live.map)}</span></div>
+      </div>
+      <div class="right">
+        <div class="overline">On the server now</div>
+        <div class="chips">${names || '<span class="sub">The server does not share its player list.</span>'}</div>
+      </div>`;
+  } else if (config.server) {
+    liveCard = `
+      <div class="left">
+        <div class="status-line"><span class="dot off"></span><span class="bad">No reply</span><span class="sub">· ${esc(config.server)}</span></div>
+        <div class="sub">The server is offline, or the address in Settings is wrong.</div>
+        <div><a class="btn ghost" href="#/settings">Check the address</a></div>
+      </div>`;
+  } else {
+    const l = data.live;
+    const chips = l.online.map((p) => {
+      const cls = p.team === 'A' ? 'chip a' : p.team === 'B' ? 'chip b' : 'chip';
+      return `<a class="${cls}" href="#/player/${encodeURIComponent(p.id)}">${esc(p.name)}</a>`;
+    }).join('');
+    liveCard = `
+      <div class="left">
+        <div class="status-line"><span class="dot"></span><span class="ok">Mix live</span><span class="sub">· Round ${esc(l.mix.round)} of ${esc(l.mix.rounds)} · ${esc(l.mix.rules)}</span></div>
+        <div class="score">
+          <div class="team"><span class="label ta">Team A</span><span class="num">${esc(mmss(l.mix.scoreA))}</span></div>
+          <span class="dash">–</span>
+          <div class="team"><span class="label tb">Team B</span><span class="num">${esc(mmss(l.mix.scoreB))}</span></div>
+        </div>
+        <div class="sub">Map <span style="color:var(--text)">${esc(l.map)}</span> · Players <span style="color:var(--text)">${esc(l.players)} / ${esc(l.maxPlayers)}</span></div>
+      </div>
+      <div class="right">
+        <div class="overline">On the server now</div>
+        <div class="chips">${chips}</div>
+      </div>`;
+  }
+
+  const recent = data.recent.map((m) => `
+    <a class="row row-match" href="#/match/${encodeURIComponent(m.id)}">
+      <span class="muted">${esc(when(m.date))}</span>
+      <span class="ellipsis" style="font-weight:500">${esc(m.map)}</span>
+      ${scoreLine(m)}
+      ${winnerBadge(m.winner, m.result)}
+    </a>`).join('');
+
+  const top = data.top.map((t, i) => `
+    <a class="row row-top" href="#/player/${encodeURIComponent(t.id)}">
+      <span class="rank">${i + 1}</span>
+      <span class="ellipsis" style="font-weight:500">${esc(t.name)}</span>
+      <span class="muted right">${esc(pct(t.winRate))}</span>
+      <span class="right num" style="font-weight:600">${esc(mmss(t.avgSurv))}</span>
+    </a>`).join('');
+
+  const joinable = config.server && live && live.ok;
+  view.innerHTML = `
+    <div class="page-head">
+      <div class="titles">
+        <h1>Home</h1>
+        <div class="sub">${config.server ? esc((live && live.ok && live.name) || config.server) + ' · ' + esc(config.server) : 'No server set yet'}${data.sample ? ' &nbsp;<span class="pill sample">Sample data</span>' : ''}</div>
+      </div>
+      ${joinable
+        ? `<a class="btn primary" href="#" data-join="${esc(config.server)}">Join server</a>`
+        : `<a class="btn ghost" href="#/settings">${config.server ? 'Server settings' : 'Set your server'}</a>`}
+    </div>
+    <section class="card live" aria-label="Live server">${liveCard}</section>
+    <div class="cols">
+      <section class="card list wide" aria-label="Recent mixes">
+        <div class="card-head"><h2>Recent mixes</h2><a class="small" href="#/matches">See all</a></div>
+        ${recent || '<div class="empty">No mixes yet.</div>'}
+      </section>
+      <section class="card list narrow" aria-label="Top players">
+        <div class="card-head"><h2>Top players</h2><span class="small">Avg survive</span></div>
+        ${top || '<div class="empty">Not enough mixes yet.</div>'}
+      </section>
+    </div>`;
+}
+
+async function screenMatches() {
+  const list = await hns.matches();
+  const rows = list.map((m) => `
+    <a class="row row-match-full" href="#/match/${encodeURIComponent(m.id)}">
+      <span class="muted">${esc(when(m.date))}</span>
+      <span class="ellipsis" style="font-weight:500">${esc(m.map)}</span>
+      <span class="muted">${esc(m.rounds)} rounds · ${esc(m.size)}</span>
+      ${scoreLine(m)}
+      ${winnerBadge(m.winner, m.result)}
+    </a>`).join('');
+  view.innerHTML = `
+    <div class="page-head"><div class="titles"><h1>Matches</h1><div class="sub">Every finished mix, newest first.</div></div></div>
+    <section class="card list" aria-label="All mixes">${rows || '<div class="empty">No mixes yet.</div>'}</section>`;
+}
+
+function buildMatchTotals(match) {
+  const tot = {};
+  for (const p of match.players) tot[p.id] = { surv: 0, k: 0, d: 0, a: 0, st: 0, dmg: 0, fall: 0, fl: 0, own: 0 };
+  for (const r of match.rounds) {
+    for (const s of r.stats) {
+      const t = tot[s.id];
+      if (!t) continue;
+      for (const k of Object.keys(t)) t[k] += s[k] || 0;
+    }
+  }
+  return tot;
+}
+
+function cell(v, isName) {
+  if (isName) return `<span>${v}</span>`;
+  const zero = v === '' || v === 0 || v === '0' || v === '0.0' || v === '0:00';
+  return `<span class="${zero ? 'zero' : ''}">${esc(v)}</span>`;
+}
+
+function grid(n) {
+  return `grid-template-columns: minmax(150px, 1.8fr) repeat(${n}, minmax(48px, 1fr))`;
+}
+
+function teamGroup(title, sub, team, head, rows) {
+  const cols = head.length - 1;
+  return `
+    <section class="card group">
+      <div class="group-head"><span class="tdot" style="background:${team === 'A' ? 'var(--a)' : 'var(--b)'}"></span><h3>${esc(title)}</h3><span class="sub" style="font-size:13px">${esc(sub)}</span></div>
+      <div class="scroll"><div class="table">
+        <div class="trow head" style="${grid(cols)}">${head.map((h) => `<span>${esc(h)}</span>`).join('')}</div>
+        ${rows.map((r) => `<div class="trow" style="${grid(cols)}">${r.map((v, i) => cell(v, i === 0)).join('')}</div>`).join('')}
+      </div></div>
+    </section>`;
+}
+
+async function screenMatch(id) {
+  const match = await hns.match(id);
+  if (!match) {
+    view.innerHTML = `<a class="back" href="#/matches">${ICON_BACK}All matches</a><div class="empty">This mix could not be found.</div>`;
+    return;
+  }
+  const names = Object.fromEntries(match.players.map((p) => [p.id, p]));
+  const nameLink = (pid) => `<a href="#/player/${encodeURIComponent(pid)}">${esc((names[pid] || {}).name || 'Unknown')}</a>`;
+  const totals = buildMatchTotals(match);
+  let tab = 0;
+
+  function body() {
+    if (tab === 0) {
+      const head = ['Player', 'SDA', 'Survive', 'K', 'D', 'A', 'Stabs', 'Dmg', 'Fall', 'Flash', 'Own'];
+      const groups = ['A', 'B'].map((team) => {
+        const ids = match.players.filter((p) => p.team === team).map((p) => p.id)
+          .sort((x, y) => totals[y].surv - totals[x].surv);
+        const rows = ids.map((pid) => {
+          const p = totals[pid];
+          const sda = p.d ? (p.st + p.a) / p.d : p.st + p.a;
+          return [nameLink(pid), sda.toFixed(1), mmss(p.surv), p.k, p.d, p.a, p.st, p.dmg, p.fall, p.fl.toFixed(1), p.own];
+        });
+        const total = team === 'A' ? match.scoreA : match.scoreB;
+        return teamGroup('Team ' + team, score(match.rules, total) + ' total', team, head, rows);
+      }).join('');
+      return `<div class="view-title"><h2>Final result</h2><span class="sub">All ${match.rounds.length} rounds added up</span></div>${groups}`;
+    }
+    const r = match.rounds[tab - 1];
+    const ct = r.tt === 'A' ? 'B' : 'A';
+    const head = ['Player', 'Survive', 'K', 'D', 'A', 'Stabs', 'Dmg', 'Fall', 'Flash', 'Own'];
+    const groups = [[r.tt, 'TT', 'Terrorists', 'hiding'], [ct, 'CT', 'Counter-Terrorists', 'seeking']].map(([team, side, label, sub]) => {
+      const list = r.stats.filter((s) => s.side === side)
+        .sort((x, y) => side === 'TT' ? y.surv - x.surv : (y.k - x.k) || (y.st - x.st));
+      const rows = list.map((s) => side === 'TT'
+        ? [nameLink(s.id), mmss(s.surv), '', '', '', '', '', s.fall, (s.fl || 0).toFixed(1), s.own]
+        : [nameLink(s.id), '', s.k, s.d, s.a, s.st, s.dmg, s.fall, '', s.own]);
+      return teamGroup('Team ' + team + ' · ' + label, sub, team, head, rows);
+    }).join('');
+    return `<div class="view-title"><h2>Round ${tab} of ${match.rounds.length}</h2><span class="sub">Score after this round: A ${esc(score(match.rules, r.scoreA))} – ${esc(score(match.rules, r.scoreB))} B</span></div>${groups}`;
+  }
+
+  function tabs() {
+    const labels = ['Final', ...match.rounds.map((_, i) => 'R' + (i + 1))];
+    return labels.map((l, i) => `<button class="tab" role="tab" type="button" data-tab="${i}" aria-selected="${i === tab}" aria-label="${i === 0 ? 'Final result' : 'Round ' + i}">${l}</button>`).join('');
+  }
+
+  const winText = match.result !== 'finished' ? 'Not finished' : match.winner ? 'Team ' + match.winner + ' won' : 'Draw';
+  const winCls = match.winner === 'A' ? 'badge a' : match.winner === 'B' ? 'badge b' : 'badge n';
+  view.innerHTML = `
+    <a class="back" href="#/matches">${ICON_BACK}All matches</a>
+    <section class="card summary" aria-label="Match summary">
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <h1>${esc(match.map)}</h1>
+        <div class="sub">${esc(when(match.date))} · ${esc(match.rules)} · ${esc(match.rounds.length)} rounds · ${esc(match.size)}</div>
+      </div>
+      <div class="score">
+        <div class="team a"><span class="label ta">Team A</span><span class="num">${esc(score(match.rules, match.scoreA))}</span></div>
+        <span class="dash">–</span>
+        <div class="team"><span class="label tb">Team B</span><span class="num">${esc(score(match.rules, match.scoreB))}</span></div>
+        <span class="${winCls}" style="margin-left:8px;padding:6px 12px;font-size:13px">${esc(winText)}</span>
+      </div>
+    </section>
+    <div class="tabs" role="tablist" aria-label="Final result or a round" id="tabs">${tabs()}</div>
+    <div id="match-body" style="display:flex;flex-direction:column;gap:24px">${body()}</div>`;
+
+  document.getElementById('tabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-tab]');
+    if (!btn) return;
+    tab = Number(btn.dataset.tab);
+    document.getElementById('tabs').innerHTML = tabs();
+    document.getElementById('match-body').innerHTML = body();
+    const again = document.querySelector(`[data-tab="${tab}"]`);
+    if (again) again.focus();
+  });
+}
+
+async function screenPlayers() {
+  view.innerHTML = `
+    <div class="page-head"><div class="titles"><h1>Players</h1><div class="sub">Everyone who has joined the server shows up here automatically.</div></div></div>
+    <div class="search">
+      <label for="search">Search by name or SteamID</label>
+      <div class="box">${ICON_SEARCH}<input id="search" type="search" placeholder="e.g. ghost or STEAM_0:1:" autocomplete="off" spellcheck="false"></div>
+    </div>
+    <section class="card" style="overflow:hidden" aria-label="Results">
+      <div class="scroll"><div style="min-width:760px">
+        <div class="row prow head"><span>Player</span><span class="right">Mixes</span><span class="right">W / L</span><span class="right">Win rate</span><span class="right">Avg survive</span><span class="right">K / D</span><span class="right">Last seen</span></div>
+        <div id="results"></div>
+      </div></div>
+    </section>`;
+
+  const input = document.getElementById('search');
+  const results = document.getElementById('results');
+  let token = 0;
+
+  async function run() {
+    const mine = ++token;
+    const list = await hns.players(input.value);
+    if (mine !== token) return;
+    results.innerHTML = list.map((p) => `
+      <a class="row prow" href="#/player/${encodeURIComponent(p.id)}">
+        <span class="who">${avatar(p.name)}<span class="names"><span class="ellipsis" style="font-weight:600">${esc(p.name)}</span><span class="steam">${esc(p.steam)}</span></span></span>
+        <span class="right num">${esc(p.mixes)}</span>
+        <span class="right num">${esc(p.wins)} / ${esc(p.losses)}</span>
+        <span class="right num" style="font-weight:600">${esc(pct(p.winRate))}</span>
+        <span class="right num">${esc(mmss(p.avgSurv))}</span>
+        <span class="right num">${esc(p.kd.toFixed(2))}</span>
+        <span class="right ${p.lastSeen === 'now' ? 'seen-now' : 'muted'}" style="font-size:13px">${p.lastSeen === 'now' ? 'Online now' : esc(when(p.lastSeen))}</span>
+      </a>`).join('') || '<div class="empty">No player matches that search.</div>';
+  }
+
+  let timer = null;
+  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 150); });
+  await run();
+  input.focus();
+}
+
+async function screenPlayer(id) {
+  const p = await hns.player(id);
+  if (!p) {
+    view.innerHTML = `<a class="back" href="#/players">${ICON_BACK}All players</a><div class="empty">This player could not be found.</div>`;
+    return;
+  }
+  const tiles = [
+    ['Mixes', p.mixes, `${p.wins} won · ${p.losses} lost`],
+    ['Win rate', pct(p.winRate), 'Mixes won'],
+    ['Avg survive', mmss(p.avgSurv), 'Per round as TT'],
+    ['K / D', p.kd.toFixed(2), `${p.kills} kills · ${p.deaths} deaths`],
+    ['Stabs', p.stabsPerMix.toFixed(1), 'Per mix'],
+    ['Flash time', p.flashPerMix.toFixed(1) + 's', 'CTs blinded per mix'],
+    ['Ownages', p.ownages, 'All time'],
+    ['Best survive', mmss(p.bestSurv), p.fullRounds ? `Full round, ${p.fullRounds} times` : 'No full rounds yet']
+  ].map(([k, v, n]) => `<div class="card tile"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span><span class="n">${esc(n)}</span></div>`).join('');
+
+  const last10 = p.recent.slice(0, 10).reverse();
+  const maxSurv = Math.max(60, ...last10.map((m) => m.avgSurv));
+  const bars = last10.map((m) => `
+    <div class="bar"><span>${esc(mmss(m.avgSurv))}</span><div style="height:${Math.round((m.avgSurv / maxSurv) * 120)}px;background:${m.won ? 'var(--b)' : '#3a414d'}"></div></div>`).join('');
+
+  const recent = p.recent.slice(0, 8).map((m) => `
+    <a class="row row-recent" href="#/match/${encodeURIComponent(m.matchId)}">
+      <span class="wl ${m.won ? 'w' : 'l'}" aria-label="${m.won ? 'Won' : 'Lost'}">${m.won ? 'W' : 'L'}</span>
+      <span style="display:flex;flex-direction:column;min-width:0"><span class="ellipsis" style="font-weight:500">${esc(m.map)}</span><span class="muted" style="font-size:12px">${esc(when(m.date))}</span></span>
+      <span class="right num">${esc(mmss(m.avgSurv))}</span>
+      <span class="right muted">${esc(m.kills)} / ${esc(m.deaths)}</span>
+      <span class="right muted">${esc(m.stabs)}</span>
+    </a>`).join('');
+
+  const s64 = steam64(p.steam);
+  view.innerHTML = `
+    <a class="back" href="#/players">${ICON_BACK}All players</a>
+    <section class="profile-head" aria-label="Player">
+      ${avatar(p.name, true)}
+      <div class="titles">
+        <div class="name-line"><h1>${esc(p.name)}</h1>${p.online ? '<span class="pill on"><span class="dot"></span>On the server</span>' : ''}</div>
+        <div class="sub">${esc(p.steam)}${p.firstSeen ? ' · First seen ' + esc(dayFmt.format(new Date(p.firstSeen))) : ''}</div>
+      </div>
+      ${s64 ? `<a class="btn ghost" href="#" data-steam="${esc(s64)}">${ICON_EXT}Steam profile</a>` : ''}
+    </section>
+    <section class="tiles" aria-label="Stats">${tiles}</section>
+    <div class="cols">
+      <section class="card chart" aria-label="Survive time per mix">
+        <div style="display:flex;justify-content:space-between;align-items:baseline"><h2>Avg survive per mix</h2><span class="sub" style="font-size:13px">Last ${last10.length} mixes</span></div>
+        <div class="bars" role="img" aria-label="Average survive time per round as TT over the last ${last10.length} mixes">${bars}</div>
+        <div class="legend"><span><i style="background:var(--b)"></i>Won</span><span><i style="background:#3a414d"></i>Lost</span></div>
+      </section>
+      <section class="card list wide" aria-label="Recent mixes">
+        <div class="card-head"><h2>Recent mixes</h2></div>
+        <div class="row row-recent head"><span></span><span></span><span class="right">Survive</span><span class="right">K / D</span><span class="right">Stabs</span></div>
+        ${recent || '<div class="empty">No mixes yet.</div>'}
+      </section>
+    </div>`;
+}
+
+async function screenSettings() {
+  view.innerHTML = `
+    <div class="page-head"><div class="titles"><h1>Settings</h1><div class="sub">Saved on this computer only.</div></div></div>
+    <form class="card form" id="settings" autocomplete="off">
+      <div class="field">
+        <label for="server">Server address</label>
+        <span class="hint">The IP and port players use to connect, for example 123.45.67.89:27015. Used for the live player count and the Join button.</span>
+        <input id="server" name="server" value="${esc(config.server)}" placeholder="123.45.67.89:27015" spellcheck="false">
+      </div>
+      <div class="actions">
+        <button class="btn primary" type="submit">Save</button>
+        <button class="btn ghost" type="button" id="test">Test connection</button>
+        <span class="result" id="result" role="status"></span>
+      </div>
+    </form>
+    <section class="card form" aria-label="App version">
+      <div class="field">
+        <label>Version</label>
+        <span class="hint">KAYTOS ${esc(appVersion)}. Updates install with one click from the sidebar when a new version is out.</span>
+      </div>
+      <div class="actions">
+        <button class="btn ghost" type="button" id="check-update">Check for updates</button>
+        <span id="update-result"></span>
+      </div>
+    </section>
+    <section class="card form" aria-label="Stats source">
+      <div class="field">
+        <label>Match and player stats</label>
+        <span class="hint">Showing sample data. Real mixes, rounds and player stats appear here once the server's stats database is connected.</span>
+      </div>
+    </section>`;
+
+  document.getElementById('update-result').replaceWith(updateResultLine());
+  document.getElementById('check-update').addEventListener('click', async () => {
+    renderUpdate({ ...updateState, status: 'checking' });
+    renderUpdate(await hns.checkForUpdate());
+  });
+
+  const form = document.getElementById('settings');
+  const result = document.getElementById('result');
+  const input = document.getElementById('server');
+
+  async function save() {
+    config = await hns.setConfig({ server: input.value });
+    input.value = config.server;
+  }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    await save();
+    result.className = 'result ok';
+    result.textContent = 'Saved.';
+    refreshLive();
+  });
+
+  document.getElementById('test').addEventListener('click', async () => {
+    await save();
+    if (!config.server) {
+      result.className = 'result bad';
+      result.textContent = 'Enter an address first.';
+      return;
+    }
+    result.className = 'result';
+    result.textContent = 'Asking the server…';
+    const live = await refreshLive();
+    if (live && live.ok) {
+      result.className = 'result ok';
+      result.textContent = `Connected: ${live.name} · ${live.map} · ${live.players}/${live.maxPlayers} players`;
+    } else {
+      result.className = 'result bad';
+      result.textContent = live && live.message ? 'No reply: ' + live.message : 'No reply from the server.';
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Updates
+// ---------------------------------------------------------------------------
+
+const updateCard = document.getElementById('update-card');
+let updateState = { status: 'idle' };
+
+function renderUpdate(state) {
+  updateState = state || updateState;
+  const s = updateState;
+  let html = '';
+  if (s.status === 'available') {
+    html = `<div class="title">Update available</div>
+      <div class="small">Version ${esc(s.version)} is ready.</div>
+      <button class="btn primary" type="button" data-update>Update</button>`;
+  } else if (s.status === 'downloading') {
+    html = `<div class="title">Updating… ${esc(s.percent || 0)}%</div>
+      <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${esc(s.percent || 0)}"><div style="width:${Number(s.percent) || 0}%"></div></div>
+      <div class="small">The app restarts by itself when done.</div>`;
+  } else if (s.status === 'installing') {
+    html = `<div class="title">Restarting…</div><div class="small">Opening version ${esc(s.version)}.</div>`;
+  } else if (s.status === 'error' && s.version) {
+    html = `<div class="title">Update failed</div>
+      <div class="small">${esc(s.message)}</div>
+      <button class="btn ghost" type="button" data-update>Try again</button>`;
+  }
+  updateCard.innerHTML = html;
+  updateCard.hidden = !html;
+  const settingsLine = document.getElementById('update-result');
+  if (settingsLine) settingsLine.replaceWith(updateResultLine());
+}
+
+function updateResultLine() {
+  const span = document.createElement('span');
+  span.id = 'update-result';
+  span.setAttribute('role', 'status');
+  const s = updateState;
+  const map = {
+    checking: ['result', 'Checking…'],
+    latest: ['result ok', 'You have the newest version.'],
+    available: ['result ok', `Version ${s.version} is available. Press Update in the sidebar.`],
+    downloading: ['result', `Updating… ${s.percent || 0}%`],
+    installing: ['result', 'Restarting…'],
+    error: ['result bad', s.message || 'Could not check right now.'],
+    dev: ['result', s.message || '']
+  };
+  const [cls, text] = map[s.status] || ['result', ''];
+  span.className = cls;
+  span.textContent = text;
+  return span;
+}
+
+document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-update]')) {
+    hns.startUpdate();
+  }
+});
+
+hns.onUpdate(renderUpdate);
+
+// ---------------------------------------------------------------------------
+// Router
+// ---------------------------------------------------------------------------
+
+async function route() {
+  const hash = location.hash || '#/home';
+  const [, page, arg] = hash.split('/');
+  const navKey = page === 'match' ? 'matches' : page === 'player' ? 'players' : page;
+  document.querySelectorAll('[data-nav]').forEach((a) => {
+    a.classList.toggle('active', a.dataset.nav === navKey);
+    if (a.dataset.nav === navKey) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
+
+  view.innerHTML = '<div class="loading">Loading…</div>';
+  try {
+    switch (page) {
+      case 'matches': await screenMatches(); break;
+      case 'match': await screenMatch(decodeURIComponent(arg || '')); break;
+      case 'players': await screenPlayers(); break;
+      case 'player': await screenPlayer(decodeURIComponent(arg || '')); break;
+      case 'settings': await screenSettings(); break;
+      default: await screenHome();
+    }
+  } catch (err) {
+    view.innerHTML = `<div class="empty">Something went wrong: ${esc(err && err.message || err)}</div>`;
+  }
+  window.scrollTo(0, 0);
+}
+
+// Join and Steam buttons go through the app so only safe links open.
+document.addEventListener('click', (e) => {
+  const join = e.target.closest('[data-join]');
+  if (join) {
+    e.preventDefault();
+    hns.openExternal('steam://connect/' + join.dataset.join);
+    return;
+  }
+  const steam = e.target.closest('[data-steam]');
+  if (steam) {
+    e.preventDefault();
+    hns.openExternal('https://steamcommunity.com/profiles/' + steam.dataset.steam);
+  }
+});
+
+window.addEventListener('hashchange', route);
+
+(async function start() {
+  config = await hns.getConfig();
+  const upd = await hns.updateState();
+  appVersion = upd.current;
+  renderUpdate(upd);
+  renderSideStatus();
+  await route();
+  // Keep the player count fresh.
+  setInterval(async () => {
+    if (!config.server) return;
+    await refreshLive();
+    if ((location.hash || '#/home').startsWith('#/home')) {
+      // Light refresh of the home card without losing scroll position.
+      const y = window.scrollY;
+      await screenHome();
+      window.scrollTo(0, y);
+    }
+  }, 30000);
+})();
