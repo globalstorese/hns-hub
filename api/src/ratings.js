@@ -18,12 +18,17 @@
 import { now, getSetting, setSetting } from './db.js';
 
 export const START = 1000;
-const K = 40;                 // points per mix for an established player
-const K_NEW = 60;             // for the first mixes on a side, so new players settle faster
+const K_T = 72;               // T Elo: points per mix for an established player
+const K_T_NEW = 100;          // T Elo: first mixes, so new players settle faster
+const K_CT = 40;              // CT Elo
+const K_CT_NEW = 60;
 const NEW_MATCHES = 5;
 const FLASH_BONUS = 0.05;     // per CT flashed in a round
 const FLASH_BONUS_MAX = 0.15; // per round
-const MAX_CHANGE = 25;        // most a rating can move in one mix
+const MAX_T = 35;             // most T Elo can move in one mix
+const MAX_CT = 25;            // most CT Elo can move in one mix
+// Bump this when the rules change: every mix is then rated again from 1000.
+const RULES_VERSION = '2';
 const MIN_ROUND_LEN = 30;     // seconds; protects against very short mixes
 const SETTLE = 20;            // seconds a mix's uploaded rows must stay unchanged before rating
 const PRIOR_T = 0.5;          // starting guess: a normal T survives half the round
@@ -87,6 +92,18 @@ async function rateMatch(db, matchId) {
     // Round length: the longest T survival in this mix (someone usually survives a full round).
     const roundLen = Math.max(MIN_ROUND_LEN, ...rows.filter((r) => r.side === 1).map((r) => r.surv));
 
+    // "Normal" for this mix: the average T survival and CT kill share of the
+    // players in it (so gains and losses roughly balance), leaning on the
+    // server's history when the mix itself has little data.
+    let mixT = 0, mixTn = 0, mixC = 0, mixCn = 0;
+    for (const { t, ct } of rounds.values()) {
+      if (!t.length || !ct.length) continue;
+      for (const p of t) { mixT += clamp(p.surv / roundLen, 0, 1); mixTn++; }
+      for (const p of ct) { mixC += clamp((p.kills || 0) / t.length, 0, 1); mixCn++; }
+    }
+    const bT = Math.max(0.05, (mixT + base.t * 10) / (mixTn + 10));
+    const bCT = Math.max(0.02, (mixC + base.ct * 10) / (mixCn + 10));
+
     const acc = new Map(players.map((id) => [id, { t: 0, tn: 0, ct: 0, cn: 0 }]));
     let tSum = 0, tN = 0, cSum = 0, cN = 0;
 
@@ -98,7 +115,7 @@ async function rateMatch(db, matchId) {
       for (const p of t) {
         const frac = clamp(p.surv / roundLen, 0, 1);
         const flash = Math.min(FLASH_BONUS_MAX, FLASH_BONUS * (p.blinded || 0));
-        const S = Math.min(1 + FLASH_BONUS_MAX, clamp(frac / (2 * base.t), 0, 1) + flash);
+        const S = Math.min(1 + FLASH_BONUS_MAX, clamp(frac / (2 * bT), 0, 1) + flash);
         const E = expected(R.get(p.steamid).t_elo, ctAvg);
         const a = acc.get(p.steamid);
         a.t += S - E;
@@ -108,7 +125,7 @@ async function rateMatch(db, matchId) {
       }
       for (const p of ct) {
         const share = clamp((p.kills || 0) / t.length, 0, 1);
-        const S = clamp(share / (2 * base.ct), 0, 1);
+        const S = clamp(share / (2 * bCT), 0, 1);
         const E = expected(R.get(p.steamid).ct_elo, tAvg);
         const a = acc.get(p.steamid);
         a.ct += S - E;
@@ -125,14 +142,14 @@ async function rateMatch(db, matchId) {
       const r = { ...R.get(id) };
       const before = { t: r.t_elo, ct: r.ct_elo };
       if (a.tn) {
-        const k = r.t_matches < NEW_MATCHES ? K_NEW : K;
-        r.t_elo = Math.max(100, r.t_elo + clamp(Math.round((k * a.t) / a.tn), -MAX_CHANGE, MAX_CHANGE));
+        const k = r.t_matches < NEW_MATCHES ? K_T_NEW : K_T;
+        r.t_elo = Math.max(100, r.t_elo + clamp(Math.round((k * a.t) / a.tn), -MAX_T, MAX_T));
         r.t_matches++;
         r.t_peak = Math.max(r.t_peak, r.t_elo);
       }
       if (a.cn) {
-        const k = r.ct_matches < NEW_MATCHES ? K_NEW : K;
-        r.ct_elo = Math.max(100, r.ct_elo + clamp(Math.round((k * a.ct) / a.cn), -MAX_CHANGE, MAX_CHANGE));
+        const k = r.ct_matches < NEW_MATCHES ? K_CT_NEW : K_CT;
+        r.ct_elo = Math.max(100, r.ct_elo + clamp(Math.round((k * a.ct) / a.cn), -MAX_CT, MAX_CT));
         r.ct_matches++;
         r.ct_peak = Math.max(r.ct_peak, r.ct_elo);
       }
@@ -169,6 +186,10 @@ async function rateMatch(db, matchId) {
 // A mix is only rated after its uploaded rows have stayed the same for SETTLE
 // seconds; a newer mix is never rated before an older one.
 export async function processPending(db, limit = 10) {
+  if ((await getSetting(db, 'rank_rules')) !== RULES_VERSION) {
+    await resetRatings(db);
+    await setSetting(db, 'rank_rules', RULES_VERSION);
+  }
   const [todo] = await db.query(
     `SELECT m.id, rm.seen_rows, rm.seen_at,
             (SELECT COUNT(*) FROM kt_round_stats s WHERE s.match_id = m.id) AS n

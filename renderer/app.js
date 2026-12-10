@@ -406,12 +406,12 @@ async function screenMatch(id) {
 
 const RANK_HOW = {
   t: [
-    ['Survival time', 'Every round you play as T, the time you survive is compared with what is normal on this server. This is most of your T Elo.'],
+    ['Survival time', 'Every round you play as T, the time you survive is compared with the other Ts in the same mix. This is most of your T Elo.'],
     ['Flashes', 'Each CT you flash in a round adds a small bonus, up to three per round.'],
     ['Opponents', 'Surviving long against a strong CT team earns more than against a weak one.']
   ],
   ct: [
-    ['Kills', 'Every round you play as CT, your kills are compared with what is normal for a CT on this server. This is your CT Elo.'],
+    ['Kills', 'Every round you play as CT, your kills are compared with the other CTs in the same mix. This is your CT Elo.'],
     ['Opponents', 'Killing Ts with a high T Elo earns more than killing low-rated ones.']
   ]
 };
@@ -450,7 +450,7 @@ async function screenRanked(side) {
         <section class="card how-card" aria-label="How ${esc(label)} works">
           <h2>How ${esc(label)} works</h2>
           ${how}
-          <div class="how"><span class="how-h">Per mix</span><span class="how-t">Ratings update after every mix. A normal mix moves you a few points; a great or bad one up to 25. Your first ${PLACEMENT} mixes on a side are placement mixes.</span></div>
+          <div class="how"><span class="how-h">Per mix</span><span class="how-t">Ratings update after every mix. A normal mix moves you a few points; a great or bad one up to ${side === 'ct' ? 25 : 35}. Your first ${PLACEMENT} mixes on a side are placement mixes.</span></div>
         </section>
         <section class="card how-card" aria-label="Rank tiers">
           <h2>Tiers</h2>
