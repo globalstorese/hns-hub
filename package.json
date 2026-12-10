@@ -59,7 +59,7 @@
         "provider": "github",
         "owner": "globalstorese",
         "repo": "hns-hub",
-        "releaseType": "release"
+        "releaseType": "draft"
       }
     ]
   },
