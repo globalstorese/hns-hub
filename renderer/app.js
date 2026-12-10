@@ -131,6 +131,11 @@ async function refreshLive() {
 
 function renderSideStatus() {
   const svc = lastService;
+  if (GAMES[game] && GAMES[game].soon) {
+    sideStatus.innerHTML = `<div style="display:flex;align-items:center;gap:8px;font-weight:600"><span class="dot grey"></span>CS:GO server</div>
+      <div class="small">Coming soon</div>`;
+    return;
+  }
   if (svc) {
     sideStatus.innerHTML = `<div style="display:flex;align-items:center;gap:8px;font-weight:600"><span class="dot"></span>${esc(svc.players)} / ${esc(svc.maxPlayers)} online</div>
       <div class="small ellipsis">${esc(svc.map)}</div>`;
@@ -145,6 +150,88 @@ function renderSideStatus() {
       <div class="small ellipsis">${esc(serverAddr)}</div>`;
   }
 }
+
+// ---------------------------------------------------------------------------
+// Games: CS 1.6 (live) and CS:GO (coming soon). The chosen game is remembered.
+const GAMES = {
+  cs16: { key: 'cs16', name: 'Counter-Strike 1.6', short: 'CS 1.6', tile: '1.6', soon: false },
+  csgo: { key: 'csgo', name: 'Counter-Strike: Global Offensive', short: 'CS:GO', tile: 'GO', soon: true }
+};
+function savedGame() {
+  try { return GAMES[localStorage.getItem('kt_game')] ? localStorage.getItem('kt_game') : null; } catch { return null; }
+}
+let game = savedGame() || 'cs16';
+function setGame(key) {
+  game = GAMES[key] ? key : 'cs16';
+  try { localStorage.setItem('kt_game', game); } catch { /* not saved, still works this session */ }
+  renderGameSwitch();
+  renderSideStatus();
+}
+const gameSwitch = document.getElementById('game-switch');
+function renderGameSwitch() {
+  const g = GAMES[game];
+  gameSwitch.innerHTML = `
+    <a class="game-current" href="#/games" title="Switch game">
+      <span class="game-tile ${g.key}">${esc(g.tile)}</span>
+      <span class="game-names"><span class="game-name">${esc(g.short)}</span><span class="game-hint">${g.soon ? 'Coming soon' : 'Switch game'}</span></span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></svg>
+    </a>`;
+  document.body.classList.toggle('game-soon', !!g.soon);
+}
+
+async function screenGames() {
+  let info = null;
+  try { info = await hns.home(); } catch { /* the card still works without numbers */ }
+  const live = info && info.live;
+  const online = live ? `${esc(live.players)} / ${esc(live.maxPlayers)} online · ${esc(live.map)}` : 'Server status unavailable';
+  const card = (g, body, status) => `
+    <button class="card game-card ${g.key}${game === g.key ? ' current' : ''}" type="button" data-game="${g.key}">
+      <span class="game-art"><span class="game-tile big ${g.key}">${esc(g.tile)}</span></span>
+      <span class="game-body">
+        <span class="game-row"><span class="game-title">${esc(g.name)}</span>${status}</span>
+        <span class="game-text">${body}</span>
+        <span class="game-open">${g.soon ? 'Take a look' : 'Open'} <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></span>
+      </span>
+    </button>`;
+  view.innerHTML = `
+    <div class="page-head"><div class="titles"><h1>Choose a game</h1><div class="sub">KAYTOS runs mixes, stats and ranked on more than one game. Pick where you want to go.</div></div></div>
+    <section class="games" aria-label="Games">
+      ${card(GAMES.cs16, `Hide'n'Seek mixes, 5v5 and 1v1 ranked, live mix view.<br><span class="muted">${online}</span>`, '<span class="pill on"><span class="dot"></span>Live</span>')}
+      ${card(GAMES.csgo, 'The KAYTOS CS:GO server is on its way. Matches, players, ranked and live mixes will work the same as on CS 1.6.', '<span class="pill soon">Coming soon</span>')}
+    </section>`;
+}
+
+const SOON_PAGES = {
+  home: ['Home', 'Live mixes, who is on the server and the latest results.'],
+  matches: ['Matches', 'Every CS:GO mix with round-by-round stats.'],
+  players: ['Players', 'Profiles, win rates and stats for every CS:GO player.'],
+  ranked: ['5v5 Ranked', 'T Elo and CT Elo from CS:GO 5v5 mixes.'],
+  duel: ['1v1 Ranked', 'A 1v1 leaderboard from CS:GO 1v1 wins and losses.'],
+  admin: ['Admin', 'Server control for the CS:GO server.']
+};
+function screenComingSoon(page) {
+  const [title, what] = SOON_PAGES[page] || SOON_PAGES.home;
+  const list = Object.values(SOON_PAGES).filter(([t]) => t !== 'Admin').map(([t, d]) => `
+    <div class="soon-item"><span class="soon-dot"></span><span><span class="how-h">${esc(t)}</span><span class="how-t" style="display:block">${esc(d)}</span></span></div>`).join('');
+  view.innerHTML = `
+    <div class="page-head"><div class="titles"><h1>${esc(title)}</h1><div class="sub">CS:GO</div></div></div>
+    <section class="card soon-card" aria-label="Coming soon">
+      <span class="game-tile big csgo">GO</span>
+      <span class="pill soon">Coming soon</span>
+      <h2>CS:GO is coming to KAYTOS</h2>
+      <p class="muted">${esc(what)} We're setting up the CS:GO server now. Everything you know from CS 1.6 will be here too.</p>
+      <div class="soon-list">${list}</div>
+      <div class="actions"><button class="btn primary" type="button" data-game="cs16">Back to CS 1.6</button><a class="btn ghost" href="#/games">All games</a></div>
+    </section>`;
+}
+
+document.addEventListener('click', (e) => {
+  const g = e.target.closest('[data-game]');
+  if (!g) return;
+  e.preventDefault();
+  setGame(g.dataset.game);
+  if (location.hash === '#/home') route(); else location.hash = '#/home';
+});
 
 // ---------------------------------------------------------------------------
 // Screens
@@ -1151,7 +1238,10 @@ async function loadPage(quiet) {
 
   if (!quiet) view.innerHTML = '<div class="loading">Loading…</div>';
   try {
-    switch (page) {
+    const soonKey = page === 'match' ? 'matches' : page === 'player' ? 'players' : page === 'login' ? 'admin' : (SOON_PAGES[page] ? page : 'home');
+    if (page === 'games') await screenGames();
+    else if (GAMES[game].soon && page !== 'settings') screenComingSoon(soonKey);
+    else switch (page) {
       case 'matches': await screenMatches(); break;
       case 'match': await screenMatch(decodeURIComponent(arg || '')); break;
       case 'players': await screenPlayers(); break;
@@ -1204,13 +1294,16 @@ window.addEventListener('hashchange', route);
   const upd = await hns.updateState();
   appVersion = upd.current;
   renderUpdate(upd);
+  renderGameSwitch();
   renderSideStatus();
   await refreshAdminLink();
+  if (!savedGame()) location.hash = '#/games'; // first start: pick a game
   await route();
   // Keep the player count fresh.
   setInterval(async () => {
     try {
       if (lm.poll) return; // the live mix view refreshes itself
+      if (GAMES[game].soon || (location.hash || '').startsWith('#/games')) return;
       if ((location.hash || '#/home').startsWith('#/home')) {
         // Light refresh of the home card without losing scroll position.
         const y = window.scrollY;

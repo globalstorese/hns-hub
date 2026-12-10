@@ -504,3 +504,46 @@ select:focus { border-color: var(--accent); outline: none; }
   .podium-slot .avatar.big { width: 56px; height: 56px; font-size: 22px; }
   .mode-l { display: none; }
 }
+
+/* ---- games: CS 1.6 / CS:GO ----------------------------------------------- */
+.game-switch { margin: -12px 0 -10px; }
+.game-current { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); color: var(--text); }
+.game-current:hover { background: var(--panel-hover); border-color: #2c323d; }
+.game-current svg { width: 16px; height: 16px; margin-left: auto; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.game-names { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.game-name { font-weight: 700; font-size: 14px; }
+.game-hint { font-size: 11px; color: var(--muted); }
+.game-tile { flex: none; display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; font-family: var(--head); font-weight: 800; font-size: 13px; letter-spacing: .3px; color: #071014; }
+.game-tile.cs16 { background: linear-gradient(135deg, #2ae4f8, #1b8fd8); }
+.game-tile.csgo { background: linear-gradient(135deg, #ffb547, #f8308a); color: #1a0710; }
+.game-tile.big { width: 76px; height: 76px; border-radius: 20px; font-size: 26px; box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
+
+.games { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }
+.game-card { position: relative; overflow: hidden; display: flex; flex-direction: column; text-align: left; padding: 0; cursor: pointer; font: inherit; color: var(--text);
+  transition: border-color .15s, transform .15s; }
+.game-card:hover { transform: translateY(-2px); border-color: #34404d; }
+.game-card.current { border-color: color-mix(in srgb, var(--cyan) 45%, var(--line)); }
+.game-card.csgo.current { border-color: color-mix(in srgb, var(--pink) 45%, var(--line)); }
+.game-art { display: grid; place-items: center; height: 150px; position: relative;
+  background: radial-gradient(circle at 30% 20%, rgba(42, 228, 248, .22), transparent 60%), radial-gradient(circle at 80% 90%, rgba(27, 143, 216, .25), transparent 55%), #10141a; }
+.game-card.csgo .game-art { background: radial-gradient(circle at 30% 20%, rgba(255, 181, 71, .2), transparent 60%), radial-gradient(circle at 80% 90%, rgba(248, 48, 138, .25), transparent 55%), #14101a; }
+.game-card.csgo .game-art .game-tile { filter: saturate(.75); }
+.game-body { display: flex; flex-direction: column; gap: 8px; padding: 18px 22px 20px; }
+.game-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.game-title { font-family: var(--head); font-size: 19px; font-weight: 700; }
+.game-text { color: #c3c9d3; font-size: 14px; line-height: 1.5; }
+.game-open { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; font-weight: 600; color: var(--cyan); font-size: 14px; }
+.game-card.csgo .game-open { color: #ff9cc6; }
+.game-open svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.pill.soon { background: color-mix(in srgb, var(--pink) 16%, transparent); color: #ff9cc6; }
+
+.soon-card { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 14px; padding: 40px 32px 32px; max-width: 760px; margin: 0 auto;
+  background: radial-gradient(circle at 50% 0%, rgba(248, 48, 138, .10), transparent 55%), var(--panel); }
+.soon-card h2 { margin: 4px 0 0; font-size: 24px; }
+.soon-card p { margin: 0; max-width: 520px; line-height: 1.55; }
+.soon-list { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 24px; text-align: left; width: 100%; margin: 10px 0 4px; padding: 20px 22px; border-radius: 12px; background: #13161c; border: 1px solid var(--line); }
+.soon-item { display: flex; gap: 10px; align-items: flex-start; }
+.soon-dot { flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 2px; transform: rotate(45deg); background: linear-gradient(135deg, #ffb547, #f8308a); }
+.soon-card .actions { justify-content: center; }
+body.game-soon .nav.active { box-shadow: none; }
+@media (max-width: 900px) { .soon-list { grid-template-columns: 1fr; } }
