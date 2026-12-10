@@ -38,7 +38,7 @@ function pct(x) {
   return Math.round((x || 0) * 100) + '%';
 }
 
-const AVATAR_COLORS = ['#ff9a4d', '#5aa9ff', '#c58cff', '#3ddc84', '#ffd166'];
+const AVATAR_COLORS = ['#2ae4f8', '#f8308a', '#9b7bff', '#5fe3c4', '#ffd166'];
 // Steam picture when we have one, otherwise a coloured letter tile.
 // The letter sits underneath, so a picture that fails to load just disappears.
 const PIC_OK = /^https:\/\/(([a-z0-9-]+\.)*steamstatic\.com|steamcdn-a\.akamaihd\.net)\/[\w./-]+\.(jpg|jpeg|png)$/i;
