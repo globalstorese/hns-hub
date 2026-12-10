@@ -305,6 +305,74 @@ function rankedFor(id) {
 }
 
 // --------------------------------------------------------------------------
+// Live mix (sample): a pretend mix that plays out in real time, 15 s freeze
+// time + 150 s rounds, so the live view on Home can be seen without a server.
+// --------------------------------------------------------------------------
+
+function live() {
+  const A = LIVE.online.filter((p) => p.team === 'A');
+  const B = LIVE.online.filter((p) => p.team === 'B');
+  const cycle = 165;
+  const nowS = Date.now() / 1000;
+  const roundNo = 5 + (Math.floor(nowS / cycle) % 8);
+  const inRound = nowS % cycle;
+  const phase = inRound < 15 ? 'freeze' : 'running';
+  const elapsed = Math.max(0, inRound - 15);
+  const ttTeam = roundNo % 2 ? 'A' : 'B';
+  const T = ttTeam === 'A' ? A : B;
+  const CT = ttTeam === 'A' ? B : A;
+  // Each T dies at a set moment in this round (or survives); a CT gets the kill.
+  const hash = (str) => [...str].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, roundNo * 7919);
+  const deaths = T.map((p, i) => {
+    const h = hash(p.id);
+    const at = h % 3 === 0 ? Infinity : 20 + (h % 120);
+    return { p, at, killer: CT[(h >>> 3) % CT.length], fall: h % 7 === 0 };
+  });
+  const events = [{ id: 1, kind: 'round_start', round: roundNo, elapsed: 0, actor: null, target: null, detail: '' }];
+  const kills = new Map();
+  for (const d of deaths.filter((x) => x.at <= elapsed).sort((a, b) => a.at - b.at)) {
+    if (d.fall) {
+      events.push({ id: events.length + 1, kind: 'fall', round: roundNo, elapsed: d.at, actor: null, target: { id: d.p.id, name: d.p.name, team: ttTeam }, detail: '' });
+    } else {
+      kills.set(d.killer.id, (kills.get(d.killer.id) || 0) + 1);
+      events.push({ id: events.length + 1, kind: 'kill', round: roundNo, elapsed: d.at,
+        actor: { id: d.killer.id, name: d.killer.name, team: ttTeam === 'A' ? 'B' : 'A' },
+        target: { id: d.p.id, name: d.p.name, team: ttTeam }, detail: '' });
+    }
+  }
+  const base = (p) => {
+    const h = hash(p.id + 'x');
+    return { kills: 3 + (h % 9), deaths: 1 + (h % 5), total: 420 + (h % 500) };
+  };
+  const players = [
+    ...deaths.map(({ p, at }) => {
+      const b = base(p);
+      const alive = phase === 'freeze' || at > elapsed;
+      const surv = phase === 'freeze' ? 0 : Math.min(elapsed, at);
+      return { id: p.id, name: p.name, avatar: null, team: ttTeam, side: 'T', alive, kills: b.kills,
+        deaths: b.deaths + (alive ? 0 : 1), roundKills: 0, surv, totalSurv: b.total + surv };
+    }),
+    ...CT.map((p) => {
+      const b = base(p);
+      const rk = kills.get(p.id) || 0;
+      return { id: p.id, name: p.name, avatar: null, team: ttTeam === 'A' ? 'B' : 'A', side: 'CT', alive: true,
+        kills: b.kills + rk, deaths: b.deaths, roundKills: rk, surv: 0, totalSurv: b.total };
+    })
+  ];
+  return {
+    active: true,
+    map: LIVE.map,
+    rules: 'MR',
+    rounds: 14,
+    scoreA: LIVE.mix.scoreA,
+    scoreB: LIVE.mix.scoreB,
+    round: { no: roundNo, phase, elapsed, roundTime: 150, age: 0, tt: ttTeam },
+    players,
+    events: events.reverse()
+  };
+}
+
+// --------------------------------------------------------------------------
 // The five functions every data source provides
 // --------------------------------------------------------------------------
 
@@ -359,4 +427,4 @@ function ranked(side) {
   return rankedBoard(side);
 }
 
-module.exports = { home, matches, match, players: playersList, player, ranked };
+module.exports = { home, matches, match, players: playersList, player, ranked, live };

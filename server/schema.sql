@@ -89,6 +89,53 @@ CREATE TABLE IF NOT EXISTS kt_live_players (
   updated  INT UNSIGNED NOT NULL DEFAULT 0
 ) DEFAULT CHARSET=utf8mb4;
 
+-- Live mix view (written by KaytosCore every 2 seconds while a mix is running).
+-- One row per player in the mix: team 1=A 2=B, side 1=T 2=CT 0=spectator.
+-- surv = this round's survival so far (seconds), total_surv = whole mix incl. this round.
+CREATE TABLE IF NOT EXISTS kt_live_mix (
+  steamid     VARCHAR(32)  NOT NULL PRIMARY KEY,
+  name        VARCHAR(64)  NOT NULL DEFAULT '',
+  team        TINYINT      NOT NULL DEFAULT 0,
+  side        TINYINT      NOT NULL DEFAULT 0,
+  alive       TINYINT      NOT NULL DEFAULT 0,
+  kills       SMALLINT     NOT NULL DEFAULT 0,
+  deaths      SMALLINT     NOT NULL DEFAULT 0,
+  rkills      SMALLINT     NOT NULL DEFAULT 0,
+  surv        FLOAT        NOT NULL DEFAULT 0,
+  total_surv  FLOAT        NOT NULL DEFAULT 0,
+  updated     INT UNSIGNED NOT NULL DEFAULT 0
+) DEFAULT CHARSET=utf8mb4;
+
+-- Round clock of the running mix. phase: 0 none, 1 freeze time, 2 round running, 3 round over.
+-- elapsed = seconds since freeze time ended, at the moment of 'updated'.
+CREATE TABLE IF NOT EXISTS kt_live_round (
+  id          TINYINT      NOT NULL PRIMARY KEY,
+  round_no    SMALLINT     NOT NULL DEFAULT 0,
+  phase       TINYINT      NOT NULL DEFAULT 0,
+  elapsed     FLOAT        NOT NULL DEFAULT 0,
+  round_time  FLOAT        NOT NULL DEFAULT 0,
+  tt_team     TINYINT      NOT NULL DEFAULT 0,
+  updated     INT UNSIGNED NOT NULL DEFAULT 0
+) DEFAULT CHARSET=utf8mb4;
+
+-- Live feed: kills, falls and round start/end of the running mix.
+-- kind: kill, fall, died, round_start, round_end, mix_start, mix_end. Teams: 1=A 2=B.
+CREATE TABLE IF NOT EXISTS kt_live_events (
+  id           INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  at           INT UNSIGNED NOT NULL DEFAULT 0,
+  round_no     SMALLINT     NOT NULL DEFAULT 0,
+  elapsed      FLOAT        NOT NULL DEFAULT 0,
+  kind         VARCHAR(12)  NOT NULL DEFAULT '',
+  actor        VARCHAR(32)  NOT NULL DEFAULT '',
+  actor_name   VARCHAR(64)  NOT NULL DEFAULT '',
+  actor_team   TINYINT      NOT NULL DEFAULT 0,
+  target       VARCHAR(32)  NOT NULL DEFAULT '',
+  target_name  VARCHAR(64)  NOT NULL DEFAULT '',
+  target_team  TINYINT      NOT NULL DEFAULT 0,
+  detail       VARCHAR(64)  NOT NULL DEFAULT '',
+  KEY idx_at (at)
+) DEFAULT CHARSET=utf8mb4;
+
 -- Maps the panel may switch to (synced from hns-maps.ini by the plugin).
 CREATE TABLE IF NOT EXISTS kt_maps (
   name      VARCHAR(64) NOT NULL PRIMARY KEY,

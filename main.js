@@ -193,6 +193,7 @@ ipcMain.handle('data:match', (_e, id) => dataSource().match(String(id)));
 ipcMain.handle('data:players', (_e, query) => dataSource().players(String(query || '')));
 ipcMain.handle('data:player', (_e, id) => dataSource().player(String(id)));
 ipcMain.handle('data:ranked', (_e, side) => dataSource().ranked(side === 'ct' ? 'ct' : 't'));
+ipcMain.handle('data:live', () => dataSource().live());
 
 ipcMain.handle('server:query', async () => {
   const server = serverAddress();

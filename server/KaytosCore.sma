@@ -23,7 +23,7 @@
 #include "kaytos_schema.inc"
 
 #define PLUGIN  "KAYTOS Core"
-#define VERSION "1.0"
+#define VERSION "1.1"
 #define AUTHOR  "KAYTOS"
 
 #define TASK_CHECK    71000
@@ -33,8 +33,10 @@
 #define TASK_MAP      71103
 #define TASK_FLAGS    71104
 #define TASK_RETRY    71105
+#define TASK_LIVEMIX  71106
 
 #define LIVE_EVERY     10.0
+#define LIVEMIX_EVERY  2.0   // live mix view (players, round clock) while a mix runs
 #define POLL_EVERY     3.0
 #define REFRESH_EVERY  60.0
 #define COMMAND_MAX_AGE 120   // seconds; older panel commands are skipped (except reload)
@@ -71,6 +73,23 @@ new g_szNextMap[64];
 new g_iMixRound;
 new bool:g_bRoundOpen;
 
+// Live mix view: round clock, deaths this round, and mix totals per SteamID
+// (kept by SteamID so a reconnect does not reset a player's numbers).
+#define PH_NONE    0
+#define PH_FREEZE  1
+#define PH_RUNNING 2
+#define PH_OVER    3
+#define LS_KILLS   0
+#define LS_DEATHS  1
+#define LS_SURV    2   // Float stored as cell
+new Trie:g_tLiveStats;
+new g_iPhase;
+new Float:g_fRunStart;          // game time the round started running (freeze time over)
+new Float:g_fOverElapsed;       // round length when it ended
+new Float:g_fDeathAt[MAX_PLAYERS + 1];
+new g_iRoundKills[MAX_PLAYERS + 1];
+new bool:g_bLiveMixShown;
+
 // Mix upload queue.
 new Array:g_aUploads;
 new bool:g_bUploading;
@@ -101,6 +120,7 @@ public plugin_init() {
 
 	register_srvcmd("kt_status", "cmdStatus");
 	register_srvcmd("kt_reload", "cmdReload");
+	register_srvcmd("kt_setupcode", "cmdSetupCode");
 
 	g_tWhite = TrieCreate();
 	g_tAdmins = TrieCreate();
@@ -108,6 +128,9 @@ public plugin_init() {
 	g_tBanReason = TrieCreate();
 
 	g_aUploads = ArrayCreate(FILE_LEN);
+	g_tLiveStats = TrieCreate();
+
+	RegisterHookChain(RG_CBasePlayer_Killed, "OnPlayerKilledLive", true);
 
 	new szData[128];
 	get_datadir(szData, charsmax(szData));
@@ -164,8 +187,10 @@ public taskDbStart() {
 	refresh_lists();
 	sync_maps();
 	queue_unsent_mixes();
+	show_setup_code();
 
 	set_task(LIVE_EVERY, "taskLive", TASK_LIVE, .flags = "b");
+	set_task(LIVEMIX_EVERY, "taskLiveMix", TASK_LIVEMIX, .flags = "b");
 	set_task(POLL_EVERY, "taskPoll", TASK_POLL, .flags = "b");
 	set_task(REFRESH_EVERY, "taskRefresh", TASK_REFRESH, .flags = "b");
 	set_task(2.0, "taskLive");
@@ -415,6 +440,8 @@ public taskApplyAllFlags() {
 /* ------------------------------------------------------------------ */
 
 public client_putinserver(id) {
+	g_fDeathAt[id] = 0.0;
+	g_iRoundKills[id] = 0;
 	if (!g_bDb || is_user_bot(id) || is_user_hltv(id)) {
 		return;
 	}
@@ -451,30 +478,47 @@ public client_disconnected(id) {
 public hns_match_started() {
 	g_iMixRound = 1;
 	g_bRoundOpen = false;
+	live_mix_start();
 }
 
 public hns_round_start() {
 	if (hns_get_mode() == MODE_MIX && hns_get_state() == STATE_ENABLED) {
 		g_bRoundOpen = true;
 	}
+	live_round_reset(PH_FREEZE);
+}
+
+public hns_round_freezeend() {
+	if (!mix_running()) return;
+	live_round_reset(PH_RUNNING);
+	g_fRunStart = get_gametime();
+	live_event("round_start", 0, 0, "");
+	set_task(0.2, "taskLiveMix");
+	set_task(0.3, "taskLive");
 }
 
 public hns_match_reset_round() {
 	g_bRoundOpen = false;
+	live_round_reset(PH_FREEZE);
 }
 
 public hns_round_end() {
+	live_round_end();
 	if (g_bRoundOpen && hns_get_mode() == MODE_MIX && hns_get_state() == STATE_ENABLED) {
 		g_iMixRound++;
 	}
 	g_bRoundOpen = false;
 }
 
-public hns_match_finished() {
+public hns_match_finished(iWinTeam) {
+	// iWinTeam is the winning side (T/CT), so the scores tell which team won.
+	new Float:a = hns_get_score_a(), Float:b = hns_get_score_b();
+	live_mix_end(a > b ? "Team A won" : b > a ? "Team B won" : "Draw");
 	g_iMixRound = 0;
 }
 
 public hns_match_canceled() {
+	live_mix_end("Cancelled");
 	g_iMixRound = 0;
 }
 
@@ -1056,6 +1100,204 @@ finish_upload() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Live mix view (Home in the KAYTOS app)                              */
+/* ------------------------------------------------------------------ */
+
+bool:mix_running() {
+	return hns_get_mode() == MODE_MIX && hns_get_status() == MATCH_STARTED;
+}
+
+Float:round_elapsed() {
+	if (g_iPhase == PH_RUNNING) return floatmax(0.0, get_gametime() - g_fRunStart);
+	if (g_iPhase == PH_OVER) return g_fOverElapsed;
+	return 0.0;
+}
+
+// side: 1 = T, 2 = CT, 0 = other. Returns team 1 = A, 2 = B, 0 = none.
+live_team(id, &side) {
+	side = 0;
+	new TeamName:t = TeamName:get_member(id, m_iTeam);
+	new HNS_TEAM:ttTeam = hns_get_is_team_tt();
+	if (t == TEAM_TERRORIST) {
+		side = 1;
+		return (ttTeam == HNS_TEAM_A) ? 1 : 2;
+	}
+	if (t == TEAM_CT) {
+		side = 2;
+		return (ttTeam == HNS_TEAM_A) ? 2 : 1;
+	}
+	return 0;
+}
+
+// This round's survival time so far for a T.
+Float:round_surv(id) {
+	if (g_iPhase != PH_RUNNING && g_iPhase != PH_OVER) return 0.0;
+	if (g_fDeathAt[id] > 0.0) return floatmax(0.0, g_fDeathAt[id] - g_fRunStart);
+	if (is_user_alive(id)) return round_elapsed();
+	return 0.0;
+}
+
+live_get(const szSteam[], data[3]) {
+	if (!TrieGetArray(g_tLiveStats, szSteam, data, 3)) {
+		data[LS_KILLS] = 0;
+		data[LS_DEATHS] = 0;
+		data[LS_SURV] = _:0.0;
+	}
+}
+
+live_round_reset(phase) {
+	g_iPhase = phase;
+	g_fOverElapsed = 0.0;
+	for (new i = 1; i <= MaxClients; i++) {
+		g_fDeathAt[i] = 0.0;
+		g_iRoundKills[i] = 0;
+	}
+}
+
+live_mix_start() {
+	TrieClear(g_tLiveStats);
+	live_round_reset(PH_FREEZE);
+	if (!g_bDb) return;
+	new szQ[160];
+	formatex(szQ, charsmax(szQ), "DELETE FROM kt_live_events WHERE at < %d", get_systime() - 6 * 3600);
+	SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+	live_event("mix_start", 0, 0, "");
+}
+
+live_round_end() {
+	if (!mix_running() || g_iPhase != PH_RUNNING) return;
+	g_fOverElapsed = round_elapsed();
+	new szSteam[STEAM_LEN], data[3], side, iT, iAlive;
+	for (new id = 1; id <= MaxClients; id++) {
+		if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id)) continue;
+		live_team(id, side);
+		if (side != 1) continue;
+		iT++;
+		if (is_user_alive(id)) iAlive++;
+		get_user_authid(id, szSteam, charsmax(szSteam));
+		live_get(szSteam, data);
+		data[LS_SURV] = _:(Float:data[LS_SURV] + round_surv(id));
+		TrieSetArray(g_tLiveStats, szSteam, data, 3);
+	}
+	g_iPhase = PH_OVER;
+	new szDetail[64];
+	formatex(szDetail, charsmax(szDetail), "%d of %d Ts survived", iAlive, iT);
+	live_event("round_end", 0, 0, szDetail);
+	set_task(0.2, "taskLiveMix");
+	set_task(0.5, "taskLive");
+}
+
+live_mix_end(const szDetail[]) {
+	if (g_iPhase != PH_NONE) {
+		live_event("mix_end", 0, 0, szDetail);
+	}
+	g_iPhase = PH_NONE;
+	set_task(0.5, "taskLiveMix");
+}
+
+public OnPlayerKilledLive(victim, killer, gib) {
+	if (!mix_running() || g_iPhase != PH_RUNNING) return HC_CONTINUE;
+	if (!is_user_connected(victim)) return HC_CONTINUE;
+
+	new side;
+	live_team(victim, side);
+	if (side == 1 && g_fDeathAt[victim] <= 0.0) g_fDeathAt[victim] = get_gametime();
+
+	new szSteam[STEAM_LEN], data[3];
+	get_user_authid(victim, szSteam, charsmax(szSteam));
+	live_get(szSteam, data);
+	data[LS_DEATHS]++;
+	TrieSetArray(g_tLiveStats, szSteam, data, 3);
+
+	if (killer != victim && killer >= 1 && killer <= MaxClients && is_user_connected(killer)) {
+		get_user_authid(killer, szSteam, charsmax(szSteam));
+		live_get(szSteam, data);
+		data[LS_KILLS]++;
+		TrieSetArray(g_tLiveStats, szSteam, data, 3);
+		g_iRoundKills[killer]++;
+		live_event("kill", killer, victim, "");
+	} else if (get_member(victim, m_bitsDamageType) & DMG_FALL) {
+		live_event("fall", 0, victim, "");
+	} else {
+		live_event("died", 0, victim, "");
+	}
+	set_task(0.1, "taskLiveMix");
+	return HC_CONTINUE;
+}
+
+live_event(const szKind[], iActor, iTarget, const szDetail[]) {
+	if (!g_bDb) return;
+	new szS[2][STEAM_LEN], szN[2][MAX_NAME_LENGTH], iTeam[2], side;
+	new szES[2][80], szEN[2][140], szED[140];
+	new ids[2];
+	ids[0] = iActor;
+	ids[1] = iTarget;
+	for (new i = 0; i < 2; i++) {
+		if (ids[i] >= 1 && ids[i] <= MaxClients && is_user_connected(ids[i])) {
+			get_user_authid(ids[i], szS[i], charsmax(szS[]));
+			get_user_name(ids[i], szN[i], charsmax(szN[]));
+			iTeam[i] = live_team(ids[i], side);
+		}
+		sql_escape(szS[i], szES[i], charsmax(szES[]));
+		sql_escape(szN[i], szEN[i], charsmax(szEN[]));
+	}
+	sql_escape(szDetail, szED, charsmax(szED));
+	new szQ[900];
+	formatex(szQ, charsmax(szQ),
+		"INSERT INTO kt_live_events (at, round_no, elapsed, kind, actor, actor_name, actor_team, target, target_name, target_team, detail) VALUES (%d, %d, %.1f, '%s', '%s', '%s', %d, '%s', '%s', %d, '%s')",
+		get_systime(), max(g_iMixRound, 1), round_elapsed(), szKind, szES[0], szEN[0], iTeam[0], szES[1], szEN[1], iTeam[1], szED);
+	SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+}
+
+public taskLiveMix() {
+	if (!g_bDb) return;
+	new t = get_systime();
+	new szQ[400];
+
+	if (!mix_running() || g_iPhase == PH_NONE) {
+		if (g_bLiveMixShown) {
+			SQL_ThreadQuery(g_hTuple, "qhIgnore", "DELETE FROM kt_live_mix");
+			formatex(szQ, charsmax(szQ), "REPLACE INTO kt_live_round (id, round_no, phase, elapsed, round_time, tt_team, updated) VALUES (1, 0, 0, 0, 0, 0, %d)", t);
+			SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+			g_bLiveMixShown = false;
+		}
+		return;
+	}
+
+	static szRows[7000];
+	new iLen = formatex(szRows, charsmax(szRows), "REPLACE INTO kt_live_mix (steamid, name, team, side, alive, kills, deaths, rkills, surv, total_surv, updated) VALUES ");
+	new iRows, side, team, data[3];
+	new szSteam[STEAM_LEN], szName[MAX_NAME_LENGTH], szES[80], szEN[140];
+	for (new id = 1; id <= MaxClients; id++) {
+		if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id)) continue;
+		get_user_authid(id, szSteam, charsmax(szSteam));
+		if (!valid_steam(szSteam)) continue;
+		team = live_team(id, side);
+		if (!side) continue;
+		get_user_name(id, szName, charsmax(szName));
+		live_get(szSteam, data);
+		new Float:fSurv = (side == 1) ? round_surv(id) : 0.0;
+		new Float:fTotal = Float:data[LS_SURV] + ((side == 1 && g_iPhase == PH_RUNNING) ? fSurv : 0.0);
+		sql_escape(szSteam, szES, charsmax(szES));
+		sql_escape(szName, szEN, charsmax(szEN));
+		iLen += formatex(szRows[iLen], charsmax(szRows) - iLen, "%s('%s', '%s', %d, %d, %d, %d, %d, %d, %.1f, %.1f, %d)",
+			iRows ? ", " : "", szES, szEN, team, side, is_user_alive(id) ? 1 : 0,
+			data[LS_KILLS], data[LS_DEATHS], g_iRoundKills[id], fSurv, fTotal, t);
+		iRows++;
+	}
+	if (iRows) SQL_ThreadQuery(g_hTuple, "qhIgnore", szRows);
+	formatex(szQ, charsmax(szQ), "DELETE FROM kt_live_mix WHERE updated < %d", t);
+	SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+
+	new HNS_TEAM:ttTeam = hns_get_is_team_tt();
+	formatex(szQ, charsmax(szQ),
+		"REPLACE INTO kt_live_round (id, round_no, phase, elapsed, round_time, tt_team, updated) VALUES (1, %d, %d, %.1f, %d, %d, %d)",
+		max(g_iMixRound, 1), g_iPhase, round_elapsed(), get_member_game(m_iRoundTimeSecs), ttTeam == HNS_TEAM_A ? 1 : 2, t);
+	SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+	g_bLiveMixShown = true;
+}
+
+/* ------------------------------------------------------------------ */
 /* Server console                                                      */
 /* ------------------------------------------------------------------ */
 
@@ -1065,6 +1307,42 @@ public cmdStatus() {
 		get_pcvar_num(g_pWhitelist) ? "on" : "off",
 		TrieGetSize(g_tWhite), TrieGetSize(g_tAdmins), TrieGetSize(g_tBanExp), ArraySize(g_aUploads));
 	return PLUGIN_HANDLED;
+}
+
+public cmdSetupCode() {
+	if (!g_bDb) {
+		server_print("[KAYTOS] The database is not set in configs/kaytos.cfg yet.");
+		return PLUGIN_HANDLED;
+	}
+	show_setup_code(true);
+	return PLUGIN_HANDLED;
+}
+
+// While no owner login exists, print the setup code the KAYTOS app asks for.
+show_setup_code(bool:bAsked = false) {
+	new data[1];
+	data[0] = bAsked ? 1 : 0;
+	SQL_ThreadQuery(g_hTuple, "qhSetupCode",
+		"SELECT (SELECT COUNT(*) FROM kt_panel_users), (SELECT value FROM kt_settings WHERE name = 'setup_code')", data, sizeof(data));
+}
+
+public qhSetupCode(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime) {
+	if (failstate != TQUERY_SUCCESS) {
+		if (data[0]) server_print("[KAYTOS] Could not read the setup code: %s", error);
+		return;
+	}
+	if (!SQL_MoreResults(query)) return;
+	new iUsers = SQL_ReadResult(query, 0);
+	new szCode[40];
+	SQL_ReadResult(query, 1, szCode, charsmax(szCode));
+	if (iUsers > 0) {
+		if (data[0]) server_print("[KAYTOS] An owner login already exists, so no setup code is needed.");
+	} else if (szCode[0]) {
+		server_print("[KAYTOS] Setup code for the KAYTOS admin page: %s", szCode);
+		log_amx("Setup code for the KAYTOS admin page: %s", szCode);
+	} else if (data[0]) {
+		server_print("[KAYTOS] No setup code yet. Open Admin login in the KAYTOS app once, then run kt_setupcode again.");
+	}
 }
 
 public cmdReload() {

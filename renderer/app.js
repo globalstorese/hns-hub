@@ -150,6 +150,190 @@ function renderSideStatus() {
 // Screens
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Live mix on Home: both sides this round with ticking survival timers, and a
+// kill feed. Polls the service every 2.5 s; the clock is counted up locally in
+// between, so timers tick every second without asking the server each time.
+// ---------------------------------------------------------------------------
+
+const LM_POLL_MS = 2500;
+const lm = { poll: null, tick: null, data: null, fetchedAt: 0, clock: 0, clockRound: -1, seenEvent: 0, busy: false };
+
+function stopLiveMix() {
+  clearInterval(lm.poll);
+  clearInterval(lm.tick);
+  lm.poll = lm.tick = null;
+  lm.data = null;
+}
+
+const ICONS_FEED = {
+  kill: '<svg viewBox="0 0 24 24"><path d="M14.5 3.5l6 6L9 21l-6-6z"/><path d="M3 21l3-3"/></svg>',
+  fall: '<svg viewBox="0 0 24 24"><path d="M12 4v14M6 12l6 6 6-6"/></svg>',
+  died: '<svg viewBox="0 0 24 24"><circle cx="12" cy="10" r="7"/><path d="M9 21v-4M15 21v-4M9.5 10h.01M14.5 10h.01"/></svg>',
+  round_start: '<svg viewBox="0 0 24 24"><path d="M7 4l12 8-12 8z"/></svg>',
+  round_end: '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
+  mix_start: '<svg viewBox="0 0 24 24"><path d="M5 21V4h11l-2 4 2 4H5"/></svg>',
+  mix_end: '<svg viewBox="0 0 24 24"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/></svg>'
+};
+
+// The round clock right now: the last value from the server plus the time since.
+function lmClock() {
+  const d = lm.data;
+  if (!d) return 0;
+  const r = d.round;
+  let e = r.elapsed;
+  if (r.phase === 'running') {
+    e = r.elapsed + r.age + (Date.now() - lm.fetchedAt) / 1000;
+    if (r.roundTime) e = Math.min(e, r.roundTime);
+    if (lm.clockRound === r.no) e = Math.max(e, lm.clock); // never jump backwards
+  }
+  lm.clock = e;
+  lm.clockRound = r.no;
+  return e;
+}
+
+function lmSurv(p, clock) {
+  if (p.side !== 'T' || !lm.data) return 0;
+  const phase = lm.data.round.phase;
+  if (phase === 'freeze') return 0;
+  if (p.alive && phase === 'running') return Math.max(p.surv, clock);
+  return p.surv;
+}
+
+const lmName = (who) => (who ? `<span class="${who.team === 'A' ? 'ta' : who.team === 'B' ? 'tb' : ''}">${esc(who.name)}</span>` : '');
+
+function lmFeedText(e) {
+  switch (e.kind) {
+    case 'kill': return `${lmName(e.actor)} killed ${lmName(e.target)}`;
+    case 'fall': return `${lmName(e.target)} fell to their death`;
+    case 'died': return `${lmName(e.target)} died`;
+    case 'round_start': return `Round ${esc(e.round)} started`;
+    case 'round_end': return `Round ${esc(e.round)} over${e.detail ? ' · ' + esc(e.detail) : ''}`;
+    case 'mix_start': return 'Mix started';
+    case 'mix_end': return `Mix over${e.detail ? ' · ' + esc(e.detail) : ''}`;
+    default: return esc(e.kind);
+  }
+}
+
+function lmRender() {
+  const box = document.getElementById('livemix');
+  const d = lm.data;
+  if (!box || !d) return;
+  const r = d.round;
+  const clock = lmClock();
+  const T = d.players.filter((p) => p.side === 'T');
+  const CT = d.players.filter((p) => p.side === 'CT');
+  const teamOfSide = (side) => (side === 'T' ? r.tt : r.tt === 'A' ? 'B' : 'A');
+  const sideHead = (title, side, list) => {
+    const team = teamOfSide(side);
+    const alive = list.filter((p) => p.alive).length;
+    return `<div class="lm-side-head ${team === 'A' ? 'ta-col' : 'tb-col'}">
+      <span class="roster-dot"></span><span class="lm-side-title">${title}</span>
+      <span class="lm-team">Team ${esc(team || '?')}</span>
+      <span class="lm-count">${side === 'T' ? `${alive} / ${list.length} alive` : `${list.length} seeking`}</span></div>`;
+  };
+
+  const tRows = T.sort((a, b) => Number(b.alive) - Number(a.alive) || lmSurv(b, clock) - lmSurv(a, clock)).map((p) => {
+    const s = lmSurv(p, clock);
+    const total = p.totalSurv - p.surv + s;
+    return `
+      <a class="lm-row${p.alive ? '' : ' dead'}" href="#/player/${encodeURIComponent(p.id)}" data-pid="${esc(p.id)}">
+        ${avatar(p.name, 'sm', p.avatar)}
+        <span class="lm-who"><span class="ellipsis lm-name">${esc(p.name)}</span>
+          <span class="lm-sub">Total <b data-total>${esc(mmss(total))}</b> · K/D ${esc(p.kills)} / ${esc(p.deaths)}</span></span>
+        <span class="lm-state">${p.alive ? '<i class="lm-alive"></i>Alive' : 'Dead'}</span>
+        <span class="lm-big num" data-surv>${esc(mmss(s))}</span>
+      </a>`;
+  }).join('');
+
+  const ctRows = CT.sort((a, b) => b.roundKills - a.roundKills || b.kills - a.kills).map((p) => `
+      <a class="lm-row" href="#/player/${encodeURIComponent(p.id)}">
+        ${avatar(p.name, 'sm', p.avatar)}
+        <span class="lm-who"><span class="ellipsis lm-name">${esc(p.name)}</span>
+          <span class="lm-sub${p.roundKills ? ' hot' : ''}">${p.roundKills ? `${esc(p.roundKills)} ${p.roundKills === 1 ? 'kill' : 'kills'} this round` : 'No kills this round'}</span></span>
+        <span class="lm-state muted">K / D</span>
+        <span class="lm-big num">${esc(p.kills)} / ${esc(p.deaths)}</span>
+      </a>`).join('');
+
+  const newest = d.events.length ? d.events[0].id : 0;
+  const feed = d.events.map((e) => `
+      <div class="feed-item k-${esc(e.kind)}${e.id > lm.seenEvent && lm.seenEvent ? ' fresh' : ''}">
+        <span class="feed-ico">${ICONS_FEED[e.kind] || ''}</span>
+        <span class="feed-txt">${lmFeedText(e)}</span>
+        <span class="feed-time">R${esc(e.round)}${e.kind === 'round_start' || e.kind === 'mix_start' ? '' : ' · ' + esc(mmss(e.elapsed))}</span>
+      </div>`).join('');
+  lm.seenEvent = Math.max(lm.seenEvent, newest);
+
+  const phaseText = r.phase === 'freeze' ? 'Freeze time' : r.phase === 'over' ? 'Round over' : 'Live';
+  const pctDone = r.roundTime ? Math.min(100, (clock / r.roundTime) * 100) : 0;
+  box.innerHTML = `
+    <div class="lm-head">
+      <div class="lm-title"><span class="lm-live${r.phase === 'running' ? '' : ' idle'}"></span>
+        <h2>Round ${esc(r.no)}${d.rounds ? `<span class="muted"> of ${esc(d.rounds)}</span>` : ''}</h2>
+        <span class="lm-phase">${phaseText}</span></div>
+      <div class="lm-clock"><span class="num" id="lm-clock">${esc(mmss(clock))}</span>${r.roundTime ? `<span class="muted num"> / ${esc(mmss(r.roundTime))}</span>` : ''}</div>
+    </div>
+    <div class="lm-bar" aria-hidden="true"><i id="lm-bar" style="width:${pctDone}%"></i></div>
+    <div class="lm-body">
+      <div class="lm-sides">
+        <div class="lm-side">${sideHead('Terrorists', 'T', T)}${tRows || '<div class="roster-empty">No Ts</div>'}</div>
+        <div class="lm-side">${sideHead('Counter-Terrorists', 'CT', CT)}${ctRows || '<div class="roster-empty">No CTs</div>'}</div>
+      </div>
+      <div class="lm-feed">
+        <div class="lm-feed-head">Live feed</div>
+        <div class="lm-feed-list">${feed || '<div class="roster-empty">Nothing yet this mix.</div>'}</div>
+      </div>
+    </div>`;
+}
+
+// Every half second: move the clock, the bar and the timers of living Ts.
+function lmTick() {
+  const d = lm.data;
+  if (!d || !document.getElementById('livemix')) return stopLiveMix();
+  const clock = lmClock();
+  const c = document.getElementById('lm-clock');
+  if (c) c.textContent = mmss(clock);
+  const bar = document.getElementById('lm-bar');
+  if (bar && d.round.roundTime) bar.style.width = Math.min(100, (clock / d.round.roundTime) * 100) + '%';
+  for (const p of d.players) {
+    if (p.side !== 'T') continue;
+    const row = document.querySelector(`.lm-row[data-pid="${CSS.escape(p.id)}"]`);
+    if (!row) continue;
+    const s = lmSurv(p, clock);
+    row.querySelector('[data-surv]').textContent = mmss(s);
+    row.querySelector('[data-total]').textContent = mmss(p.totalSurv - p.surv + s);
+  }
+}
+
+async function lmPoll() {
+  if (lm.busy) return;
+  lm.busy = true;
+  try {
+    const d = await hns.live();
+    if (!document.getElementById('livemix')) return stopLiveMix();
+    if (!d || !d.active) {
+      stopLiveMix();
+      route(true); // the mix ended: show the normal Home again
+      return;
+    }
+    if (lm.data && lm.data.round.no !== d.round.no) lm.clock = 0;
+    lm.data = d;
+    lm.fetchedAt = Date.now();
+    lmRender();
+  } catch { /* try again on the next poll */ } finally {
+    lm.busy = false;
+  }
+}
+
+function startLiveMix(d) {
+  stopLiveMix();
+  lm.data = d;
+  lm.fetchedAt = Date.now();
+  lmRender();
+  lm.poll = setInterval(lmPoll, LM_POLL_MS);
+  lm.tick = setInterval(lmTick, 500);
+}
+
 // "On the server" card: one column per team, plus spectators when there are any.
 function rosterCard(online) {
   const list = online || [];
@@ -179,6 +363,12 @@ function rosterCard(online) {
 
 async function screenHome() {
   const data = await hns.home();
+  let liveMix = null;
+  if (data.live && data.live.mix) {
+    try {
+      liveMix = await hns.live();
+    } catch { liveMix = null; }
+  }
   lastService = data.live || null;
   // The service already reports the server; only ask the server directly when it does not.
   let live = null;
@@ -261,7 +451,7 @@ async function screenHome() {
         : `<a class="btn ghost" href="#/settings">Server settings</a>`}
     </div>
     <section class="card live" aria-label="Live server">${liveCard}</section>
-    ${l ? rosterCard(l.online) : ''}
+    ${liveMix && liveMix.active ? '<section class="card livemix" id="livemix" aria-label="Live mix" aria-live="off"></section>' : l ? rosterCard(l.online) : ''}
     <div class="cols">
       <section class="card list wide" aria-label="Recent mixes">
         <div class="card-head"><h2>Recent mixes</h2><a class="small" href="#/matches">See all</a></div>
@@ -272,6 +462,7 @@ async function screenHome() {
         ${top || '<div class="empty">Not enough mixes yet.</div>'}
       </section>
     </div>`;
+  if (liveMix && liveMix.active) startLiveMix(liveMix);
 }
 
 async function screenMatches() {
@@ -803,6 +994,7 @@ async function route(quiet) {
 }
 
 async function loadPage(quiet) {
+  stopLiveMix();
   const hash = location.hash || '#/home';
   const [, page, arg] = hash.split('/');
   const navKey = page === 'match' ? 'matches' : page === 'player' ? 'players' : page === 'login' ? 'admin' : page;
@@ -871,6 +1063,7 @@ window.addEventListener('hashchange', route);
   // Keep the player count fresh.
   setInterval(async () => {
     try {
+      if (lm.poll) return; // the live mix view refreshes itself
       if ((location.hash || '#/home').startsWith('#/home')) {
         // Light refresh of the home card without losing scroll position.
         const y = window.scrollY;

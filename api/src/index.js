@@ -47,6 +47,7 @@ async function route(request, env, db) {
   if (method === 'GET' && a === 'players' && !b) return pub.players(db, url.searchParams.get('q'));
   if (method === 'GET' && a === 'players' && b) return pub.player(db, decodeURIComponent(b));
   if (method === 'GET' && a === 'ranked' && !b) return pub.ranked(db, url.searchParams.get('side'));
+  if (method === 'GET' && a === 'live' && !b) return pub.liveMix(db);
 
   // Setup + login
   if (a === 'setup' && method === 'GET') return adm.setupStatus(db, env);

@@ -109,6 +109,62 @@ export async function liveState(db) {
   };
 }
 
+// Live mix view: the round clock, every player's side, survival, kills and
+// deaths, and the kill feed of the running mix. Polled every few seconds by
+// Home while a mix is on; the client counts the clock up between polls.
+const PHASES = ['none', 'freeze', 'running', 'over'];
+export async function liveMix(db) {
+  const t = now();
+  const [[r]] = await db.query('SELECT * FROM kt_live_round WHERE id = 1');
+  if (!r || !r.phase || r.updated < t - 15) return { active: false };
+  const [players] = await db.query('SELECT * FROM kt_live_mix WHERE updated >= ? ORDER BY team, name', [r.updated - 4]);
+  const [[start]] = await db.query("SELECT MAX(id) AS id FROM kt_live_events WHERE kind = 'mix_start' AND at > ?", [t - 6 * 3600]);
+  const [events] = await db.query(
+    'SELECT * FROM kt_live_events WHERE id >= ? AND at > ? ORDER BY id DESC LIMIT 40',
+    [(start && start.id) || 0, t - 6 * 3600]
+  );
+  const [[live]] = await db.query('SELECT * FROM kt_live WHERE id = 1');
+  const pics = await avatarsFor(db, players.map((p) => p.steamid), 2);
+  return {
+    active: true,
+    map: live ? live.map : '',
+    rules: live ? RULES[live.rules] || 'MR' : 'MR',
+    rounds: live ? live.mix_rounds : 0,
+    scoreA: live ? live.score_a : 0,
+    scoreB: live ? live.score_b : 0,
+    round: {
+      no: r.round_no,
+      phase: PHASES[r.phase] || 'none',
+      elapsed: r.elapsed,
+      roundTime: r.round_time,
+      age: Math.max(0, t - r.updated),
+      tt: team(r.tt_team)
+    },
+    players: players.map((p) => ({
+      id: p.steamid,
+      name: p.name,
+      avatar: pics.get(p.steamid) || null,
+      team: team(p.team),
+      side: p.side === 1 ? 'T' : p.side === 2 ? 'CT' : null,
+      alive: !!p.alive,
+      kills: p.kills,
+      deaths: p.deaths,
+      roundKills: p.rkills,
+      surv: p.surv,
+      totalSurv: p.total_surv
+    })),
+    events: events.map((e) => ({
+      id: e.id,
+      kind: e.kind,
+      round: e.round_no,
+      elapsed: e.elapsed,
+      actor: e.actor ? { id: e.actor, name: e.actor_name, team: team(e.actor_team) } : null,
+      target: e.target ? { id: e.target, name: e.target_name, team: team(e.target_team) } : null,
+      detail: e.detail
+    }))
+  };
+}
+
 export async function home(db, env) {
   const live = await liveState(db);
   const [recent] = await db.query(MATCH_SQL + ' ORDER BY m.started DESC LIMIT 5');
