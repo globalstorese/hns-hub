@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, shell, safeStorage } = require('electron');
+const { app, nativeTheme, BrowserWindow, ipcMain, shell, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -140,13 +140,18 @@ const ADMIN_METHODS = ['GET', 'POST', 'PATCH', 'DELETE'];
 // ---------------------------------------------------------------------------
 
 function createWindow() {
+  nativeTheme.themeSource = 'dark'; // dark scrollbars, menus and dialogs
   const win = new BrowserWindow({
     width: 1320,
     height: 880,
     minWidth: 900,
     minHeight: 600,
-    backgroundColor: '#0e1014',
+    backgroundColor: '#0b0c10',
     title: 'KAYTOS',
+    // No white Windows title bar: the app draws to the top edge and Windows puts
+    // its own minimise / maximise / close buttons on a strip in the app's colours.
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#0b0c10', symbolColor: '#c9ced6', height: 40 },
     autoHideMenuBar: true,
     icon: path.join(__dirname, 'renderer', 'icon.png'),
     webPreferences: {

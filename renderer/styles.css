@@ -26,6 +26,21 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: Inter, system-ui, sans-serif; font-size: 14px; }
+:root { color-scheme: dark; }
+
+/* The top 40 px are the window's title bar: drag here to move the window.
+   Windows draws its buttons on the right of this strip. */
+.drag-bar { position: fixed; top: 0; left: 0; right: 0; height: 40px; -webkit-app-region: drag; z-index: 50; }
+.drag-bar ~ .app a, .drag-bar ~ .app button, .drag-bar ~ .app input, .drag-bar ~ .app select { -webkit-app-region: no-drag; }
+
+/* Scrollbars in the app's colours. */
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #262a33; border-radius: 99px; border: 3px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: #343a46; }
+::-webkit-scrollbar-thumb:active { background: var(--accent); }
+::-webkit-scrollbar-corner { background: transparent; }
+.lm-feed-list::-webkit-scrollbar-thumb, .scroll::-webkit-scrollbar-thumb { border-color: var(--panel); }
 a { color: var(--text); text-decoration: none; }
 a:hover { color: #fff; }
 button { font: inherit; }
@@ -35,7 +50,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .app { display: flex; min-height: 100%; }
 
 /* Sidebar */
-.side { flex: 0 0 232px; background: var(--side); border-right: 1px solid #1a1d24; padding: 24px 16px; display: flex; flex-direction: column; gap: 28px; position: sticky; top: 0; height: 100vh; }
+.side { flex: 0 0 232px; background: var(--side); border-right: 1px solid #1a1d24; padding: 28px 16px 24px; display: flex; flex-direction: column; gap: 28px; position: sticky; top: 0; height: 100vh; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px; }
 .logo { width: 36px; height: 36px; border-radius: 9px; display: block; }
 .brand-name { font-family: var(--head); font-weight: 700; font-size: 16px; letter-spacing: 4px; text-transform: uppercase; }
@@ -61,7 +76,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .progress div { height: 100%; background: linear-gradient(90deg, var(--cyan), var(--pink)); border-radius: 99px; transition: width .3s; }
 
 /* Main */
-.main { flex: 1 1 auto; min-width: 0; padding: 32px 40px 48px; display: flex; flex-direction: column; gap: 24px; outline: none; }
+.main { flex: 1 1 auto; min-width: 0; padding: 48px 40px 48px; display: flex; flex-direction: column; gap: 24px; outline: none; }
 .page-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px; }
 .page-head .titles { display: flex; flex-direction: column; gap: 4px; }
 h1 { margin: 0; font-family: var(--head); font-size: 30px; font-weight: 700; }
@@ -406,3 +421,4 @@ select:focus { border-color: var(--accent); outline: none; }
 }
 .lm-side-title, .lm-team, .lm-count { white-space: nowrap; }
 @media (max-width: 1100px) { .lm-team { display: none; } }
+.lm-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
