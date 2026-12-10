@@ -124,8 +124,39 @@ function buildMatches() {
     });
     when -= (m % 3 === 2 ? 22 : 0.75) * 3600 * 1000;
   }
+  // A few 1v1 mixes (MR 10), placed between the 5v5 ones.
+  const top = [...players].sort((a, b) => b.skill - a.skill).slice(0, 8);
+  let dwhen = Date.UTC(2026, 11, 9, 16, 5);
+  for (let d = 0; d < 12; d++) {
+    const a = top[Math.floor(rnd() * top.length)];
+    let b = top[Math.floor(rnd() * top.length)];
+    if (b.id === a.id) b = top[(top.indexOf(a) + 1) % top.length];
+    const time = { A: 0, B: 0 };
+    const rounds = [];
+    for (let r = 1; r <= 10; r++) {
+      const tt = r % 2 ? 'A' : 'B';
+      const { stats, best } = playRound(tt === 'A' ? [a] : [b], tt === 'A' ? [b] : [a]);
+      time[tt] += best;
+      rounds.push({ tt, a: time.A, b: time.B, stats });
+    }
+    list.push({
+      id: String(2000 + 12 - d),
+      date: new Date(dwhen).toISOString(),
+      map: ['rayish_brick_1v1_a', 'rayish_brick_1v1_b', 'rayish_ruins_1v1_a', 'rayish_ruins_1v1_c'][d % 4],
+      rules: 'MR',
+      result: 'finished',
+      teams: { A: [a.id], B: [b.id] },
+      rounds,
+      scoreA: time.A,
+      scoreB: time.B,
+      winner: time.A === time.B ? 'A' : (time.A > time.B ? 'A' : 'B')
+    });
+    dwhen -= (d % 3 === 2 ? 20 : 1.3) * 3600 * 1000;
+  }
+  list.sort((x, y) => y.date.localeCompare(x.date));
   return list;
 }
+const modeOf = (m) => m.teams.A.length + 'v' + m.teams.B.length;
 
 const MATCHES = buildMatches();
 const BY_ID = new Map(players.map((p) => [p.id, p]));
@@ -160,6 +191,8 @@ function summary(match) {
     rules: match.rules,
     rounds: match.rounds.length,
     size: match.teams.A.length + ' vs ' + match.teams.B.length,
+    mode: modeOf(match),
+    rated: modeOf(match) === '5v5' || modeOf(match) === '1v1',
     scoreA: match.scoreA,
     scoreB: match.scoreB,
     winner: match.winner,
@@ -239,6 +272,7 @@ const RANKED = (() => {
   const exp = (a, b) => 1 / (1 + Math.pow(10, (b - a) / 400));
   const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
   for (const m of [...MATCHES].reverse()) { // oldest first
+    if (modeOf(m) !== '5v5') continue; // only 5v5 mixes count for T/CT Elo
     const acc = new Map();
     const add = (id) => { if (!acc.has(id)) acc.set(id, { t: 0, tn: 0, ct: 0, cn: 0 }); return acc.get(id); };
     for (const r of m.rounds) {
@@ -273,6 +307,60 @@ const RANKED = (() => {
   }
   return { R, changes, history };
 })();
+
+// 1v1 rating (sample): Elo from wins and losses, starts at 1000.
+const DUEL = (() => {
+  const R = new Map(players.map((p) => [p.id, { elo: 1000, wins: 0, losses: 0, peak: 1000, streak: 0 }]));
+  const changes = new Map();
+  const history = new Map(players.map((p) => [p.id, []]));
+  const exp = (a, b) => 1 / (1 + Math.pow(10, (b - a) / 400));
+  for (const m of [...MATCHES].reverse()) {
+    if (modeOf(m) !== '1v1' || !m.winner) continue;
+    const A = m.teams.A[0], B = m.teams.B[0];
+    const ra = R.get(A).elo, rb = R.get(B).elo;
+    const list = [];
+    for (const [me, op, opElo, won] of [[A, B, rb, m.winner === 'A'], [B, A, ra, m.winner === 'B']]) {
+      const r = R.get(me);
+      const before = r.elo;
+      const k = r.wins + r.losses < 5 ? 48 : 32;
+      let d = Math.round(k * ((won ? 1 : 0) - exp(before, opElo)));
+      if (won && d < 1) d = 1;
+      if (!won && d > -1) d = -1;
+      r.elo = before + d;
+      if (won) { r.wins++; r.streak = r.streak > 0 ? r.streak + 1 : 1; } else { r.losses++; r.streak = r.streak < 0 ? r.streak - 1 : -1; }
+      r.peak = Math.max(r.peak, r.elo);
+      list.push({ id: me, opponent: op, won, before, after: r.elo });
+      history.get(me).unshift({ matchId: m.id, date: m.date, map: m.map, opponent: { id: op, name: BY_ID.get(op).name }, won, before, after: r.elo });
+    }
+    changes.set(m.id, list);
+  }
+  return { R, changes, history };
+})();
+
+function duelBoard() {
+  const rows = players.map((p) => ({ p, r: DUEL.R.get(p.id), h: DUEL.history.get(p.id) }))
+    .filter((x) => x.r.wins + x.r.losses > 0)
+    .sort((a, b) => b.r.elo - a.r.elo || b.r.wins - a.r.wins);
+  return {
+    players: rows.map((x, i) => ({
+      rank: i + 1, id: x.p.id, name: x.p.name, avatar: null,
+      rating: x.r.elo, wins: x.r.wins, losses: x.r.losses, matches: x.r.wins + x.r.losses,
+      winRate: x.r.wins / (x.r.wins + x.r.losses), peak: x.r.peak, streak: x.r.streak,
+      last: x.h[0] ? x.h[0].after - x.h[0].before : null
+    }))
+  };
+}
+
+function duelFor(id) {
+  const r = DUEL.R.get(id);
+  if (!r) return null;
+  const n = r.wins + r.losses;
+  return {
+    rating: r.elo, wins: r.wins, losses: r.losses, matches: n, peak: r.peak, streak: r.streak,
+    rank: n ? duelBoard().players.findIndex((x) => x.id === id) + 1 : null,
+    history: DUEL.history.get(id).slice(0, 15)
+  };
+}
 
 function rankedBoard(side) {
   const key = side === 'ct' ? 'ct' : 't';
@@ -404,7 +492,7 @@ function match(id) {
       scoreB: r.b,
       stats: Object.entries(r.stats).map(([pid, s]) => ({ id: pid, ...s }))
     })),
-    ranked: { pending: false, changes: RANKED.changes.get(m.id) || [] }
+    ranked: { pending: false, mode: modeOf(m), changes: RANKED.changes.get(m.id) || [], duel: DUEL.changes.get(m.id) || [] }
   };
 }
 
@@ -420,11 +508,11 @@ function playersList(query) {
 
 function player(id) {
   const p = profile(id);
-  return p ? { ...p, ranked: rankedFor(id) } : p;
+  return p ? { ...p, ranked: rankedFor(id), duel: duelFor(id) } : p;
 }
 
 function ranked(side) {
   return rankedBoard(side);
 }
 
-module.exports = { home, matches, match, players: playersList, player, ranked, live };
+module.exports = { home, matches, match, players: playersList, player, ranked, live, duel: duelBoard };

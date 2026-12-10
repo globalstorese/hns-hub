@@ -2,7 +2,7 @@
 // Shapes match the client's sample data exactly, so the screens work unchanged.
 import { HttpError, now, getSetting } from './db.js';
 import { avatarsFor } from './avatars.js';
-import { leaderboard, playerRanked, matchRanked } from './ratings.js';
+import { leaderboard, playerRanked, matchRanked, duelLeaderboard, playerDuel } from './ratings.js';
 
 const LIVE_STALE = 90; // seconds without an update = server not reporting
 const RULES = ['MR', 'Wintime', 'Duel'];
@@ -22,6 +22,8 @@ function summary(m) {
     rules: RULES[m.rules] || 'MR',
     rounds: m.rounds,
     size: `${m.na} vs ${m.nb}`,
+    mode: m.mode || null,
+    rated: m.mode === '5v5' || m.mode === '1v1',
     scoreA: m.score_a,
     scoreB: m.score_b,
     winner: team(m.winner),
@@ -32,7 +34,8 @@ function summary(m) {
 const MATCH_SQL = `
   SELECT m.*,
     (SELECT COUNT(*) FROM kt_match_players WHERE match_id = m.id AND team = 1) AS na,
-    (SELECT COUNT(*) FROM kt_match_players WHERE match_id = m.id AND team = 2) AS nb
+    (SELECT COUNT(*) FROM kt_match_players WHERE match_id = m.id AND team = 2) AS nb,
+    (SELECT mode FROM kt_match_mode WHERE match_id = m.id) AS mode
   FROM kt_matches m`;
 
 // One query that works out every number shown on player rows and profiles.
@@ -232,6 +235,28 @@ export async function ranked(db, which) {
   };
 }
 
+// 1v1 leaderboard: rating (Elo from wins/losses), W-L and win rate.
+export async function duel(db) {
+  const rows = await duelLeaderboard(db);
+  const pics = await avatarsFor(db, rows.map((r) => r.steamid), 8);
+  return {
+    players: rows.map((r, i) => ({
+      rank: i + 1,
+      id: r.steamid,
+      name: r.name,
+      avatar: pics.get(r.steamid) || null,
+      rating: r.elo,
+      wins: r.wins,
+      losses: r.losses,
+      matches: r.wins + r.losses,
+      winRate: r.wins + r.losses ? r.wins / (r.wins + r.losses) : 0,
+      peak: r.peak,
+      streak: r.streak,
+      last: r.last == null ? null : Number(r.last)
+    }))
+  };
+}
+
 export async function players(db, query) {
   const q = String(query || '').trim().slice(0, 64);
   const where = q ? ' WHERE x.name LIKE ? OR x.steamid LIKE ?' : '';
@@ -269,6 +294,7 @@ export async function player(db, steamid) {
       deaths: Number(r.deaths),
       stabs: Number(r.stabs)
     })),
-    ranked: await playerRanked(db, row.steamid)
+    ranked: await playerRanked(db, row.steamid),
+    duel: await playerDuel(db, row.steamid)
   };
 }

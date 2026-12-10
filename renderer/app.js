@@ -470,7 +470,7 @@ async function screenMatches() {
   const rows = list.map((m) => `
     <a class="row row-match-full" href="#/match/${encodeURIComponent(m.id)}">
       <span class="muted">${esc(when(m.date))}</span>
-      <span class="ellipsis" style="font-weight:500">${esc(m.map)}</span>
+      <span class="ellipsis" style="font-weight:500">${esc(m.map)}${m.mode === '1v1' ? '<span class="mode-tag duel">1v1</span>' : m.mode && m.mode !== '5v5' ? '<span class="mode-tag">Unranked</span>' : ''}</span>
       <span class="muted">${esc(m.rounds)} rounds · ${esc(m.size)}</span>
       ${scoreLine(m)}
       ${winnerBadge(m.winner, m.result)}
@@ -607,6 +607,88 @@ const RANK_HOW = {
   ]
 };
 
+// Switch between the two ranked modes. Shown at the top of both ranked pages.
+function rankModes(active) {
+  const m = (key, href, k, l) => `<a role="tab" href="${href}" class="mode${active === key ? ' on' : ''}" aria-selected="${active === key}">
+      <span class="mode-k">${k}</span><span class="mode-l">${l}</span></a>`;
+  return `<nav class="mode-switch" role="tablist" aria-label="Ranked mode">
+    ${m('5v5', '#/ranked', '5v5', 'Team ranked · T Elo and CT Elo')}
+    ${m('1v1', '#/duel', '1v1', 'Duel ranked · wins and losses')}
+  </nav>`;
+}
+
+function streakTag(n) {
+  if (!n || Math.abs(n) < 2) return '';
+  return n > 0 ? `<span class="streak w" title="${n} wins in a row">W${n}</span>` : `<span class="streak l" title="${-n} losses in a row">L${-n}</span>`;
+}
+function winBar(rate) {
+  const pct = Math.round((rate || 0) * 100);
+  return `<span class="winbar" title="${pct}% wins"><span class="winbar-track"><span style="width:${pct}%"></span></span><span class="num">${pct}%</span></span>`;
+}
+const pctTxt = (r) => Math.round((r || 0) * 100) + '%';
+
+const DUEL_HOW = [
+  ['Win or lose', 'Every 1v1 mix you win raises your rating and every loss lowers it. Only the result counts.'],
+  ['Opponent', 'Beating a higher-rated player is worth more points; losing to a lower-rated player costs more.'],
+  ['Per mix', 'Up to 32 points per mix (48 in your first 5). Your first ' + PLACEMENT + ' 1v1 mixes are placement mixes.'],
+  ['Which mixes', 'Only 1v1 mixes count here. 5v5 mixes count for T Elo and CT Elo; other sizes are unranked.']
+];
+
+async function screenDuel() {
+  const data = await hns.duel();
+  const ps = data.players;
+  const podiumCard = (p) => {
+    if (!p) return '<div class="podium-slot empty-slot"></div>';
+    const t = tierOf(p.rating);
+    const placed = p.matches >= PLACEMENT;
+    return `
+      <a class="card podium-slot p${p.rank}" href="#/player/${encodeURIComponent(p.id)}" style="--tc:${placed ? t.color : 'var(--faint)'}">
+        <span class="podium-rank">#${esc(p.rank)}</span>
+        ${avatar(p.name, true, p.avatar)}
+        <span class="podium-name ellipsis">${esc(p.name)}</span>
+        <span class="rank-big">${esc(p.rating)}</span>
+        ${tierBadge(p.rating, p.matches)}
+        <span class="podium-wl"><span class="w">${esc(p.wins)}W</span> <span class="muted">–</span> <span class="l">${esc(p.losses)}L</span> <span class="muted">· ${pctTxt(p.winRate)}</span></span>
+      </a>`;
+  };
+  const podium = ps.length ? `
+    <section class="podium" aria-label="Top three">${podiumCard(ps[1])}${podiumCard(ps[0])}${podiumCard(ps[2])}</section>` : '';
+  const rows = ps.map((p) => `
+    <a class="row drow${p.rank <= 3 ? ' top' + p.rank : ''}" href="#/player/${encodeURIComponent(p.id)}">
+      <span class="rank-no">${esc(p.rank)}</span>
+      <span class="who">${avatar(p.name, false, p.avatar)}<span class="names"><span class="ellipsis" style="font-weight:600">${esc(p.name)}</span><span class="dsub">${tierBadge(p.rating, p.matches)}<span class="steam">${esc(p.wins)}W–${esc(p.losses)}L</span></span></span></span>
+      <span>${winBar(p.winRate)}</span>
+      <span class="right elo">${esc(p.rating)}</span>
+      <span class="right dlast">${delta(p.last)}${streakTag(p.streak)}</span>
+    </a>`).join('');
+  const how = DUEL_HOW.map(([h, t]) => `<div class="how"><span class="how-h">${esc(h)}</span><span class="how-t">${esc(t)}</span></div>`).join('');
+  const ladder = TIERS.map((t, i) => `
+    <div class="ladder-row"><span class="tier" style="--tc:${t.color}"><i></i>${esc(t.name)}</span>
+      <span class="muted num">${i === 0 ? t.min + '+' : t.min === -Infinity ? 'below ' + TIERS[i - 1].min : t.min + '–' + (TIERS[i - 1].min - 1)}</span></div>`).join('');
+  view.innerHTML = `
+    <div class="page-head">
+      <div class="titles"><h1>1v1 Ranked</h1><div class="sub">Rated from your 1v1 wins and losses. Everyone starts at 1000.</div></div>
+    </div>
+    ${rankModes('1v1')}
+    ${podium}
+    <div class="cols">
+      <section class="card list wide" aria-label="1v1 leaderboard">
+        <div class="card-head"><h2>1v1 leaderboard</h2><span class="small">Win rate · rating · last change</span></div>
+        ${rows || '<div class="empty">No 1v1 mixes yet. Put one player on T and one on CT and start a mix on a 1v1 map.</div>'}
+      </section>
+      <div class="narrow" style="display:flex;flex-direction:column;gap:24px">
+        <section class="card how-card duel-how" aria-label="How 1v1 rating works">
+          <h2>How 1v1 rating works</h2>
+          ${how}
+        </section>
+        <section class="card how-card" aria-label="Rank tiers">
+          <h2>Tiers</h2>
+          ${ladder}
+        </section>
+      </div>
+    </div>`;
+}
+
 async function screenRanked(side) {
   const data = await hns.ranked(side);
   const label = side === 'ct' ? 'CT Elo' : 'T Elo';
@@ -626,12 +708,13 @@ async function screenRanked(side) {
 
   view.innerHTML = `
     <div class="page-head">
-      <div class="titles"><h1>Ranked</h1><div class="sub">Two ratings: T Elo for hiding, CT Elo for seeking. Everyone starts at 1000.</div></div>
+      <div class="titles"><h1>5v5 Ranked</h1><div class="sub">Two ratings from 5v5 mixes: T Elo for hiding, CT Elo for seeking. Everyone starts at 1000.</div></div>
       <div class="seg" role="tablist" aria-label="Rating">
         <a role="tab" href="#/ranked/t" class="${side === 't' ? 'on' : ''}" aria-selected="${side === 't'}">T Elo</a>
         <a role="tab" href="#/ranked/ct" class="${side === 'ct' ? 'on' : ''}" aria-selected="${side === 'ct'}">CT Elo</a>
       </div>
     </div>
+    ${rankModes('5v5')}
     <div class="cols">
       <section class="card list wide" aria-label="${esc(label)} leaderboard">
         <div class="card-head"><h2>${esc(label)} leaderboard</h2><span class="small">Last change</span></div>
@@ -642,6 +725,7 @@ async function screenRanked(side) {
           <h2>How ${esc(label)} works</h2>
           ${how}
           <div class="how"><span class="how-h">Per mix</span><span class="how-t">Ratings update after every mix. A normal mix moves you a few points; a great or bad one up to ${side === 'ct' ? 25 : 35}. Your first ${PLACEMENT} mixes on a side are placement mixes.</span></div>
+          <div class="how"><span class="how-h">Which mixes</span><span class="how-t">Only 5v5 mixes count. 1v1 mixes have their own rating; other sizes (4v4, 3v3, …) are unranked.</span></div>
         </section>
         <section class="card how-card" aria-label="Rank tiers">
           <h2>Tiers</h2>
@@ -659,6 +743,13 @@ function ratingCard(match) {
     return `<section class="card list" aria-label="Rating changes">
       <div class="card-head"><h2>Rating changes</h2></div>
       <div class="empty">Ratings for this mix are being calculated. They show up here within a minute.</div>
+    </section>`;
+  }
+  if (rk.mode === '1v1') return duelResultCard(match, rk);
+  if (rk.mode && rk.mode !== '5v5') {
+    return `<section class="card list" aria-label="Rating changes">
+      <div class="card-head"><h2>Rating changes</h2></div>
+      <div class="empty">Unranked mix (${esc(rk.mode)}). Only 5v5 mixes count for T Elo and CT Elo, and 1v1 mixes for 1v1 rating.</div>
     </section>`;
   }
   if (!rk.changes.length) return '';
@@ -683,6 +774,36 @@ function ratingCard(match) {
       <div class="card-head"><h2>Rating changes</h2><a class="small" href="#/ranked">Leaderboard</a></div>
       <div class="row row-rchg head"><span>Player</span><span class="right">T Elo</span><span class="right">CT Elo</span></div>
       ${group('A', 'Team A', 'ta-col')}${group('B', 'Team B', 'tb-col')}
+    </section>`;
+}
+
+// 1v1 mix: both players' rating before -> after and the result.
+function duelResultCard(match, rk) {
+  if (!rk.duel || !rk.duel.length) {
+    return `<section class="card list" aria-label="1v1 rating">
+      <div class="card-head"><h2>1v1 rating</h2><a class="small" href="#/duel">Leaderboard</a></div>
+      <div class="empty">This 1v1 mix did not change any ratings (it was not finished or had no winner).</div>
+    </section>`;
+  }
+  const pl = new Map(match.players.map((p) => [p.id, p]));
+  const side = (c) => {
+    const p = pl.get(c.id) || { name: c.id };
+    const t = tierOf(c.after);
+    return `
+      <a class="duel-side ${c.won ? 'won' : 'lost'}" href="#/player/${encodeURIComponent(c.id)}" style="--tc:${t.color}">
+        ${avatar(p.name, true, p.avatar)}
+        <span class="ellipsis duel-name">${esc(p.name)}</span>
+        <span class="result-tag ${c.won ? 'w' : 'l'}">${c.won ? 'WIN' : 'LOSS'}</span>
+        <span class="duel-elo"><span class="num">${esc(c.after)}</span>${delta(c.after - c.before)}</span>
+        <span class="muted" style="font-size:12px">was ${esc(c.before)}</span>
+      </a>`;
+  };
+  const a = rk.duel.find((c) => (pl.get(c.id) || {}).team === 'A') || rk.duel[0];
+  const b = rk.duel.find((c) => c !== a) || rk.duel[1];
+  return `
+    <section class="card list duel-card" aria-label="1v1 rating">
+      <div class="card-head"><h2>1v1 rating</h2><a class="small" href="#/duel">Leaderboard</a></div>
+      <div class="duel-vs">${side(a)}<span class="vs">VS</span>${b ? side(b) : ''}</div>
     </section>`;
 }
 
@@ -771,6 +892,26 @@ async function screenPlayer(id) {
           : 'No rated mixes on this side yet'}</span>
       </a>`;
   };
+  const du = p.duel || null;
+  const duelCard = du ? (() => {
+    const t = tierOf(du.rating);
+    const placed = du.matches >= PLACEMENT;
+    return `
+      <a class="card rank-card" href="#/duel" style="--tc:${placed ? t.color : 'var(--faint)'}">
+        <span class="overline">1v1 Elo</span>
+        <span class="rank-big">${esc(du.rating)}</span>
+        ${tierBadge(du.rating, du.matches)}
+        <span class="sub" style="font-size:13px">${du.matches
+          ? `${du.rank ? '#' + esc(du.rank) + ' · ' : ''}${esc(du.wins)}W–${esc(du.losses)}L (${pctTxt(du.wins / du.matches)}) · Peak ${esc(du.peak)}`
+          : 'No 1v1 mixes yet'}</span>
+      </a>`;
+  })() : '';
+  const duelHistory = du && du.history.length ? du.history.map((c) => `
+    <a class="row row-dhist" href="#/match/${encodeURIComponent(c.matchId)}">
+      <span style="display:flex;flex-direction:column;min-width:0"><span class="ellipsis" style="font-weight:500">vs ${esc(c.opponent.name)}</span><span class="muted" style="font-size:12px">${esc(c.map)} · ${esc(when(c.date))}</span></span>
+      <span><span class="result-tag ${c.won ? 'w' : 'l'}">${c.won ? 'WIN' : 'LOSS'}</span></span>
+      <span class="right"><span class="chg"><span class="num">${esc(c.after)}</span>${delta(c.after - c.before)}</span></span>
+    </a>`).join('') : '';
   const rankHistory = rk ? rk.history.map((c) => `
     <a class="row row-rhist" href="#/match/${encodeURIComponent(c.matchId)}">
       <span style="display:flex;flex-direction:column;min-width:0"><span class="ellipsis" style="font-weight:500">${esc(c.map)}</span><span class="muted" style="font-size:12px">${esc(when(c.date))}</span></span>
@@ -789,7 +930,7 @@ async function screenPlayer(id) {
       </div>
       ${s64 ? `<a class="btn ghost" href="#" data-steam="${esc(s64)}">${ICON_EXT}Steam profile</a>` : ''}
     </section>
-    ${rk ? `<section class="rank-cards" aria-label="Ranked">${rankCard('T Elo', 't', rk.t)}${rankCard('CT Elo', 'ct', rk.ct)}</section>` : ''}
+    ${rk ? `<section class="rank-cards" aria-label="Ranked">${rankCard('5v5 · T Elo', 't', rk.t)}${rankCard('5v5 · CT Elo', 'ct', rk.ct)}${duelCard}</section>` : ''}
     <section class="tiles" aria-label="Stats">${tiles}</section>
     <div class="cols">
       <section class="card chart" aria-label="Survive time per mix">
@@ -805,9 +946,14 @@ async function screenPlayer(id) {
     </div>
     ${rk ? `
     <section class="card list" aria-label="Rating history">
-      <div class="card-head"><h2>Rating history</h2><span class="small">Rating after each mix</span></div>
+      <div class="card-head"><h2>Rating history</h2><span class="small">5v5 rating after each mix</span></div>
       <div class="row row-rhist head"><span>Mix</span><span class="right">T Elo</span><span class="right">CT Elo</span></div>
       ${rankHistory || '<div class="empty">No rated mixes yet.</div>'}
+    </section>` : ''}
+    ${duelHistory ? `
+    <section class="card list" aria-label="1v1 results">
+      <div class="card-head"><h2>1v1 results</h2><a class="small" href="#/duel">1v1 leaderboard</a></div>
+      ${duelHistory}
     </section>` : ''}`;
 }
 
@@ -1010,6 +1156,7 @@ async function loadPage(quiet) {
       case 'match': await screenMatch(decodeURIComponent(arg || '')); break;
       case 'players': await screenPlayers(); break;
       case 'ranked': await screenRanked(arg === 'ct' ? 'ct' : 't'); break;
+      case 'duel': await screenDuel(); break;
       case 'player': await screenPlayer(decodeURIComponent(arg || '')); break;
       case 'settings': await screenSettings(); break;
       case 'login': await screenLogin(); break;

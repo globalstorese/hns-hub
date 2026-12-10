@@ -263,3 +263,34 @@ CREATE TABLE IF NOT EXISTS kt_rated_matches (
   seen_at    INT UNSIGNED NOT NULL DEFAULT 0,
   rated_at   INT UNSIGNED NOT NULL DEFAULT 0
 ) DEFAULT CHARSET=utf8mb4;
+
+-- Which kind of mix each rated mix was: '5v5', '1v1' or e.g. '4v4' (worked out
+-- from the most common number of players per side). Only 5v5 counts for T/CT Elo,
+-- only 1v1 counts for 1v1 rating.
+CREATE TABLE IF NOT EXISTS kt_match_mode (
+  match_id  INT UNSIGNED NOT NULL PRIMARY KEY,
+  mode      VARCHAR(8)   NOT NULL DEFAULT ''
+) DEFAULT CHARSET=utf8mb4;
+
+-- 1v1 rating: Elo from wins and losses, starts at 1000.
+CREATE TABLE IF NOT EXISTS kt_duel_ratings (
+  steamid   VARCHAR(32)  NOT NULL PRIMARY KEY,
+  elo       INT          NOT NULL DEFAULT 1000,
+  wins      INT          NOT NULL DEFAULT 0,
+  losses    INT          NOT NULL DEFAULT 0,
+  peak      INT          NOT NULL DEFAULT 1000,
+  streak    INT          NOT NULL DEFAULT 0,
+  updated   INT UNSIGNED NOT NULL DEFAULT 0
+) DEFAULT CHARSET=utf8mb4;
+
+-- 1v1 rating change per player per 1v1 mix.
+CREATE TABLE IF NOT EXISTS kt_duel_changes (
+  match_id  INT UNSIGNED NOT NULL,
+  steamid   VARCHAR(32)  NOT NULL,
+  opponent  VARCHAR(32)  NOT NULL DEFAULT '',
+  won       TINYINT      NOT NULL DEFAULT 0,
+  before_elo INT         NOT NULL DEFAULT 1000,
+  after_elo  INT         NOT NULL DEFAULT 1000,
+  PRIMARY KEY (match_id, steamid),
+  KEY idx_steam (steamid)
+) DEFAULT CHARSET=utf8mb4;

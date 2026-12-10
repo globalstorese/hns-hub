@@ -422,3 +422,85 @@ select:focus { border-color: var(--accent); outline: none; }
 .lm-side-title, .lm-team, .lm-count { white-space: nowrap; }
 @media (max-width: 1100px) { .lm-team { display: none; } }
 .lm-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- ranked modes (5v5 / 1v1) ------------------------------------------ */
+.mode-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.mode { position: relative; display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: 12px;
+  background: var(--panel); border: 1px solid var(--line); color: var(--muted); transition: border-color .15s, background .15s; }
+.mode:hover { background: var(--panel-hover); color: var(--text); }
+.mode-k { font-family: var(--head); font-size: 22px; font-weight: 700; color: var(--text); letter-spacing: .5px; }
+.mode-l { font-size: 13px; }
+.mode.on { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 7%, var(--panel)); color: var(--text); }
+.mode.on .mode-k { color: var(--accent); }
+.mode.on::after { content: ''; position: absolute; left: 18px; right: 18px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--accent); }
+.mode-switch .mode:nth-child(2).on { border-color: color-mix(in srgb, var(--pink) 55%, var(--line)); background: color-mix(in srgb, var(--pink) 7%, var(--panel)); }
+.mode-switch .mode:nth-child(2).on .mode-k { color: var(--pink); }
+.mode-switch .mode:nth-child(2).on::after { background: var(--pink); }
+
+.mode-tag { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 700;
+  background: #23272e; color: var(--muted); letter-spacing: .3px; }
+.mode-tag.duel { background: color-mix(in srgb, var(--pink) 18%, transparent); color: #ff9cc6; }
+
+/* ---- 1v1 podium ------------------------------------------------------- */
+.podium { display: grid; grid-template-columns: 1fr 1.15fr 1fr; gap: 16px; align-items: end; }
+.podium-slot { --tc: var(--faint); position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: center; gap: 8px;
+  padding: 22px 16px 18px; text-align: center; min-width: 0; }
+.podium-slot.empty-slot { visibility: hidden; }
+.podium-slot::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--tc); }
+.podium-slot.p1 { padding-top: 30px; padding-bottom: 24px; background: linear-gradient(180deg, color-mix(in srgb, var(--tc) 10%, var(--panel)), var(--panel) 60%); }
+.podium-slot:hover { border-color: color-mix(in srgb, var(--tc) 40%, var(--line)); }
+.podium-rank { position: absolute; top: 10px; left: 14px; font-family: var(--head); font-weight: 700; color: var(--muted); }
+.podium-slot.p1 .podium-rank { color: #ffd166; }
+.podium-slot.p2 .podium-rank { color: #c9d1dc; }
+.podium-slot.p3 .podium-rank { color: #e0a272; }
+.podium-name { max-width: 100%; font-weight: 600; font-size: 15px; }
+.podium-slot .rank-big { font-size: 36px; }
+.podium-slot.p1 .rank-big { font-size: 44px; }
+.podium-wl { font-size: 13px; font-variant-numeric: tabular-nums; }
+.podium-wl .w { color: #5fe39b; font-weight: 600; }
+.podium-wl .l { color: #ff8f8f; font-weight: 600; }
+
+/* ---- 1v1 leaderboard rows ------------------------------------------------- */
+.drow { grid-template-columns: 34px minmax(0, 1fr) 120px 64px 84px; padding: 10px 16px; }
+.drow .names { min-width: 0; }
+.dsub { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
+.dsub .tier { font-size: 11px; padding: 1px 8px 1px 6px; }
+.dsub .steam { overflow: hidden; text-overflow: ellipsis; }
+.drow.top1 .rank-no { color: #ffd166; }
+.drow.top2 .rank-no { color: #c9d1dc; }
+.drow.top3 .rank-no { color: #e0a272; }
+.dlast { display: inline-flex; justify-content: flex-end; align-items: center; gap: 6px; }
+.winbar { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); width: 100%; }
+.winbar-track { flex: 1; height: 6px; border-radius: 3px; background: #262b33; overflow: hidden; }
+.winbar-track span { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--pink), var(--cyan)); }
+.winbar .num { min-width: 34px; text-align: right; color: var(--text); font-weight: 600; }
+.streak { display: inline-block; padding: 1px 6px; border-radius: 6px; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.streak.w { background: #15291e; color: #5fe39b; }
+.streak.l { background: #2a1c1f; color: #ff9b9b; }
+.duel-how { border-top: 2px solid color-mix(in srgb, var(--pink) 60%, transparent); }
+
+/* ---- 1v1 result on a match ------------------------------------------------ */
+.result-tag { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 800; letter-spacing: .8px; }
+.result-tag.w { background: #15291e; color: #5fe39b; }
+.result-tag.l { background: #2a1c1f; color: #ff9b9b; }
+.duel-card { padding-bottom: 20px; }
+.duel-vs { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; padding: 4px 20px 0; }
+.duel-vs .vs { font-family: var(--head); font-size: 26px; font-weight: 800; color: var(--faint); letter-spacing: 2px; }
+.duel-side { --tc: var(--faint); display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 18px 12px; border-radius: 12px;
+  background: #15181e; border: 1px solid var(--line); min-width: 0; text-align: center; }
+.duel-side.won { border-color: color-mix(in srgb, #5fe39b 35%, var(--line)); background: linear-gradient(180deg, rgba(95, 227, 155, .07), #15181e 70%); }
+.duel-side:hover { background: var(--panel-hover); }
+.duel-name { max-width: 100%; font-weight: 600; }
+.duel-elo { display: inline-flex; align-items: baseline; gap: 6px; font-family: var(--head); font-size: 26px; font-weight: 700; }
+.row-dhist { grid-template-columns: minmax(0, 1fr) 70px 120px; }
+
+@media (max-width: 900px) {
+  .drow { grid-template-columns: 28px minmax(0, 1fr) 64px 70px; }
+  .drow > :nth-child(3) { display: none; }
+  .podium { gap: 10px; }
+  .podium-slot { padding: 18px 8px 14px; }
+  .podium-slot .rank-big { font-size: 26px; }
+  .podium-slot.p1 .rank-big { font-size: 32px; }
+  .podium-slot .avatar.big { width: 56px; height: 56px; font-size: 22px; }
+  .mode-l { display: none; }
+}

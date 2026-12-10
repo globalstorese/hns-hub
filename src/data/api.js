@@ -47,7 +47,8 @@ function makeApi(baseUrl) {
     players: (q) => request('GET', '/players?q=' + encodeURIComponent(q || '')),
     player: (id) => request('GET', '/players/' + encodeURIComponent(id)),
     ranked: (side) => request('GET', '/ranked?side=' + (side === 'ct' ? 'ct' : 't')),
-    live: () => request('GET', '/live')
+    live: () => request('GET', '/live'),
+    duel: () => request('GET', '/duel')
   };
 }
 

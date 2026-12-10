@@ -33,7 +33,7 @@ async function route(request, env, db) {
 
   // Public
   if (method === 'GET' && a === 'health') return { ok: true, version: 1 };
-  if (method === 'GET' && ['home', 'matches', 'players', 'ranked'].includes(a)) {
+  if (method === 'GET' && ['home', 'matches', 'players', 'ranked', 'duel'].includes(a)) {
     // Rate any finished mixes first, so every page shows current ratings.
     try {
       await processPending(db);
@@ -47,6 +47,7 @@ async function route(request, env, db) {
   if (method === 'GET' && a === 'players' && !b) return pub.players(db, url.searchParams.get('q'));
   if (method === 'GET' && a === 'players' && b) return pub.player(db, decodeURIComponent(b));
   if (method === 'GET' && a === 'ranked' && !b) return pub.ranked(db, url.searchParams.get('side'));
+  if (method === 'GET' && a === 'duel' && !b) return pub.duel(db);
   if (method === 'GET' && a === 'live' && !b) return pub.liveMix(db);
 
   // Setup + login
