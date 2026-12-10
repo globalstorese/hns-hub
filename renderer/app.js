@@ -61,6 +61,36 @@ document.addEventListener('error', (e) => {
   if (el && el.tagName === 'IMG' && el.parentElement && el.parentElement.classList.contains('avatar')) el.remove();
 }, true);
 
+// ---- Ranked ----------------------------------------------------------------
+// Rank tiers. Everyone starts at 1000 (Silver). A rating counts after 3 mixes on that side.
+const TIERS = [
+  { min: 1300, name: 'Master', color: '#ff7aa8' },
+  { min: 1200, name: 'Diamond', color: '#7fd6ff' },
+  { min: 1125, name: 'Platinum', color: '#5fe3c4' },
+  { min: 1050, name: 'Gold', color: '#ffd166' },
+  { min: 975, name: 'Silver', color: '#c9d1dc' },
+  { min: 900, name: 'Bronze', color: '#e0a272' },
+  { min: -Infinity, name: 'Iron', color: '#8d939c' }
+];
+const PLACEMENT = 3;
+const tierOf = (rating) => TIERS.find((t) => rating >= t.min);
+function tierBadge(rating, matches) {
+  if (matches < PLACEMENT) return `<span class="tier placing">Placing ${esc(matches)}/${PLACEMENT}</span>`;
+  const t = tierOf(rating);
+  return `<span class="tier" style="--tc:${t.color}"><i></i>${esc(t.name)}</span>`;
+}
+function delta(n) {
+  if (n == null) return '<span class="delta flat">–</span>';
+  const cls = n > 0 ? 'up' : n < 0 ? 'down' : 'flat';
+  const txt = n > 0 ? '+' + n : n < 0 ? '−' + Math.abs(n) : '±0';
+  return `<span class="delta ${cls}">${txt}</span>`;
+}
+// "1033 +4" for one side of a rating change, or a dash if the side was not played.
+function changeCell(c) {
+  if (!c) return '<span class="muted">–</span>';
+  return `<span class="chg"><span class="num">${esc(c.after)}</span>${delta(c.after - c.before)}</span>`;
+}
+
 const ICON_BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>';
 const ICON_SEARCH = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>';
 const ICON_EXT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>';
@@ -359,6 +389,7 @@ async function screenMatch(id) {
         <span class="${winCls}" style="margin-left:8px;padding:6px 12px;font-size:13px">${esc(winText)}</span>
       </div>
     </section>
+    ${ratingCard(match)}
     <div class="tabs" role="tablist" aria-label="Final result or a round" id="tabs">${tabs()}</div>
     <div id="match-body" style="display:flex;flex-direction:column;gap:24px">${body()}</div>`;
 
@@ -371,6 +402,97 @@ async function screenMatch(id) {
     const again = document.querySelector(`[data-tab="${tab}"]`);
     if (again) again.focus();
   });
+}
+
+const RANK_HOW = {
+  t: [
+    ['Survival time', 'Every round you play as T, the time you survive is compared with what is normal on this server. This is most of your T Elo.'],
+    ['Flashes', 'Each CT you flash in a round adds a small bonus, up to three per round.'],
+    ['Opponents', 'Surviving long against a strong CT team earns more than against a weak one.']
+  ],
+  ct: [
+    ['Kills', 'Every round you play as CT, your kills are compared with what is normal for a CT on this server. This is your CT Elo.'],
+    ['Opponents', 'Killing Ts with a high T Elo earns more than killing low-rated ones.']
+  ]
+};
+
+async function screenRanked(side) {
+  const data = await hns.ranked(side);
+  const label = side === 'ct' ? 'CT Elo' : 'T Elo';
+  const rows = data.players.map((p) => `
+    <a class="row rrow${p.rank <= 3 ? ' top' + p.rank : ''}" href="#/player/${encodeURIComponent(p.id)}">
+      <span class="rank-no">${esc(p.rank)}</span>
+      <span class="who">${avatar(p.name, false, p.avatar)}<span class="names"><span class="ellipsis" style="font-weight:600">${esc(p.name)}</span><span class="steam">${esc(p.matches)} ${p.matches === 1 ? 'mix' : 'mixes'} · Peak ${esc(p.peak)}</span></span></span>
+      <span>${tierBadge(p.rating, p.matches)}</span>
+      <span class="right elo">${esc(p.rating)}</span>
+      <span class="right">${delta(p.last)}</span>
+    </a>`).join('');
+
+  const how = RANK_HOW[side].map(([h, t]) => `<div class="how"><span class="how-h">${esc(h)}</span><span class="how-t">${esc(t)}</span></div>`).join('');
+  const ladder = TIERS.map((t, i) => `
+    <div class="ladder-row"><span class="tier" style="--tc:${t.color}"><i></i>${esc(t.name)}</span>
+      <span class="muted num">${i === 0 ? t.min + '+' : t.min === -Infinity ? 'below ' + TIERS[i - 1].min : t.min + '–' + (TIERS[i - 1].min - 1)}</span></div>`).join('');
+
+  view.innerHTML = `
+    <div class="page-head">
+      <div class="titles"><h1>Ranked</h1><div class="sub">Two ratings: T Elo for hiding, CT Elo for seeking. Everyone starts at 1000.</div></div>
+      <div class="seg" role="tablist" aria-label="Rating">
+        <a role="tab" href="#/ranked/t" class="${side === 't' ? 'on' : ''}" aria-selected="${side === 't'}">T Elo</a>
+        <a role="tab" href="#/ranked/ct" class="${side === 'ct' ? 'on' : ''}" aria-selected="${side === 'ct'}">CT Elo</a>
+      </div>
+    </div>
+    <div class="cols">
+      <section class="card list wide" aria-label="${esc(label)} leaderboard">
+        <div class="card-head"><h2>${esc(label)} leaderboard</h2><span class="small">Last change</span></div>
+        ${rows || '<div class="empty">No rated mixes yet. Ratings appear here after the first mix is played.</div>'}
+      </section>
+      <div class="narrow" style="display:flex;flex-direction:column;gap:24px">
+        <section class="card how-card" aria-label="How ${esc(label)} works">
+          <h2>How ${esc(label)} works</h2>
+          ${how}
+          <div class="how"><span class="how-h">Per mix</span><span class="how-t">Ratings update after every mix. A normal mix moves you a few points; a great or bad one up to 25. Your first ${PLACEMENT} mixes on a side are placement mixes.</span></div>
+        </section>
+        <section class="card how-card" aria-label="Rank tiers">
+          <h2>Tiers</h2>
+          ${ladder}
+        </section>
+      </div>
+    </div>`;
+}
+
+// "Rating changes" on a match: everyone's T Elo and CT Elo after the mix, with the gain or loss.
+function ratingCard(match) {
+  const rk = match.ranked;
+  if (!rk) return '';
+  if (rk.pending) {
+    return `<section class="card list" aria-label="Rating changes">
+      <div class="card-head"><h2>Rating changes</h2></div>
+      <div class="empty">Ratings for this mix are being calculated. They show up here within a minute.</div>
+    </section>`;
+  }
+  if (!rk.changes.length) return '';
+  const byId = new Map(rk.changes.map((c) => [c.id, c]));
+  const total = (c) => (c.t ? c.t.after - c.t.before : 0) + (c.ct ? c.ct.after - c.ct.before : 0);
+  const group = (teamKey, label, cls) => {
+    const ps = match.players.filter((p) => p.team === teamKey && byId.has(p.id))
+      .sort((a, b) => total(byId.get(b.id)) - total(byId.get(a.id)));
+    if (!ps.length) return '';
+    return `<div class="rteam ${cls}"><span class="roster-dot"></span>${label}</div>` + ps.map((p) => {
+      const c = byId.get(p.id);
+      return `
+      <a class="row row-rchg" href="#/player/${encodeURIComponent(p.id)}">
+        <span class="who who-inline">${avatar(p.name, 'sm', p.avatar)}<span class="ellipsis" style="font-weight:500">${esc(p.name)}</span></span>
+        <span class="right">${changeCell(c.t)}</span>
+        <span class="right">${changeCell(c.ct)}</span>
+      </a>`;
+    }).join('');
+  };
+  return `
+    <section class="card list" aria-label="Rating changes">
+      <div class="card-head"><h2>Rating changes</h2><a class="small" href="#/ranked">Leaderboard</a></div>
+      <div class="row row-rchg head"><span>Player</span><span class="right">T Elo</span><span class="right">CT Elo</span></div>
+      ${group('A', 'Team A', 'ta-col')}${group('B', 'Team B', 'tb-col')}
+    </section>`;
 }
 
 async function screenPlayers() {
@@ -444,6 +566,27 @@ async function screenPlayer(id) {
       <span class="right muted">${esc(m.stabs)}</span>
     </a>`).join('');
 
+  const rk = p.ranked || null;
+  const rankCard = (label, side, r) => {
+    const t = tierOf(r.rating);
+    const placed = r.matches >= PLACEMENT;
+    return `
+      <a class="card rank-card" href="#/ranked/${side}" style="--tc:${placed ? t.color : 'var(--faint)'}">
+        <span class="overline">${esc(label)}</span>
+        <span class="rank-big">${esc(r.rating)}</span>
+        ${tierBadge(r.rating, r.matches)}
+        <span class="sub" style="font-size:13px">${r.matches
+          ? `${r.rank ? '#' + esc(r.rank) + ' on the server · ' : ''}Peak ${esc(r.peak)} · ${esc(r.matches)} ${r.matches === 1 ? 'mix' : 'mixes'}`
+          : 'No rated mixes on this side yet'}</span>
+      </a>`;
+  };
+  const rankHistory = rk ? rk.history.map((c) => `
+    <a class="row row-rhist" href="#/match/${encodeURIComponent(c.matchId)}">
+      <span style="display:flex;flex-direction:column;min-width:0"><span class="ellipsis" style="font-weight:500">${esc(c.map)}</span><span class="muted" style="font-size:12px">${esc(when(c.date))}</span></span>
+      <span class="right">${changeCell(c.t)}</span>
+      <span class="right">${changeCell(c.ct)}</span>
+    </a>`).join('') : '';
+
   const s64 = steam64(p.steam);
   view.innerHTML = `
     <a class="back" href="#/players">${ICON_BACK}All players</a>
@@ -455,6 +598,7 @@ async function screenPlayer(id) {
       </div>
       ${s64 ? `<a class="btn ghost" href="#" data-steam="${esc(s64)}">${ICON_EXT}Steam profile</a>` : ''}
     </section>
+    ${rk ? `<section class="rank-cards" aria-label="Ranked">${rankCard('T Elo', 't', rk.t)}${rankCard('CT Elo', 'ct', rk.ct)}</section>` : ''}
     <section class="tiles" aria-label="Stats">${tiles}</section>
     <div class="cols">
       <section class="card chart" aria-label="Survive time per mix">
@@ -467,7 +611,13 @@ async function screenPlayer(id) {
         <div class="row row-recent head"><span></span><span></span><span class="right">Survive</span><span class="right">K / D</span><span class="right">Stabs</span></div>
         ${recent || '<div class="empty">No mixes yet.</div>'}
       </section>
-    </div>`;
+    </div>
+    ${rk ? `
+    <section class="card list" aria-label="Rating history">
+      <div class="card-head"><h2>Rating history</h2><span class="small">Rating after each mix</span></div>
+      <div class="row row-rhist head"><span>Mix</span><span class="right">T Elo</span><span class="right">CT Elo</span></div>
+      ${rankHistory || '<div class="empty">No rated mixes yet.</div>'}
+    </section>` : ''}`;
 }
 
 async function screenSettings() {
@@ -667,6 +817,7 @@ async function loadPage(quiet) {
       case 'matches': await screenMatches(); break;
       case 'match': await screenMatch(decodeURIComponent(arg || '')); break;
       case 'players': await screenPlayers(); break;
+      case 'ranked': await screenRanked(arg === 'ct' ? 'ct' : 't'); break;
       case 'player': await screenPlayer(decodeURIComponent(arg || '')); break;
       case 'settings': await screenSettings(); break;
       case 'login': await screenLogin(); break;

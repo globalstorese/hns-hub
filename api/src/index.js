@@ -3,6 +3,7 @@
 import { connect, ensureSchema, HttpError } from './db.js';
 import * as pub from './public.js';
 import * as adm from './admin.js';
+import { processPending } from './ratings.js';
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -32,11 +33,20 @@ async function route(request, env, db) {
 
   // Public
   if (method === 'GET' && a === 'health') return { ok: true, version: 1 };
+  if (method === 'GET' && ['home', 'matches', 'players', 'ranked'].includes(a)) {
+    // Rate any finished mixes first, so every page shows current ratings.
+    try {
+      await processPending(db);
+    } catch (err) {
+      console.error('ranked update failed', err);
+    }
+  }
   if (method === 'GET' && a === 'home' && !b) return pub.home(db, env);
   if (method === 'GET' && a === 'matches' && !b) return pub.matches(db);
   if (method === 'GET' && a === 'matches' && b) return pub.match(db, decodeURIComponent(b));
   if (method === 'GET' && a === 'players' && !b) return pub.players(db, url.searchParams.get('q'));
   if (method === 'GET' && a === 'players' && b) return pub.player(db, decodeURIComponent(b));
+  if (method === 'GET' && a === 'ranked' && !b) return pub.ranked(db, url.searchParams.get('side'));
 
   // Setup + login
   if (a === 'setup' && method === 'GET') return adm.setupStatus(db, env);
@@ -58,6 +68,7 @@ async function route(request, env, db) {
   if (method === 'GET' && b === 'commands' && c) return adm.commandStatus(db, user, c);
   if (method === 'GET' && b === 'settings') return adm.settings(db, user);
   if (method === 'POST' && b === 'settings') return adm.saveSettings(db, user, await readBody(request));
+  if (method === 'POST' && b === 'ratings' && c === 'reset') return adm.resetRanked(db, user);
 
   if (b === 'whitelist') {
     if (method === 'GET' && !c) return adm.whitelist(db, user);

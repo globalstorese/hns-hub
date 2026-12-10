@@ -281,7 +281,12 @@ async function tabPlayers(body, ov) {
       <div class="field grow"><label for="addr">Server address for the Join button</label>
         <input id="addr" name="serverAddress" value="${esc(st.serverAddress)}" placeholder="123.45.67.89:27015" spellcheck="false"></div>
       <button class="btn ghost" type="submit">Save</button>
-    </form>`;
+    </form>
+    <section class="card form inline" aria-label="Ranked">
+      <div class="field grow"><label>Ranked</label>
+        <span class="hint">Start every rating over from 1000 and count all saved mixes again, oldest first. Use this if the rating rules change.</span></div>
+      <button class="btn danger" type="button" id="rank-reset">Recalculate ratings</button>
+    </section>`;
   }
 
   body.innerHTML = `
@@ -298,6 +303,19 @@ async function tabPlayers(body, ov) {
     addrForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       await act(() => call('POST', '/settings', Object.fromEntries(new FormData(addrForm).entries())), 'Saved. Players see it the next time Home loads.');
+    });
+  }
+
+  const rankReset = document.getElementById('rank-reset');
+  if (rankReset) {
+    rankReset.addEventListener('click', async () => {
+      const ok = await ask({
+        title: 'Recalculate all ratings?',
+        text: 'Every player goes back to 1000 and all saved mixes are counted again. This takes a minute or two and cannot be undone.',
+        submit: 'Recalculate'
+      });
+      if (!ok) return;
+      await act(() => call('POST', '/ratings/reset'), 'Ratings are being recalculated.');
     });
   }
 

@@ -228,6 +228,83 @@ function profile(id) {
 }
 
 // --------------------------------------------------------------------------
+// Ranked (same idea as the KAYTOS service: T Elo from survival per round,
+// CT Elo from kills per round, both start at 1000)
+// --------------------------------------------------------------------------
+
+const RANKED = (() => {
+  const R = new Map(players.map((p) => [p.id, { t: 1000, ct: 1000, tm: 0, cm: 0, tp: 1000, cp: 1000 }]));
+  const changes = new Map();
+  const history = new Map(players.map((p) => [p.id, []]));
+  const exp = (a, b) => 1 / (1 + Math.pow(10, (b - a) / 400));
+  const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+  for (const m of [...MATCHES].reverse()) { // oldest first
+    const acc = new Map();
+    const add = (id) => { if (!acc.has(id)) acc.set(id, { t: 0, tn: 0, ct: 0, cn: 0 }); return acc.get(id); };
+    for (const r of m.rounds) {
+      const tt = m.teams[r.tt];
+      const ct = m.teams[r.tt === 'A' ? 'B' : 'A'];
+      const ctAvg = ct.reduce((x, id) => x + R.get(id).ct, 0) / ct.length;
+      const tAvg = tt.reduce((x, id) => x + R.get(id).t, 0) / tt.length;
+      for (const id of tt) {
+        const S = clamp((r.stats[id].surv / ROUND_TIME) / 1.0, 0, 1) + (r.stats[id].fl > 0 ? 0.05 : 0);
+        const a = add(id); a.t += S - exp(R.get(id).t, ctAvg); a.tn++;
+      }
+      for (const id of ct) {
+        const S = clamp((r.stats[id].k / tt.length) / 0.3, 0, 1);
+        const a = add(id); a.ct += S - exp(R.get(id).ct, tAvg); a.cn++;
+      }
+    }
+    const list = [];
+    for (const [id, a] of acc) {
+      const r = R.get(id);
+      const before = { t: r.t, ct: r.ct };
+      if (a.tn) { r.t += clamp(Math.round(((r.tm < 5 ? 60 : 40) * a.t) / a.tn), -25, 25); r.tm++; r.tp = Math.max(r.tp, r.t); }
+      if (a.cn) { r.ct += clamp(Math.round(((r.cm < 5 ? 60 : 40) * a.ct) / a.cn), -25, 25); r.cm++; r.cp = Math.max(r.cp, r.ct); }
+      const c = {
+        matchId: m.id, date: m.date, map: m.map,
+        t: a.tn ? { before: before.t, after: r.t, rounds: a.tn } : null,
+        ct: a.cn ? { before: before.ct, after: r.ct, rounds: a.cn } : null
+      };
+      list.push({ id, ...c });
+      history.get(id).unshift(c);
+    }
+    changes.set(m.id, list);
+  }
+  return { R, changes, history };
+})();
+
+function rankedBoard(side) {
+  const key = side === 'ct' ? 'ct' : 't';
+  const rows = players
+    .map((p) => ({ p, r: RANKED.R.get(p.id), h: RANKED.history.get(p.id) }))
+    .filter((x) => (key === 'ct' ? x.r.cm : x.r.tm) > 0)
+    .sort((a, b) => b.r[key] - a.r[key]);
+  return {
+    side: key,
+    players: rows.map((x, i) => {
+      const lastC = x.h.find((c) => c[key]);
+      return {
+        rank: i + 1, id: x.p.id, name: x.p.name, avatar: null,
+        rating: x.r[key], matches: key === 'ct' ? x.r.cm : x.r.tm, peak: key === 'ct' ? x.r.cp : x.r.tp,
+        last: lastC ? lastC[key].after - lastC[key].before : null
+      };
+    })
+  };
+}
+
+function rankedFor(id) {
+  const r = RANKED.R.get(id);
+  if (!r) return null;
+  const pos = (key, n) => (n ? rankedBoard(key).players.findIndex((x) => x.id === id) + 1 : null);
+  return {
+    t: { rating: r.t, matches: r.tm, peak: r.tp, rank: pos('t', r.tm) },
+    ct: { rating: r.ct, matches: r.cm, peak: r.cp, rank: pos('ct', r.cm) },
+    history: RANKED.history.get(id).slice(0, 15)
+  };
+}
+
+// --------------------------------------------------------------------------
 // The five functions every data source provides
 // --------------------------------------------------------------------------
 
@@ -258,7 +335,8 @@ function match(id) {
       scoreA: r.a,
       scoreB: r.b,
       stats: Object.entries(r.stats).map(([pid, s]) => ({ id: pid, ...s }))
-    }))
+    })),
+    ranked: { pending: false, changes: RANKED.changes.get(m.id) || [] }
   };
 }
 
@@ -273,7 +351,12 @@ function playersList(query) {
 }
 
 function player(id) {
-  return profile(id);
+  const p = profile(id);
+  return p ? { ...p, ranked: rankedFor(id) } : p;
 }
 
-module.exports = { home, matches, match, players: playersList, player };
+function ranked(side) {
+  return rankedBoard(side);
+}
+
+module.exports = { home, matches, match, players: playersList, player, ranked };

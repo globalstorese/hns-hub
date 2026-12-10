@@ -6,6 +6,7 @@ import {
   makeToken, readToken, can, sameText, ROLE_PERMS
 } from './auth.js';
 import { liveState } from './public.js';
+import { resetRatings } from './ratings.js';
 
 const LOCK_AFTER = 5;           // failed logins before a lock
 const LOCK_SECONDS = 10 * 60;
@@ -313,6 +314,14 @@ export async function adminRemove(db, user, steamid) {
 export async function settings(db, user) {
   need(user, 'view');
   return { serverAddress: (await getSetting(db, 'server_address')) || '' };
+}
+
+// Owner: start ranked over. Every mix is rated again from 1000, oldest first.
+export async function resetRanked(db, user) {
+  need(user, 'users');
+  await resetRatings(db);
+  await log(db, user, 'ranked', '', '', 'Ranked ratings reset; all mixes will be rated again');
+  return { ok: true };
 }
 
 export async function saveSettings(db, user, body) {

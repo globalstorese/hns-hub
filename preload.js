@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('hns', {
   match: (id) => ipcRenderer.invoke('data:match', id),
   players: (query) => ipcRenderer.invoke('data:players', query),
   player: (id) => ipcRenderer.invoke('data:player', id),
+  ranked: (side) => ipcRenderer.invoke('data:ranked', side),
   queryServer: () => ipcRenderer.invoke('server:query'),
   serverAddress: () => ipcRenderer.invoke('server:address'),
   dataSource: () => ipcRenderer.invoke('data:source'),

@@ -132,7 +132,7 @@ function adminApi() {
   return makeApi(url);
 }
 
-const ADMIN_PATH = /^\/(me|overview|kick|slay|ban|unban|map|bans|history|whitelist|admins|users|commands|settings)(\/[A-Za-z0-9_%:.\-]{1,80})?(\?limit=\d{1,3})?$/;
+const ADMIN_PATH = /^\/(me|overview|kick|slay|ban|unban|map|bans|history|whitelist|admins|users|commands|settings|ratings)(\/[A-Za-z0-9_%:.\-]{1,80})?(\?limit=\d{1,3})?$/;
 const ADMIN_METHODS = ['GET', 'POST', 'PATCH', 'DELETE'];
 
 // ---------------------------------------------------------------------------
@@ -192,6 +192,7 @@ ipcMain.handle('data:matches', () => dataSource().matches());
 ipcMain.handle('data:match', (_e, id) => dataSource().match(String(id)));
 ipcMain.handle('data:players', (_e, query) => dataSource().players(String(query || '')));
 ipcMain.handle('data:player', (_e, id) => dataSource().player(String(id)));
+ipcMain.handle('data:ranked', (_e, side) => dataSource().ranked(side === 'ct' ? 'ct' : 't'));
 
 ipcMain.handle('server:query', async () => {
   const server = serverAddress();

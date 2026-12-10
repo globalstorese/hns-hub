@@ -2,6 +2,7 @@
 // Shapes match the client's sample data exactly, so the screens work unchanged.
 import { HttpError, now, getSetting } from './db.js';
 import { avatarsFor } from './avatars.js';
+import { leaderboard, playerRanked, matchRanked } from './ratings.js';
 
 const LIVE_STALE = 90; // seconds without an update = server not reporting
 const RULES = ['MR', 'Wintime', 'Duel'];
@@ -150,7 +151,28 @@ export async function match(db, id) {
   return {
     ...summary(m),
     players: players.map((p) => ({ id: p.steamid, name: p.name, team: team(p.team), avatar: pics.get(p.steamid) || null })),
-    rounds: rounds.map((r) => ({ tt: team(r.tt), scoreA: r.score_a, scoreB: r.score_b, stats: byRound.get(r.round_no) || [] }))
+    rounds: rounds.map((r) => ({ tt: team(r.tt), scoreA: r.score_a, scoreB: r.score_b, stats: byRound.get(r.round_no) || [] })),
+    ranked: await matchRanked(db, m.id)
+  };
+}
+
+// Ranked leaderboard for one side: 't' or 'ct'.
+export async function ranked(db, which) {
+  const side = which === 'ct' ? 'ct' : 't';
+  const rows = await leaderboard(db, side);
+  const pics = await avatarsFor(db, rows.map((r) => r.steamid), 8);
+  return {
+    side,
+    players: rows.map((r, i) => ({
+      rank: i + 1,
+      id: r.steamid,
+      name: r.name,
+      avatar: pics.get(r.steamid) || null,
+      rating: r.elo,
+      matches: r.matches,
+      peak: r.peak,
+      last: r.last == null ? null : Number(r.last)
+    }))
   };
 }
 
@@ -190,6 +212,7 @@ export async function player(db, steamid) {
       kills: Number(r.kills),
       deaths: Number(r.deaths),
       stabs: Number(r.stabs)
-    }))
+    })),
+    ranked: await playerRanked(db, row.steamid)
   };
 }

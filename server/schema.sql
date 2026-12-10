@@ -181,3 +181,38 @@ CREATE TABLE IF NOT EXISTS kt_avatars (
   url      VARCHAR(255) NOT NULL DEFAULT '',
   checked  INT UNSIGNED NOT NULL DEFAULT 0
 ) DEFAULT CHARSET=utf8mb4;
+
+-- Ranked: T Elo and CT Elo per player (computed by the KAYTOS service from kt_round_stats).
+CREATE TABLE IF NOT EXISTS kt_ratings (
+  steamid     VARCHAR(32)  NOT NULL PRIMARY KEY,
+  t_elo       INT          NOT NULL DEFAULT 1000,
+  ct_elo      INT          NOT NULL DEFAULT 1000,
+  t_matches   INT          NOT NULL DEFAULT 0,
+  ct_matches  INT          NOT NULL DEFAULT 0,
+  t_peak      INT          NOT NULL DEFAULT 1000,
+  ct_peak     INT          NOT NULL DEFAULT 1000,
+  updated     INT UNSIGNED NOT NULL DEFAULT 0
+) DEFAULT CHARSET=utf8mb4;
+
+-- Rating change per player per mix. A side the player did not play has 0 rounds.
+CREATE TABLE IF NOT EXISTS kt_rating_changes (
+  match_id   INT UNSIGNED NOT NULL,
+  steamid    VARCHAR(32)  NOT NULL,
+  t_before   INT          NOT NULL DEFAULT 1000,
+  t_after    INT          NOT NULL DEFAULT 1000,
+  t_rounds   SMALLINT     NOT NULL DEFAULT 0,
+  ct_before  INT          NOT NULL DEFAULT 1000,
+  ct_after   INT          NOT NULL DEFAULT 1000,
+  ct_rounds  SMALLINT     NOT NULL DEFAULT 0,
+  PRIMARY KEY (match_id, steamid),
+  KEY idx_steam (steamid)
+) DEFAULT CHARSET=utf8mb4;
+
+-- Ranked progress per mix. A mix is rated once its uploaded rows have stopped
+-- changing (seen_rows/seen_at); rated_at > 0 means it has been counted.
+CREATE TABLE IF NOT EXISTS kt_rated_matches (
+  match_id   INT UNSIGNED NOT NULL PRIMARY KEY,
+  seen_rows  INT          NOT NULL DEFAULT 0,
+  seen_at    INT UNSIGNED NOT NULL DEFAULT 0,
+  rated_at   INT UNSIGNED NOT NULL DEFAULT 0
+) DEFAULT CHARSET=utf8mb4;
