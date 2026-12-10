@@ -94,6 +94,7 @@ export async function liveState(db) {
     'SELECT steamid, userid, name, team FROM kt_live_players WHERE updated > ? ORDER BY team, name',
     [now() - LIVE_STALE]
   );
+  const pics = await avatarsFor(db, online.map((p) => p.steamid), 4);
   return {
     hostname: live.hostname,
     map: live.map,
@@ -103,7 +104,7 @@ export async function liveState(db) {
     mix: live.mix_active
       ? { round: live.mix_round, rounds: live.mix_rounds, rules: RULES[live.rules] || 'MR', scoreA: live.score_a, scoreB: live.score_b }
       : null,
-    online: online.map((p) => ({ id: p.steamid, userid: p.userid, name: p.name, team: team(p.team) }))
+    online: online.map((p) => ({ id: p.steamid, userid: p.userid, name: p.name, team: team(p.team), avatar: pics.get(p.steamid) || null }))
   };
 }
 

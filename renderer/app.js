@@ -120,11 +120,31 @@ function renderSideStatus() {
 // Screens
 // ---------------------------------------------------------------------------
 
-function chipsFor(online) {
-  return online.map((p) => {
-    const cls = p.team === 'A' ? 'chip a' : p.team === 'B' ? 'chip b' : 'chip';
-    return `<a class="${cls}" href="#/player/${encodeURIComponent(p.id)}">${esc(p.name)}</a>`;
-  }).join('');
+// "On the server" card: one column per team, plus spectators when there are any.
+function rosterCard(online) {
+  const list = online || [];
+  const col = (title, cls, players, always) => {
+    if (!players.length && !always) return '';
+    const rows = players.map((p) => `
+      <a class="roster-row" href="#/player/${encodeURIComponent(p.id)}">
+        ${avatar(p.name, 'sm', p.avatar)}<span class="ellipsis">${esc(p.name)}</span>
+      </a>`).join('');
+    return `
+      <div class="roster-col ${cls}">
+        <div class="roster-head"><span class="roster-dot"></span><span class="roster-title">${title}</span><span class="roster-count">${players.length}</span></div>
+        ${rows || '<div class="roster-empty">Nobody</div>'}
+      </div>`;
+  };
+  const a = list.filter((p) => p.team === 'A');
+  const b = list.filter((p) => p.team === 'B');
+  const spec = list.filter((p) => p.team !== 'A' && p.team !== 'B');
+  return `
+    <section class="card roster" aria-label="Players on the server">
+      <div class="card-head"><h2>On the server</h2><span class="small">${list.length} ${list.length === 1 ? 'player' : 'players'}</span></div>
+      ${list.length
+        ? `<div class="roster-cols">${col('Team A', 'ta-col', a, true)}${col('Team B', 'tb-col', b, true)}${col('Spectators', 'sp-col', spec, false)}</div>`
+        : '<div class="empty">Nobody is on the server right now.</div>'}
+    </section>`;
 }
 
 async function screenHome() {
@@ -155,10 +175,6 @@ async function screenHome() {
       <div class="left">
         ${top}
         <div class="sub">Map <span style="color:var(--text)">${esc(l.map)}</span> · Players <span style="color:var(--text)">${esc(l.players)} / ${esc(l.maxPlayers)}</span></div>
-      </div>
-      <div class="right">
-        <div class="overline">On the server now</div>
-        <div class="chips">${chipsFor(l.online) || '<span class="sub">Nobody right now.</span>'}</div>
       </div>`;
   } else if (serverAddr && live && live.ok) {
     const names = (live.list || []).map((p) => `<span class="chip">${esc(p.name)}</span>`).join('');
@@ -215,6 +231,7 @@ async function screenHome() {
         : `<a class="btn ghost" href="#/settings">Server settings</a>`}
     </div>
     <section class="card live" aria-label="Live server">${liveCard}</section>
+    ${l ? rosterCard(l.online) : ''}
     <div class="cols">
       <section class="card list wide" aria-label="Recent mixes">
         <div class="card-head"><h2>Recent mixes</h2><a class="small" href="#/matches">See all</a></div>

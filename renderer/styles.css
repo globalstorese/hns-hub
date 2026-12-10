@@ -261,3 +261,20 @@ select:focus { border-color: var(--a); outline: none; }
   .btns { justify-content: flex-start; }
 }
 .nav[hidden] { display: none; }
+
+/* "On the server" roster on Home */
+.roster { padding: 16px 0 8px; }
+.roster-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 24px; padding: 0 16px 8px; }
+.roster-col { display: flex; flex-direction: column; min-width: 0; }
+.roster-head { display: flex; align-items: center; gap: 8px; padding: 8px 8px 10px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.roster-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+.ta-col .roster-dot { background: var(--a); }
+.tb-col .roster-dot { background: var(--b); }
+.roster-title { font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; }
+.ta-col .roster-title { color: var(--a); }
+.tb-col .roster-title { color: var(--b); }
+.sp-col .roster-title { color: var(--muted); }
+.roster-count { margin-left: auto; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.roster-row { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 8px; border-radius: 8px; color: var(--text); font-weight: 500; min-width: 0; }
+.roster-row:hover { background: #1b1f26; }
+.roster-empty { color: var(--faint); font-size: 13px; padding: 10px 8px; }
