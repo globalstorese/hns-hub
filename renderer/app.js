@@ -39,12 +39,27 @@ function pct(x) {
 }
 
 const AVATAR_COLORS = ['#ff9a4d', '#5aa9ff', '#c58cff', '#3ddc84', '#ffd166'];
-function avatar(name, big) {
+// Steam picture when we have one, otherwise a coloured letter tile.
+// The letter sits underneath, so a picture that fails to load just disappears.
+const PIC_OK = /^https:\/\/(([a-z0-9-]+\.)*steamstatic\.com|steamcdn-a\.akamaihd\.net)\/[\w./-]+\.(jpg|jpeg|png)$/i;
+function avatar(name, size, url) {
   const letters = Array.from(String(name)).filter((c) => /\p{L}|\p{N}/u.test(c));
   const initial = (letters[0] || '?').toUpperCase();
   const color = AVATAR_COLORS[Array.from(String(name)).length % AVATAR_COLORS.length];
-  return `<span class="avatar${big ? ' big' : ''}" style="background:${color}" aria-hidden="true">${esc(initial)}</span>`;
+  const cls = size === true || size === 'big' ? ' big' : size === 'sm' ? ' sm' : '';
+  let img = '';
+  if (url && PIC_OK.test(url)) {
+    // Steam serves 184px (_full), 64px (_medium) and 32px versions of each picture.
+    const src = cls === ' big' ? url : url.replace(/_full\.(jpg|jpeg|png)$/i, '_medium.$1');
+    img = `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" draggable="false">`;
+  }
+  return `<span class="avatar${cls}" style="background:${color}" aria-hidden="true">${esc(initial)}${img}</span>`;
 }
+// A picture that cannot load is removed, which shows the letter again.
+document.addEventListener('error', (e) => {
+  const el = e.target;
+  if (el && el.tagName === 'IMG' && el.parentElement && el.parentElement.classList.contains('avatar')) el.remove();
+}, true);
 
 const ICON_BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>';
 const ICON_SEARCH = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>';
@@ -182,7 +197,7 @@ async function screenHome() {
   const top = data.top.map((t, i) => `
     <a class="row row-top" href="#/player/${encodeURIComponent(t.id)}">
       <span class="rank">${i + 1}</span>
-      <span class="ellipsis" style="font-weight:500">${esc(t.name)}</span>
+      <span class="who who-inline">${avatar(t.name, 'sm', t.avatar)}<span class="ellipsis" style="font-weight:500">${esc(t.name)}</span></span>
       <span class="muted right">${esc(pct(t.winRate))}</span>
       <span class="right num" style="font-weight:600">${esc(mmss(t.avgSurv))}</span>
     </a>`).join('');
@@ -269,7 +284,10 @@ async function screenMatch(id) {
     return;
   }
   const names = Object.fromEntries(match.players.map((p) => [p.id, p]));
-  const nameLink = (pid) => `<a href="#/player/${encodeURIComponent(pid)}">${esc((names[pid] || {}).name || 'Unknown')}</a>`;
+  const nameLink = (pid) => {
+    const p = names[pid] || {};
+    return `<a class="who who-inline" href="#/player/${encodeURIComponent(pid)}">${avatar(p.name || '?', 'sm', p.avatar)}<span class="ellipsis">${esc(p.name || 'Unknown')}</span></a>`;
+  };
   const totals = buildMatchTotals(match);
   let tab = 0;
 
@@ -362,7 +380,7 @@ async function screenPlayers() {
     if (mine !== token) return;
     results.innerHTML = list.map((p) => `
       <a class="row prow" href="#/player/${encodeURIComponent(p.id)}">
-        <span class="who">${avatar(p.name)}<span class="names"><span class="ellipsis" style="font-weight:600">${esc(p.name)}</span><span class="steam">${esc(p.steam)}</span></span></span>
+        <span class="who">${avatar(p.name, false, p.avatar)}<span class="names"><span class="ellipsis" style="font-weight:600">${esc(p.name)}</span><span class="steam">${esc(p.steam)}</span></span></span>
         <span class="right num">${esc(p.mixes)}</span>
         <span class="right num">${esc(p.wins)} / ${esc(p.losses)}</span>
         <span class="right num" style="font-weight:600">${esc(pct(p.winRate))}</span>
@@ -413,7 +431,7 @@ async function screenPlayer(id) {
   view.innerHTML = `
     <a class="back" href="#/players">${ICON_BACK}All players</a>
     <section class="profile-head" aria-label="Player">
-      ${avatar(p.name, true)}
+      ${avatar(p.name, true, p.avatar)}
       <div class="titles">
         <div class="name-line"><h1>${esc(p.name)}</h1>${p.online ? '<span class="pill on"><span class="dot"></span>On the server</span>' : ''}</div>
         <div class="sub">${esc(p.steam)}${p.firstSeen ? ' · First seen ' + esc(dayFmt.format(new Date(p.firstSeen))) : ''}</div>

@@ -174,3 +174,10 @@ CREATE TABLE IF NOT EXISTS kt_settings (
   name   VARCHAR(32)  NOT NULL PRIMARY KEY,
   value  VARCHAR(255) NOT NULL DEFAULT ''
 ) DEFAULT CHARSET=utf8mb4;
+
+-- Steam profile picture links (filled in by the KAYTOS service, not the game server).
+CREATE TABLE IF NOT EXISTS kt_avatars (
+  steamid  VARCHAR(32)  NOT NULL PRIMARY KEY,
+  url      VARCHAR(255) NOT NULL DEFAULT '',
+  checked  INT UNSIGNED NOT NULL DEFAULT 0
+) DEFAULT CHARSET=utf8mb4;

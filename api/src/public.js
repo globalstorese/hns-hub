@@ -1,6 +1,7 @@
 // Public data: what every KAYTOS user sees (no login needed).
 // Shapes match the client's sample data exactly, so the screens work unchanged.
 import { HttpError, now, getSetting } from './db.js';
+import { avatarsFor } from './avatars.js';
 
 const LIVE_STALE = 90; // seconds without an update = server not reporting
 const RULES = ['MR', 'Wintime', 'Duel'];
@@ -55,7 +56,7 @@ const PLAYER_SQL = `
     FROM kt_round_stats GROUP BY steamid
   ) rs ON rs.steamid = p.steamid`;
 
-function shapePlayer(r) {
+function shapePlayer(r, pics) {
   const mixes = Number(r.mixes);
   const wins = Number(r.wins);
   const kills = Number(r.kills);
@@ -65,6 +66,7 @@ function shapePlayer(r) {
     id: r.steamid,
     name: r.name,
     steam: r.steamid,
+    avatar: (pics && pics.get(r.steamid)) || null,
     online: Boolean(Number(r.online)),
     firstSeen: iso(r.first_seen),
     lastSeen: Number(r.online) ? 'now' : iso(r.last_seen),
@@ -112,12 +114,13 @@ export async function home(db, env) {
     `SELECT * FROM (${PLAYER_SQL}) x WHERE x.mixes >= 3 AND x.tt_rounds > 0 ORDER BY x.surv / x.tt_rounds DESC LIMIT 5`,
     [now() - LIVE_STALE]
   );
+  const topPics = await avatarsFor(db, top.map((r) => r.steamid), 5);
   return {
     sample: false,
     serverAddress: env.SERVER_ADDRESS || (await getSetting(db, 'server_address')) || '',
     live,
     recent: recent.map(summary),
-    top: top.map(shapePlayer).map((p) => ({ id: p.id, name: p.name, winRate: p.winRate, avgSurv: p.avgSurv }))
+    top: top.map((r) => shapePlayer(r, topPics)).map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, winRate: p.winRate, avgSurv: p.avgSurv }))
   };
 }
 
@@ -132,6 +135,7 @@ export async function match(db, id) {
   const [players] = await db.query('SELECT steamid, name, team FROM kt_match_players WHERE match_id = ? ORDER BY team, name', [m.id]);
   const [rounds] = await db.query('SELECT * FROM kt_rounds WHERE match_id = ? ORDER BY round_no', [m.id]);
   const [stats] = await db.query('SELECT * FROM kt_round_stats WHERE match_id = ?', [m.id]);
+  const pics = await avatarsFor(db, players.map((p) => p.steamid), 10);
   const byRound = new Map();
   for (const s of stats) {
     if (!byRound.has(s.round_no)) byRound.set(s.round_no, []);
@@ -144,7 +148,7 @@ export async function match(db, id) {
   }
   return {
     ...summary(m),
-    players: players.map((p) => ({ id: p.steamid, name: p.name, team: team(p.team) })),
+    players: players.map((p) => ({ id: p.steamid, name: p.name, team: team(p.team), avatar: pics.get(p.steamid) || null })),
     rounds: rounds.map((r) => ({ tt: team(r.tt), scoreA: r.score_a, scoreB: r.score_b, stats: byRound.get(r.round_no) || [] }))
   };
 }
@@ -154,7 +158,8 @@ export async function players(db, query) {
   const where = q ? ' WHERE x.name LIKE ? OR x.steamid LIKE ?' : '';
   const args = [now() - LIVE_STALE, ...(q ? [likeArg(q), likeArg(q)] : [])];
   const [rows] = await db.query(`SELECT * FROM (${PLAYER_SQL}) x${where} ORDER BY x.mixes DESC, x.last_seen DESC LIMIT 100`, args);
-  return rows.map(shapePlayer);
+  const pics = await avatarsFor(db, rows.map((r) => r.steamid), 8);
+  return rows.map((r) => shapePlayer(r, pics));
 }
 
 export async function player(db, steamid) {
@@ -172,8 +177,9 @@ export async function player(db, steamid) {
      ORDER BY m.started DESC LIMIT 20`,
     [row.steamid]
   );
+  const pics = await avatarsFor(db, [row.steamid], 1);
   return {
-    ...shapePlayer(row),
+    ...shapePlayer(row, pics),
     recent: recent.map((r) => ({
       matchId: String(r.id),
       date: iso(r.started),
