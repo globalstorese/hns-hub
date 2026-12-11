@@ -96,9 +96,9 @@
 #define LIVE_EVERY    10.0
 #define RATES_EVERY   5.0
 
-#define m_pPlayer       41
+#define OFS_pPlayer     41
 #define XO_WEAPON       4
-#define m_iJoiningState 121
+#define OFS_iJoining    121
 #define XO_PLAYER       5
 
 new const g_kindNames[4][] = { "floor", "surf", "ladder", "box" };
@@ -1749,7 +1749,7 @@ public task_Respawn()
 	{
 		if (!is_user_connected(id) || is_user_alive(id))
 			continue;
-		if (get_pdata_int(id, m_iJoiningState, XO_PLAYER) != 0)
+		if (get_pdata_int(id, OFS_iJoining, XO_PLAYER) != 0)
 			continue;
 		new CsTeams:team = cs_get_user_team(id);
 		if (team == CS_TEAM_T || team == CS_TEAM_CT)
@@ -1761,7 +1761,7 @@ public fw_KnifeDeploy_Post(ent)
 {
 	if (!pev_valid(ent))
 		return HAM_IGNORED;
-	new id = get_pdata_cbase(ent, m_pPlayer, XO_WEAPON);
+	new id = get_pdata_cbase(ent, OFS_pPlayer, XO_WEAPON);
 	if (id >= 1 && id <= 32 && g_hideKnife[id])
 		entity_set_string(id, EV_SZ_viewmodel, "");
 	return HAM_IGNORED;
