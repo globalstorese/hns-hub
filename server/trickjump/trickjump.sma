@@ -24,7 +24,7 @@
  * Duels: /duel - challenge a player on one trick (best time in 1-10 min wins)
  * or a list of tricks (first to finish them all wins).
  *
- * Chat: /tj /tricks /menu, /cp /gc, /replay, /duel /r, /noclip, /god, /toggleknife, /start, /top, /tadmin
+ * Chat: /tj /tricks /menu, /cp /gc, /replay, /duel /r, /spec /back, /guns, /noclip, /god, /toggleknife, /start, /top, /tadmin
  */
 
 #include <amxmodx>
@@ -40,7 +40,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "3.0"
+#define VERSION "3.1"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -191,6 +191,25 @@ new g_inDuel[33] = { -1, ... };
 // what a player is setting up before sending the challenge
 new g_sMode[33], g_sTr[33][MAX_DT], g_sN[33], g_sLimit[33], g_sTier[33];
 new g_hudDuel;
+
+// /spec and /back
+new bool:g_specSaved[33];
+
+// /guns: weapons with no ammo, each at its own normal speed
+new const GUN_NAME[][] = { "USP", "Glock", "Deagle", "P228", "Dual Elites", "Five-SeveN",
+	"Scout", "AWP", "M4A1", "AK-47", "FAMAS", "Galil", "AUG", "SG 552", "SG 550", "G3SG1",
+	"M249", "MP5", "P90", "UMP45", "MAC-10", "TMP", "M3", "XM1014" };
+new const GUN_CLASS[][] = { "weapon_usp", "weapon_glock18", "weapon_deagle", "weapon_p228", "weapon_elite", "weapon_fiveseven",
+	"weapon_scout", "weapon_awp", "weapon_m4a1", "weapon_ak47", "weapon_famas", "weapon_galil", "weapon_aug", "weapon_sg552", "weapon_sg550", "weapon_g3sg1",
+	"weapon_m249", "weapon_mp5navy", "weapon_p90", "weapon_ump45", "weapon_mac10", "weapon_tmp", "weapon_m3", "weapon_xm1014" };
+new const WeaponIdType:GUN_ID[] = { WEAPON_USP, WEAPON_GLOCK18, WEAPON_DEAGLE, WEAPON_P228, WEAPON_ELITE, WEAPON_FIVESEVEN,
+	WEAPON_SCOUT, WEAPON_AWP, WEAPON_M4A1, WEAPON_AK47, WEAPON_FAMAS, WEAPON_GALIL, WEAPON_AUG, WEAPON_SG552, WEAPON_SG550, WEAPON_G3SG1,
+	WEAPON_M249, WEAPON_MP5N, WEAPON_P90, WEAPON_UMP45, WEAPON_MAC10, WEAPON_TMP, WEAPON_M3, WEAPON_XM1014 };
+new const GUN_SPEED[] = { 250, 250, 250, 250, 250, 250,
+	260, 210, 230, 221, 240, 240, 240, 235, 210, 210,
+	220, 250, 245, 250, 250, 250, 230, 240 };
+#define GUN_PISTOLS 6                       // the first 6 are pistols (slot 2)
+new g_gun[33][2];                         // [0] pistol, [1] primary (-1 = none, set on connect)
 new Float:g_retPos[33][3], Float:g_retAng[33][3], bool:g_retDuck[33], g_retTeam[33];
 new g_repDir[160];
 
@@ -286,6 +305,9 @@ public plugin_init()
 	register_clcmd("tj_gc", "cmd_Gc");      // bind a key: bind g "tj_gc"
 	register_clcmd("tj_replay", "cmd_Replay");
 	register_clcmd("tj_duel", "cmd_Duel");
+	register_clcmd("tj_spec", "cmd_Spec");
+	register_clcmd("tj_back", "cmd_Back");
+	register_clcmd("tj_guns", "cmd_Guns");
 	register_clcmd("tj_restart", "cmd_DuelRestart");
 	register_clcmd("tj_trickname", "cmd_TrickName");
 	register_clcmd("tj_trgname", "cmd_TrgName");
@@ -1685,6 +1707,8 @@ reset_player(id)
 	g_viewTrick[id] = -1;
 	g_noclip[id] = false;
 	g_cpHave[id] = false;
+	g_gun[id][0] = g_gun[id][1] = -1;
+	g_specSaved[id] = false;
 	g_god[id] = false;
 	g_hideKnife[id] = false;
 	g_showName[id] = true;
@@ -1760,7 +1784,7 @@ trick_by_dbid(dbid)
 
 public fw_Spawn_Post(id)
 {
-	if (!is_user_alive(id))
+	if (!is_user_alive(id) || g_isReplayBot[id])
 		return HAM_IGNORED;
 
 	clear_history(id);
@@ -1778,6 +1802,7 @@ public task_Equip(taskid)
 
 	strip_user_weapons(id);
 	give_item(id, "weapon_knife");
+	give_guns(id);
 	set_user_godmode(id, g_god[id] ? 1 : 0);
 }
 
@@ -1974,6 +1999,12 @@ public cmd_Say(id)
 
 	if (equali(cmd, "tj") || equali(cmd, "tricks") || equali(cmd, "menu") || equali(cmd, "trick"))
 		show_main(id);
+	else if (equali(cmd, "spec") || equali(cmd, "spectate") || equali(cmd, "afk"))
+		go_spec(id);
+	else if (equali(cmd, "back") || equali(cmd, "unspec") || equali(cmd, "join"))
+		go_back(id);
+	else if (equali(cmd, "guns") || equali(cmd, "gun") || equali(cmd, "weapons") || equali(cmd, "wep"))
+		show_guns(id);
 	else if (equali(cmd, "duel") || equali(cmd, "1v1") || equali(cmd, "challenge"))
 		duel_menu(id);
 	else if ((equali(cmd, "r") || equali(cmd, "restart")) && g_inDuel[id] >= 0)
@@ -4576,4 +4607,145 @@ public mh_DuelIn(id, key)
 	else if (key == 1)
 		duel_leave(id, "gave up");
 	return PLUGIN_HANDLED;
+}
+
+
+// =====================================================================
+// /spec, /back
+// =====================================================================
+public cmd_Spec(id) { go_spec(id); return PLUGIN_HANDLED; }
+public cmd_Back(id) { go_back(id); return PLUGIN_HANDLED; }
+
+go_spec(id)
+{
+	if (g_inDuel[id] >= 0)
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 You are in a duel - ^4/duel^1 to forfeit first.");
+		return;
+	}
+	if (g_playTrick[id] >= 0)
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 You are already watching a replay - ^4/back^1 to stop.");
+		return;
+	}
+	if (get_member(id, m_iTeam) == TEAM_SPECTATOR)
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 You are already a spectator - ^4/back^1 to play.");
+		return;
+	}
+	// remember where you were, to come back to the same spot
+	if (is_user_alive(id))
+	{
+		pev(id, pev_origin, g_retPos[id]);
+		pev(id, pev_v_angle, g_retAng[id]);
+		g_retDuck[id] = bool:(pev(id, pev_flags) & FL_DUCKING);
+		g_specSaved[id] = true;
+	}
+	else
+		g_specSaved[id] = false;
+	g_retTeam[id] = get_member(id, m_iTeam);
+	if (g_retTeam[id] != _:TEAM_TERRORIST && g_retTeam[id] != _:TEAM_CT)
+		g_retTeam[id] = _:TEAM_CT;
+
+	set_member(id, m_bTeamChanged, false);
+	set_msg_block(get_user_msgid("DeathMsg"), BLOCK_ONCE);
+	new hjt[16];
+	get_cvar_string("humans_join_team", hjt, charsmax(hjt));
+	set_cvar_string("humans_join_team", "any");
+	rg_join_team(id, TEAM_SPECTATOR);
+	set_cvar_string("humans_join_team", hjt);
+	if (get_member(id, m_iTeam) == TEAM_SPECTATOR)
+		client_print_color(id, print_team_default, "^4[TJ]^1 You are spectating. ^4/back^1 to play again (same spot).");
+	else
+		client_print_color(id, print_team_default, "^4[TJ]^1 Could not move you to spectator.");
+}
+
+go_back(id)
+{
+	if (g_playTrick[id] >= 0)
+	{
+		stop_replay(id, true);
+		return;
+	}
+	if (get_member(id, m_iTeam) != TEAM_SPECTATOR)
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 You are already playing.");
+		return;
+	}
+	new team = g_retTeam[id];
+	if (team != _:TEAM_TERRORIST && team != _:TEAM_CT)
+		team = _:TEAM_CT;
+	set_member(id, m_bTeamChanged, false);
+	rg_set_user_team(id, team, MODEL_AUTO);
+	set_member(id, m_iJoiningState, JOINED);
+	rg_round_respawn(id);
+	if (g_specSaved[id])
+		set_task(0.15, "task_PutBack", TASK_PUTBACK + id);
+	g_specSaved[id] = false;
+}
+
+// =====================================================================
+// /guns
+// =====================================================================
+public cmd_Guns(id) { show_guns(id); return PLUGIN_HANDLED; }
+
+show_guns(id)
+{
+	new m = menu_create("\yGuns \d(no ammo, normal speed)", "mh_Guns");
+	new item[64], info[8];
+	menu_additem(m, "\wKnife only \d(250)", "-1");
+	for (new g = 0; g < sizeof(GUN_NAME); g++)
+	{
+		new bool:have = (g_gun[id][g < GUN_PISTOLS ? 0 : 1] == g);
+		formatex(item, charsmax(item), "%s%s \d(%d)%s", have ? "\y" : "\w", GUN_NAME[g], GUN_SPEED[g], have ? " \y*" : "");
+		num_to_str(g, info, charsmax(info));
+		menu_additem(m, item, info);
+	}
+	menu_display(id, m, 0);
+}
+
+public mh_Guns(id, menu, item)
+{
+	if (item == MENU_EXIT)
+	{
+		menu_destroy(menu);
+		return PLUGIN_HANDLED;
+	}
+	new info[8], name[64], access, cb;
+	menu_item_getinfo(menu, item, access, info, charsmax(info), name, charsmax(name), cb);
+	menu_destroy(menu);
+	new g = str_to_num(info);
+	if (g < 0)
+	{
+		g_gun[id][0] = g_gun[id][1] = -1;
+		if (is_user_alive(id))
+		{
+			strip_user_weapons(id);
+			give_item(id, "weapon_knife");
+		}
+		client_print_color(id, print_team_default, "^4[TJ]^1 Knife only.");
+		return PLUGIN_HANDLED;
+	}
+	g_gun[id][g < GUN_PISTOLS ? 0 : 1] = g;
+	if (is_user_alive(id))
+	{
+		give_gun(id, g);
+		engclient_cmd(id, GUN_CLASS[g]);
+	}
+	client_print_color(id, print_team_default, "^4[TJ]^1 You got the ^4%s^1 (speed %d, no ammo). You keep it after respawn; ^4/guns^1 -> Knife only to drop it.", GUN_NAME[g], GUN_SPEED[g]);
+	return PLUGIN_HANDLED;
+}
+
+give_gun(id, g)
+{
+	rg_give_item(id, GUN_CLASS[g], GT_REPLACE);
+	rg_set_user_ammo(id, GUN_ID[g], 0);
+	rg_set_user_bpammo(id, GUN_ID[g], 0);
+}
+
+give_guns(id)
+{
+	for (new k = 0; k < 2; k++)
+		if (g_gun[id][k] >= 0)
+			give_gun(id, g_gun[id][k]);
 }
