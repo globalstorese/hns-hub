@@ -92,8 +92,8 @@ export async function readToken(db, env, token) {
 // What each panel role may do.
 export const ROLE_PERMS = {
   watcher: ['view', 'kick', 'slay', 'map'],
-  admin: ['view', 'kick', 'slay', 'map', 'ban', 'unban', 'whitelist'],
-  owner: ['view', 'kick', 'slay', 'map', 'ban', 'unban', 'whitelist', 'admins', 'users']
+  admin: ['view', 'kick', 'slay', 'map', 'ban', 'unban', 'whitelist', 'tricks'],
+  owner: ['view', 'kick', 'slay', 'map', 'ban', 'unban', 'whitelist', 'tricks', 'admins', 'users']
 };
 
 export function can(user, perm) {

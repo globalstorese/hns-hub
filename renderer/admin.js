@@ -11,6 +11,7 @@ const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', watcher: 'Watcher' };
 const BAN_LENGTHS = [['30', '30 minutes'], ['60', '1 hour'], ['1440', '1 day'], ['10080', '7 days'], ['43200', '30 days'], ['0', 'Permanent']];
 const ACTION_LABEL = {
   kick: 'Kicked', slay: 'Slew', slap: 'Slapped', ban: 'Banned', unban: 'Unbanned', map: 'Changed map to', tj_map: 'Trick Jump: changed map to', 'tj_admin-add': 'Trick Jump: made admin', 'tj_admin-remove': 'Trick Jump: removed admin',
+  'tj_trick-delete': 'Trick Jump: deleted trick', 'tj_replay-delete': 'Trick Jump: deleted replay of', 'tj_time-delete': 'Trick Jump: removed times of',
   'whitelist-add': 'Whitelisted', 'whitelist-remove': 'Removed from whitelist',
   'admin-add': 'Made in-game admin', 'admin-remove': 'Removed in-game admin',
   'login-add': 'Created admin login', 'login-change': 'Changed admin login', 'login-remove': 'Removed admin login',
@@ -24,6 +25,10 @@ function unixWhen(sec) {
 }
 
 function perm(p) {
+  if (p === 'tricks' && !(adminUser && adminUser.perms && adminUser.perms.includes('tricks'))) {
+    // logins from before this permission existed: admins and owners have it
+    return Boolean(adminUser && (adminUser.role === 'admin' || adminUser.role === 'owner'));
+  }
   return Boolean(adminUser && adminUser.perms && adminUser.perms.includes(p));
 }
 
@@ -401,8 +406,28 @@ async function tabTj(body) {
       <span class="btns">${perm('admins') ? `<button class="btn sm ghost" data-tjadmrm="${esc(a.steamid)}" data-name="${esc(a.name || a.steamid)}">Remove</button>` : ''}</span>
     </div>`).join('') || emptyRow('No Trick Jump admins from the panel yet. Admins in the server\'s users.ini still work too.');
 
+  // tricks: records, times and replays
+  const canTricks = perm('tricks');
+  const trickRows = (d.tricks || []).map((t) => `
+    <div class="row arow arow-tjtrick" data-tjtrick-row="${esc(t.id)}">
+      <span class="who-sm"><span class="ellipsis" style="font-weight:600">${tjTier(t.tier)} ${esc(t.name)}</span>
+        <span class="steam ellipsis">${esc(t.map)} · ${esc(t.route)}</span></span>
+      <span class="muted">${t.runs ? `${esc(t.runs)} ${t.runs === 1 ? 'run' : 'runs'} · ${esc(t.players)} ${t.players === 1 ? 'player' : 'players'}` : 'No runs yet'}</span>
+      <span>${t.best != null ? `#1 <b>${esc(tjTime(t.best))}</b>` : '<span class="muted">No record</span>'}
+        ${t.replay ? '<span class="pill on" title="Replay of the #1 run">Replay</span>' : ''}</span>
+      <span class="btns">
+        <button class="btn sm ghost" data-tjtimes="${esc(t.id)}">${t.runs ? 'Times' : 'Open'}</button>
+        ${canTricks ? `<button class="btn sm danger" data-tjtrickrm="${esc(t.id)}" data-name="${esc(t.name)}">Delete</button>` : ''}
+      </span>
+    </div>
+    <div class="tj-times" id="tj-times-${esc(t.id)}" hidden></div>`).join('') || emptyRow('No tricks yet. TAdmins make them in game with /tadmin.');
+
   body.innerHTML = `
     ${mapCard}
+    <section class="card list" aria-label="Tricks">
+      <div class="card-head"><h2>Tricks</h2><span class="small">${canTricks ? 'Delete a trick, remove a player\'s times or the #1 replay' : 'Your role can look, not change'}</span></div>
+      ${trickRows}
+    </section>
     ${adminForm}
     <section class="card list" aria-label="Trick Jump admins">
       <div class="card-head"><h2>Trick Jump admins</h2><span class="small">Applied on the Trick Jump server within a minute</span></div>
@@ -434,6 +459,7 @@ async function tabTj(body) {
     });
   }
   body.addEventListener('click', async (e) => {
+    if (await tjTrickClick(e)) return;
     const b = e.target.closest('[data-tjadmrm]');
     if (!b) return;
     const ok = await ask({ title: `Remove ${b.dataset.name} as Trick Jump admin?`, text: 'If they are on the server now, it applies when they rejoin.', submit: 'Remove', danger: true });
@@ -441,6 +467,78 @@ async function tabTj(body) {
     const res = await act(() => call('DELETE', '/tj/admins/' + encodeURIComponent(b.dataset.tjadmrm)), 'Removed.');
     if (res) route();
   });
+}
+
+// Opens the times of one trick under its row.
+async function openTjTimes(id) {
+  const box = document.getElementById('tj-times-' + id);
+  if (!box) return;
+  const t = await act(() => call('GET', '/tj/tricks/' + encodeURIComponent(id)));
+  if (!t) return;
+  const canTricks = perm('tricks');
+  const rows = t.times.map((x) => `
+    <div class="row arow arow-tjtime">
+      <span class="rank-no">${esc(x.rank)}</span>
+      <span class="who-sm"><a class="ellipsis" href="#/player/${encodeURIComponent(x.steamid)}" style="font-weight:600">${esc(x.name || x.steamid)}</a><span class="steam">${esc(x.steamid)}</span></span>
+      <span><b>${esc(tjTime(x.best))}</b> <span class="muted">· ${esc(x.runs)} ${x.runs === 1 ? 'run' : 'runs'}</span>
+        ${x.rank === 1 && t.replay ? '<span class="pill on">Replay</span>' : ''}</span>
+      <span class="btns">${canTricks ? `<button class="btn sm ghost" data-tjtimerm="${esc(t.id)}" data-steam="${esc(x.steamid)}" data-name="${esc(x.name || x.steamid)}" data-rank="${esc(x.rank)}" data-trick="${esc(t.name)}">Remove</button>` : ''}</span>
+    </div>`).join('') || emptyRow('Nobody has done this trick yet.');
+  box.innerHTML = `
+    <div class="tj-times-head">
+      <span class="small">${t.replay ? `Replay of the #1 run: <b>${esc(t.replay.name)}</b> ${esc(tjTime(t.replay.timeMs))}` : 'No replay saved (one is saved when someone sets a new #1 time)'}</span>
+      ${canTricks && t.replay ? `<button class="btn sm ghost" data-tjreprm="${esc(t.id)}" data-name="${esc(t.name)}">Delete replay</button>` : ''}
+    </div>
+    ${rows}`;
+  box.hidden = false;
+}
+
+async function tjTrickClick(e) {
+  const open = e.target.closest('[data-tjtimes]');
+  if (open) {
+    const box = document.getElementById('tj-times-' + open.dataset.tjtimes);
+    if (box && !box.hidden) { box.hidden = true; return true; }
+    await openTjTimes(open.dataset.tjtimes);
+    return true;
+  }
+  const trm = e.target.closest('[data-tjtrickrm]');
+  if (trm) {
+    const ok = await ask({
+      title: `Delete the trick ${trm.dataset.name}?`,
+      text: 'It disappears from the server menu, the client and the leaderboard, and its replay is deleted. The runs stay in the database but no longer count anywhere.',
+      submit: 'Delete trick', danger: true
+    });
+    if (!ok) return true;
+    const res = await act(() => call('DELETE', '/tj/tricks/' + encodeURIComponent(trm.dataset.tjtrickrm)), 'Trick deleted.');
+    if (res) { track(res.commandId, 'Delete trick', '/tj/commands/'); route(); }
+    return true;
+  }
+  const tm = e.target.closest('[data-tjtimerm]');
+  if (tm) {
+    const first = tm.dataset.rank === '1';
+    const ok = await ask({
+      title: `Remove ${tm.dataset.name}'s times on ${tm.dataset.trick}?`,
+      text: `Every run they have on this trick is deleted.${first ? ' They have the #1 time, so the #1 replay is deleted too and the next best time becomes #1.' : ''} This cannot be undone.`,
+      submit: 'Remove times', danger: true
+    });
+    if (!ok) return true;
+    const res = await act(() => call('DELETE', `/tj/tricks/${encodeURIComponent(tm.dataset.tjtimerm)}/times/${encodeURIComponent(tm.dataset.steam)}`), 'Times removed.');
+    if (res) { track(res.commandId, 'Remove times', '/tj/commands/'); await openTjTimes(tm.dataset.tjtimerm); }
+    return true;
+  }
+  const rp = e.target.closest('[data-tjreprm]');
+  if (rp) {
+    const ok = await ask({
+      title: `Delete the replay of ${rp.dataset.name}?`,
+      text: 'The #1 time stays. A new replay is saved the next time someone beats it.',
+      submit: 'Delete replay', danger: true
+    });
+    if (!ok) return true;
+    const res = await act(() => call('DELETE', `/tj/tricks/${encodeURIComponent(rp.dataset.tjreprm)}/replay`), 'Replay deleted.');
+    if (res) { track(res.commandId, 'Delete replay', '/tj/commands/'); await openTjTimes(rp.dataset.tjreprm); }
+    return true;
+  }
+  return false;
 }
 
 function banDialog(name) {

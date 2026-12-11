@@ -377,6 +377,16 @@ CREATE TABLE IF NOT EXISTS tj_commands (
 
 -- Trick Jump server admins, managed on the KAYTOS admin page.
 -- role 1 = TAdmin (creates and edits tricks, flag m), 2 = full in-game admin.
+-- Replays the Trick Jump server has saved (the #1 run of a trick). The files
+-- live on the game server; this table only says which tricks have one.
+CREATE TABLE IF NOT EXISTS tj_replays (
+  trick_id  INT UNSIGNED NOT NULL PRIMARY KEY,
+  map       VARCHAR(64)  NOT NULL DEFAULT '',
+  time_ms   INT UNSIGNED NOT NULL DEFAULT 0,
+  name      VARCHAR(64)  NOT NULL DEFAULT '',
+  saved_at  INT UNSIGNED NOT NULL DEFAULT 0
+) DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS tj_admins (
   steamid   VARCHAR(32)  NOT NULL PRIMARY KEY,
   name      VARCHAR(64)  NOT NULL DEFAULT '',

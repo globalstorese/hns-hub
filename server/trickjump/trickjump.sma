@@ -36,7 +36,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "2.6"
+#define VERSION "2.7"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -533,7 +533,10 @@ public task_Poll()
 	if (g_tuple == Empty_Handle || g_polling || g_mapChanging)
 		return;
 	g_polling = true;
-	SQL_ThreadQuery(g_tuple, "sql_Poll", "SELECT id, action, arg, created FROM tj_commands WHERE status = 'pending' ORDER BY id LIMIT 5");
+	// trick changes for another map wait until that map is played
+	new q[512];
+	formatex(q, charsmax(q), "SELECT id, action, arg, created FROM tj_commands WHERE status = 'pending' AND (action NOT IN ('trick_del', 'replay_del', 'times') OR arg IN (SELECT CAST(id AS CHAR) FROM tj_tricks WHERE map = '%s')) ORDER BY id LIMIT 5", g_map);
+	SQL_ThreadQuery(g_tuple, "sql_Poll", q);
 }
 
 public sql_Poll(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
@@ -553,7 +556,32 @@ public sql_Poll(failstate, Handle:query, error[], errnum, data[], size, Float:qu
 		SQL_ReadResult(query, 2, arg, charsmax(arg));
 		new created = SQL_ReadResult(query, 3);
 
-		if (t - created > 120)
+		if (equal(action, "trick_del") || equal(action, "replay_del") || equal(action, "times"))
+		{
+			// from the KAYTOS admin page; never too old - the change is already in the database
+			new tr = trick_by_dbid(str_to_num(arg));
+			if (tr < 0)
+				finish_command(cid, "done", "Trick is not loaded");
+			else if (equal(action, "trick_del"))
+			{
+				drop_trick(tr);
+				formatex(msg, charsmax(msg), "Removed %s", g_trickName[tr]);
+				finish_command(cid, "done", msg);
+			}
+			else if (equal(action, "replay_del"))
+			{
+				delete_replay(tr);
+				formatex(msg, charsmax(msg), "Replay of %s removed", g_trickName[tr]);
+				finish_command(cid, "done", msg);
+			}
+			else
+			{
+				reload_times(tr);
+				formatex(msg, charsmax(msg), "Times of %s reloaded", g_trickName[tr]);
+				finish_command(cid, "done", msg);
+			}
+		}
+		else if (t - created > 120)
 			finish_command(cid, "expired", "Too old - the server was offline");
 		else if (equal(action, "map"))
 		{
@@ -1260,6 +1288,7 @@ db_init()
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_maps (name VARCHAR(64) NOT NULL PRIMARY KEY, triggers TINYINT NOT NULL DEFAULT 0, updated INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_commands (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, action VARCHAR(16) NOT NULL, arg VARCHAR(128) NOT NULL DEFAULT '', admin VARCHAR(64) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0, status VARCHAR(12) NOT NULL DEFAULT 'pending', result VARCHAR(255) NOT NULL DEFAULT '', done_at INT UNSIGNED NOT NULL DEFAULT 0, KEY idx_status (status)) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_admins (steamid VARCHAR(32) NOT NULL PRIMARY KEY, name VARCHAR(64) NOT NULL DEFAULT '', role TINYINT NOT NULL DEFAULT 1, added_by VARCHAR(64) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_replays (trick_id INT UNSIGNED NOT NULL PRIMARY KEY, map VARCHAR(64) NOT NULL DEFAULT '', time_ms INT UNSIGNED NOT NULL DEFAULT 0, name VARCHAR(64) NOT NULL DEFAULT '', saved_at INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
 	}
 	else
 	{
@@ -1274,6 +1303,7 @@ db_init()
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_maps (name TEXT NOT NULL PRIMARY KEY, triggers INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL DEFAULT 0)");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_commands (id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, arg TEXT NOT NULL DEFAULT '', admin TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending', result TEXT NOT NULL DEFAULT '', done_at INTEGER NOT NULL DEFAULT 0)");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_admins (steamid TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL DEFAULT '', role INTEGER NOT NULL DEFAULT 1, added_by TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL DEFAULT 0)");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_replays (trick_id INTEGER NOT NULL PRIMARY KEY, map TEXT NOT NULL DEFAULT '', time_ms INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL DEFAULT '', saved_at INTEGER NOT NULL DEFAULT 0)");
 
 		// a SQLite file from TrickJump 2.0 (columns that already exist fail quietly)
 		sql_exec_quiet("ALTER TABLE tj_tricks ADD COLUMN route TEXT NOT NULL DEFAULT ''");
@@ -3046,7 +3076,7 @@ save_replay(id)
 {
 	new t = g_saveTrick[id];
 	g_saveTrick[id] = -1;
-	if (t < 0 || t >= g_trickCount || g_rec[id] == Invalid_Array || !g_recCount[id])
+	if (t < 0 || t >= g_trickCount || !g_trickActive[t] || g_rec[id] == Invalid_Array || !g_recCount[id])
 		return;
 	// someone faster got there in the meantime
 	if (g_repMs[t] && g_repMs[t] <= g_saveMs[id])
@@ -3100,6 +3130,7 @@ save_replay(id)
 
 	g_repMs[t] = g_saveMs[id];
 	copy(g_repName[t], charsmax(g_repName[]), name);
+	replay_row(t);
 	client_print_color(0, id, "^4[TJ]^1 The #1 run of ^4%s^1 by ^3%s^1 is saved - watch it with ^4/replay", g_trickName[t], name);
 }
 
@@ -3135,9 +3166,27 @@ load_replays()
 		if (magic != REP_MAGIC || frames < 2)
 			continue;
 		g_repMs[t] = ms;
+		// not the #1 run any more (its time was removed on the admin page)
+		if (!g_trickActive[t] || g_recMs[t] == 0 || ms < g_recMs[t])
+		{
+			delete_file(file);
+			g_repMs[t] = 0;
+			continue;
+		}
 		n++;
 	}
 	log_amx("[TJ] %d replays for %s", n, g_map);
+
+	// tell KAYTOS which tricks have a replay
+	if (g_tuple != Empty_Handle)
+	{
+		new q[256];
+		formatex(q, charsmax(q), "DELETE FROM tj_replays WHERE map='%s'", g_map);
+		SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
+		for (new t = 0; t < g_trickCount; t++)
+			if (g_repMs[t])
+				replay_row(t);
+	}
 }
 
 count_rep_tier(tier)
@@ -3505,4 +3554,101 @@ public fw_AddToFullPack(es, e, ent, host, hostflags, player, pSet)
 		return FMRES_IGNORED;
 	forward_return(FMV_CELL, 0);
 	return FMRES_SUPERCEDE;
+}
+
+
+// ---------------------------------------------------------------------
+// Changes from the KAYTOS admin page
+// ---------------------------------------------------------------------
+replay_row(t)
+{
+	if (g_tuple == Empty_Handle)
+		return;
+	new ename[72], q[512];
+	sql_escape(g_repName[t], ename, charsmax(ename));
+	formatex(q, charsmax(q), "REPLACE INTO tj_replays (trick_id, map, time_ms, name, saved_at) VALUES (%d, '%s', %d, '%s', %d)",
+		g_trickDbId[t], g_map, g_repMs[t], ename, get_systime());
+	SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
+}
+
+stop_watchers(t)
+{
+	for (new i = 1; i <= 32; i++)
+		if (g_playTrick[i] == t)
+		{
+			stop_replay(i, false);
+			client_print_color(i, print_team_default, "^4[TJ]^1 That replay was removed by an admin.");
+		}
+}
+
+delete_replay(t)
+{
+	stop_watchers(t);
+	new file[192];
+	replay_file(t, file, charsmax(file));
+	if (file_exists(file))
+		delete_file(file);
+	g_repMs[t] = 0;
+	g_repName[t][0] = 0;
+	if (g_tuple != Empty_Handle)
+	{
+		new q[128];
+		formatex(q, charsmax(q), "DELETE FROM tj_replays WHERE trick_id=%d", g_trickDbId[t]);
+		SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
+	}
+}
+
+drop_trick(t)
+{
+	delete_replay(t);
+	g_trickActive[t] = false;
+	g_recMs[t] = 0;
+	for (new i = 1; i <= 32; i++)
+	{
+		g_pbMs[i][t] = 0;
+		if (g_selTrick[i] == t) g_selTrick[i] = -1;
+		if (g_viewTrick[i] == t) g_viewTrick[i] = -1;
+	}
+	client_print_color(0, print_team_default, "^4[TJ]^1 The trick ^4%s^1 was removed.", g_trickName[t]);
+}
+
+// times were removed: new #1 time, new personal bests, maybe no replay any more
+reload_times(t)
+{
+	if (g_tuple == Empty_Handle)
+		return;
+	new q[256], data[1];
+	data[0] = t;
+	formatex(q, charsmax(q), "SELECT steamid, MIN(time_ms) FROM tj_times WHERE trick_id=%d GROUP BY steamid", g_trickDbId[t]);
+	SQL_ThreadQuery(g_tuple, "sql_ReloadTimes", q, data, sizeof(data));
+}
+
+public sql_ReloadTimes(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+	{
+		log_amx("[TJ] SQL error: %s", error);
+		return;
+	}
+	new t = data[0];
+	if (t < 0 || t >= g_trickCount)
+		return;
+
+	new best = 0, steam[32], ms;
+	for (new i = 1; i <= 32; i++)
+		g_pbMs[i][t] = 0;
+	while (SQL_MoreResults(query))
+	{
+		SQL_ReadResult(query, 0, steam, charsmax(steam));
+		ms = SQL_ReadResult(query, 1);
+		if (!best || ms < best)
+			best = ms;
+		for (new i = 1; i <= 32; i++)
+			if (is_user_connected(i) && g_steam[i][0] && equal(g_steam[i], steam))
+				g_pbMs[i][t] = ms;
+		SQL_NextRow(query);
+	}
+	g_recMs[t] = best;
+	if (g_repMs[t] && (best == 0 || g_repMs[t] < best))
+		delete_replay(t);
 }

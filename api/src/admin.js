@@ -247,8 +247,23 @@ export async function tjOverview(db, user) {
      ORDER BY (COALESCE(t.n, 0) > 0) DESC, m.triggers DESC, m.name`
   );
   const [admins] = await db.query('SELECT steamid, name, role, added_by, created FROM tj_admins ORDER BY role DESC, name');
+  const [tricks] = await db.query(
+    `SELECT t.id, t.map, t.name, t.tier, t.route_names, t.creator_name, t.created_at,
+            COALESCE(s.runs, 0) AS runs, COALESCE(s.players, 0) AS players, s.best,
+            r.time_ms AS replay_ms, r.name AS replay_name
+     FROM tj_tricks t
+     LEFT JOIN (SELECT trick_id, COUNT(*) AS runs, COUNT(DISTINCT steamid) AS players, MIN(time_ms) AS best FROM tj_times GROUP BY trick_id) s ON s.trick_id = t.id
+     LEFT JOIN tj_replays r ON r.trick_id = t.id
+     WHERE t.deleted = 0
+     ORDER BY t.map, t.tier, t.id`
+  );
   return {
     live,
+    tricks: tricks.map((t) => ({
+      id: String(t.id), map: t.map, name: t.name, tier: t.tier, route: t.route_names, creator: t.creator_name, created: t.created_at,
+      runs: Number(t.runs), players: Number(t.players), best: t.best == null ? null : Number(t.best),
+      replay: t.replay_ms ? { timeMs: Number(t.replay_ms), name: t.replay_name } : null
+    })),
     maps: maps.map((m) => ({ name: m.name, triggers: Boolean(m.triggers), tricks: Number(m.tricks) })),
     admins: admins.map((a) => ({ steamid: a.steamid, name: a.name, role: a.role === 2 ? 'admin' : 'tadmin', addedBy: a.added_by, created: a.created }))
   };
@@ -287,6 +302,80 @@ export async function tjChangeMap(db, user, body) {
   );
   await log(db, user, 'tj_map', '', '', m.name);
   return { commandId: res.insertId };
+}
+
+// --- Trick Jump: tricks, times, replays ---------------------------------------
+// The database changes right away; the Trick Jump server is told through
+// tj_commands so it drops the trick / reloads the times / deletes the replay
+// file within a few seconds (or when it next starts, if it is offline).
+
+async function tjTrickRow(db, id) {
+  const [[t]] = await db.query('SELECT id, map, name, tier FROM tj_tricks WHERE id = ? AND deleted = 0', [Number(id) || 0]);
+  if (!t) throw new HttpError(404, 'That trick does not exist (any more).');
+  return t;
+}
+
+async function tjCommand(db, user, action, arg) {
+  const [res] = await db.query(
+    'INSERT INTO tj_commands (action, arg, admin, created) VALUES (?, ?, ?, ?)',
+    [action, String(arg), user.username, now()]
+  );
+  return res.insertId;
+}
+
+export async function tjTrick(db, user, id) {
+  need(user, 'view');
+  const t = await tjTrickRow(db, id);
+  const [rows] = await db.query(
+    `SELECT g.steamid, g.best, g.runs, COALESCE(p.name, g.name) AS name
+     FROM (SELECT steamid, MIN(time_ms) AS best, COUNT(*) AS runs, MAX(name) AS name FROM tj_times WHERE trick_id = ? GROUP BY steamid) g
+     LEFT JOIN tj_players p ON p.steamid = g.steamid
+     ORDER BY g.best ASC, g.steamid`,
+    [t.id]
+  );
+  const [[r]] = await db.query('SELECT time_ms, name FROM tj_replays WHERE trick_id = ?', [t.id]);
+  return {
+    id: String(t.id), name: t.name, tier: t.tier, map: t.map,
+    replay: r ? { timeMs: Number(r.time_ms), name: r.name } : null,
+    times: rows.map((x, i) => ({ rank: i + 1, steamid: x.steamid, name: x.name, best: Number(x.best), runs: Number(x.runs) }))
+  };
+}
+
+export async function tjTrickDelete(db, user, id) {
+  need(user, 'tricks');
+  const t = await tjTrickRow(db, id);
+  await db.query('UPDATE tj_tricks SET deleted = 1 WHERE id = ?', [t.id]);
+  await db.query('DELETE FROM tj_replays WHERE trick_id = ?', [t.id]);
+  const commandId = await tjCommand(db, user, 'trick_del', t.id);
+  await log(db, user, 'tj_trick-delete', String(t.id), t.name, `Tier ${t.tier} · ${t.map}`);
+  return { commandId };
+}
+
+export async function tjReplayDelete(db, user, id) {
+  need(user, 'tricks');
+  const t = await tjTrickRow(db, id);
+  await db.query('DELETE FROM tj_replays WHERE trick_id = ?', [t.id]);
+  const commandId = await tjCommand(db, user, 'replay_del', t.id);
+  await log(db, user, 'tj_replay-delete', String(t.id), t.name, '');
+  return { commandId };
+}
+
+// Remove every time a player has on a trick (their record on it).
+export async function tjTimesDelete(db, user, id, steamid) {
+  need(user, 'tricks');
+  const t = await tjTrickRow(db, id);
+  const steam = decodeURIComponent(String(steamid)).trim();
+  if (!/^[A-Za-z0-9_:\-]{3,32}$/.test(steam)) throw new HttpError(400, 'Bad SteamID.');
+  const [[p]] = await db.query('SELECT MAX(name) AS name, MIN(time_ms) AS best FROM tj_times WHERE trick_id = ? AND steamid = ?', [t.id, steam]);
+  if (!p || p.best == null) throw new HttpError(404, 'That player has no time on this trick.');
+  const [[top]] = await db.query('SELECT MIN(time_ms) AS best FROM tj_times WHERE trick_id = ?', [t.id]);
+  const wasFirst = Number(p.best) === Number(top.best);
+  await db.query('DELETE FROM tj_times WHERE trick_id = ? AND steamid = ?', [t.id, steam]);
+  // the #1 run is gone, so its replay goes too
+  if (wasFirst) await db.query('DELETE FROM tj_replays WHERE trick_id = ? AND time_ms <= ?', [t.id, Number(p.best)]);
+  const commandId = await tjCommand(db, user, 'times', t.id);
+  await log(db, user, 'tj_time-delete', steam, p.name || steam, `${t.name} · best ${p.best} ms`);
+  return { commandId, replayRemoved: wasFirst };
 }
 
 export async function tjCommandStatus(db, user, id) {
