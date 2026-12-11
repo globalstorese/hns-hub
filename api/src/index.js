@@ -30,7 +30,7 @@ async function route(request, env, db) {
   const method = request.method;
   const parts = path.split('/').filter(Boolean); // ['api', ...]
   if (parts[0] !== 'api') throw new HttpError(404, 'Not found.');
-  const [, a, b, c] = parts;
+  const [, a, b, c, d] = parts;
 
   // Public
   if (method === 'GET' && a === 'health') return { ok: true, version: 1 };
@@ -74,6 +74,13 @@ async function route(request, env, db) {
   if (method === 'GET' && b === 'settings') return adm.settings(db, user);
   if (method === 'POST' && b === 'settings') return adm.saveSettings(db, user, await readBody(request));
   if (method === 'POST' && b === 'ratings' && c === 'reset') return adm.resetRanked(db, user);
+  if (b === 'tj') {
+    if (method === 'GET' && !c) return adm.tjOverview(db, user);
+    if (method === 'POST' && c === 'map' && !d) return adm.tjChangeMap(db, user, await readBody(request));
+    if (method === 'GET' && c === 'commands' && d) return adm.tjCommandStatus(db, user, d);
+    if (method === 'POST' && c === 'admins' && !d) return adm.tjAdminAdd(db, user, await readBody(request));
+    if (method === 'DELETE' && c === 'admins' && d) return adm.tjAdminRemove(db, user, d);
+  }
 
   if (b === 'whitelist') {
     if (method === 'GET' && !c) return adm.whitelist(db, user);

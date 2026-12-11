@@ -36,7 +36,7 @@ async function namesFor(db, steamids) {
   return out;
 }
 
-async function liveState(db) {
+export async function liveState(db) {
   const [[live]] = await db.query('SELECT * FROM tj_live WHERE id = 1');
   if (!live || live.updated <= now() - LIVE_STALE) return null;
   const [online] = await db.query(

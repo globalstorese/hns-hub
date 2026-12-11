@@ -10,7 +10,7 @@ let adminUser = null;
 const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', watcher: 'Watcher' };
 const BAN_LENGTHS = [['30', '30 minutes'], ['60', '1 hour'], ['1440', '1 day'], ['10080', '7 days'], ['43200', '30 days'], ['0', 'Permanent']];
 const ACTION_LABEL = {
-  kick: 'Kicked', slay: 'Slew', slap: 'Slapped', ban: 'Banned', unban: 'Unbanned', map: 'Changed map to',
+  kick: 'Kicked', slay: 'Slew', slap: 'Slapped', ban: 'Banned', unban: 'Unbanned', map: 'Changed map to', tj_map: 'Trick Jump: changed map to', 'tj_admin-add': 'Trick Jump: made admin', 'tj_admin-remove': 'Trick Jump: removed admin',
   'whitelist-add': 'Whitelisted', 'whitelist-remove': 'Removed from whitelist',
   'admin-add': 'Made in-game admin', 'admin-remove': 'Removed in-game admin',
   'login-add': 'Created admin login', 'login-change': 'Changed admin login', 'login-remove': 'Removed admin login',
@@ -126,12 +126,12 @@ function ask({ title, text = '', fields = [], submit = 'OK', danger = false }) {
 }
 
 // Panel actions run on the server within a few seconds; report how it went.
-async function track(commandId, label) {
+async function track(commandId, label, base = '/commands/') {
   toast(`${label}: sent to the server…`);
   for (let i = 0; i < 10; i++) {
     await new Promise((r) => setTimeout(r, 2000));
     let c;
-    try { c = await call('GET', '/commands/' + commandId); } catch { return; }
+    try { c = await call('GET', base + commandId); } catch { return; }
     if (c.status === 'done') { toast(`${label}: ${c.result || 'done'}.`, 'ok'); return; }
     if (c.status === 'failed' || c.status === 'expired') { toast(`${label}: ${c.result || 'failed'}.`, 'bad'); return; }
   }
@@ -214,6 +214,7 @@ const TABS = [
   ['whitelist', 'Whitelist', 'view'],
   ['admins', 'In-game admins', 'view'],
   ['logins', 'Admin logins', 'users'],
+  ['tj', 'Trick Jump', 'view'],
   ['history', 'History', 'view']
 ];
 
@@ -240,7 +241,7 @@ async function screenAdmin(tab) {
   document.getElementById('admin-refresh').addEventListener('click', () => route());
 
   const body = document.getElementById('admin-body');
-  const render = { players: tabPlayers, bans: tabBans, whitelist: tabWhitelist, admins: tabAdmins, logins: tabLogins, history: tabHistory }[tab];
+  const render = { players: tabPlayers, bans: tabBans, whitelist: tabWhitelist, admins: tabAdmins, logins: tabLogins, tj: tabTj, history: tabHistory }[tab];
   await render(body, ov);
 }
 
@@ -353,6 +354,92 @@ async function tabPlayers(body, ov) {
       const res = await act(() => call('POST', '/whitelist', { steamid: b.dataset.wl, name }), `${name} is now whitelisted.`);
       if (res) route();
     }
+  });
+}
+
+// --- Trick Jump server ---------------------------------------------------------
+
+async function tabTj(body) {
+  const d = await call('GET', '/tj');
+  const live = d.live;
+  const opt = (m) => {
+    const note = m.tricks ? `${m.tricks} ${m.tricks === 1 ? 'trick' : 'tricks'}` : m.triggers ? 'triggers ready, no tricks yet' : 'no triggers yet';
+    return `<option value="${esc(m.name)}"${live && live.map === m.name ? ' selected' : ''}>${esc(m.name)} · ${esc(note)}</option>`;
+  };
+  const mapCard = perm('map') ? (d.maps.length ? `
+    <section class="card form inline" aria-label="Change Trick Jump map">
+      <div class="field grow"><label for="tj-map-pick">Change map on the Trick Jump server</label>
+        <span class="hint">Rounds never end on the Trick Jump server, so the map only changes from here or in game with amx_map. Maps without triggers have no tricks yet.</span>
+        <select id="tj-map-pick">${d.maps.map(opt).join('')}</select></div>
+      <button class="btn primary" type="button" id="tj-map-go">Change map</button>
+    </section>` : `
+    <section class="card form" aria-label="Change Trick Jump map">
+      <div class="field"><label>Change map on the Trick Jump server</label>
+        <span class="hint">No maps reported yet. The list fills in once the Trick Jump server has started with the Trick Jump plugin.</span></div>
+    </section>`) : '';
+
+  const rows = live && live.online.length ? live.online.map((p) => `
+    <div class="row arow arow-tj">
+      <span class="who-sm"><a class="ellipsis" href="#/player/${encodeURIComponent(p.id)}" style="font-weight:600">${esc(p.name)}</a>
+        <span class="steam">${esc(p.id)}</span></span>
+      <span class="muted">${p.spot ? 'On ' + esc(p.spot) : ''}</span>
+    </div>`).join('') : emptyRow(live ? 'Nobody is on the Trick Jump server right now.' : 'The Trick Jump server is not reporting right now. It may be offline, or the Trick Jump plugin is not running yet.');
+
+  const TJ_ROLE = { tadmin: 'TAdmin', admin: 'Admin' };
+  const adminForm = perm('admins') ? `
+    <form class="card form inline" id="tjadm-form" autocomplete="off">
+      <div class="field grow"><label for="tjadm-steam">SteamID or Steam profile link</label><input id="tjadm-steam" name="steamid" required placeholder="STEAM_0:1:12345678" spellcheck="false"></div>
+      <div class="field"><label for="tjadm-name">Name</label><input id="tjadm-name" name="name" maxlength="64"></div>
+      <div class="field"><label for="tjadm-role">Role</label><select id="tjadm-role" name="role"><option value="tadmin">TAdmin · makes tricks</option><option value="admin">Admin · TAdmin + kick, ban, map</option></select></div>
+      <button class="btn primary" type="submit">Add</button>
+    </form>` : '';
+  const adminRows = d.admins.map((a) => `
+    <div class="row arow arow-admins">
+      <span class="who-sm"><span class="ellipsis" style="font-weight:600">${esc(a.name || 'No name')}</span><span class="steam">${esc(a.steamid)}</span></span>
+      <span><span class="pill${a.role === 'admin' ? ' on' : ''}">${esc(TJ_ROLE[a.role] || a.role)}</span></span>
+      <span class="muted">${esc(a.addedBy)} · ${esc(unixWhen(a.created))}</span>
+      <span class="btns">${perm('admins') ? `<button class="btn sm ghost" data-tjadmrm="${esc(a.steamid)}" data-name="${esc(a.name || a.steamid)}">Remove</button>` : ''}</span>
+    </div>`).join('') || emptyRow('No Trick Jump admins from the panel yet. Admins in the server\'s users.ini still work too.');
+
+  body.innerHTML = `
+    ${mapCard}
+    ${adminForm}
+    <section class="card list" aria-label="Trick Jump admins">
+      <div class="card-head"><h2>Trick Jump admins</h2><span class="small">Applied on the Trick Jump server within a minute</span></div>
+      ${adminRows}
+    </section>
+    <section class="card list" aria-label="Trick Jump players online">
+      <div class="card-head"><h2>Trick Jump server${live ? ` · ${esc(live.players)} / ${esc(live.maxPlayers)}` : ''}</h2>
+        <span class="small">${live ? 'Map ' + esc(live.map) : ''}</span></div>
+      ${rows}
+    </section>`;
+
+  const go = document.getElementById('tj-map-go');
+  if (go) {
+    go.addEventListener('click', async () => {
+      const map = document.getElementById('tj-map-pick').value;
+      const ok = await ask({ title: 'Change the Trick Jump map?', text: `Everyone on the Trick Jump server moves to ${map} in 3 seconds.`, submit: 'Change map' });
+      if (!ok) return;
+      const res = await act(() => call('POST', '/tj/map', { map }));
+      if (res) track(res.commandId, 'Trick Jump map change', '/tj/commands/');
+    });
+  }
+
+  const f = document.getElementById('tjadm-form');
+  if (f) {
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await act(() => call('POST', '/tj/admins', Object.fromEntries(new FormData(f).entries())), 'Added. Applies on the Trick Jump server within a minute.');
+      if (res) route();
+    });
+  }
+  body.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-tjadmrm]');
+    if (!b) return;
+    const ok = await ask({ title: `Remove ${b.dataset.name} as Trick Jump admin?`, text: 'If they are on the server now, it applies when they rejoin.', submit: 'Remove', danger: true });
+    if (!ok) return;
+    const res = await act(() => call('DELETE', '/tj/admins/' + encodeURIComponent(b.dataset.tjadmrm)), 'Removed.');
+    if (res) route();
   });
 }
 
@@ -583,8 +670,9 @@ async function tabLogins(body) {
 async function tabHistory(body) {
   const list = await call('GET', '/history?limit=200');
   const rows = list.map((a) => {
-    const target = a.action === 'map' ? a.details : (a.targetName || a.targetId);
-    const details = a.action === 'map' ? '' : a.details;
+    const isMap = a.action === 'map' || a.action === 'tj_map';
+    const target = isMap ? a.details : (a.targetName || a.targetId);
+    const details = isMap ? '' : a.details;
     return `
     <div class="row arow arow-history">
       <span class="muted">${esc(unixWhen(a.at))}</span>

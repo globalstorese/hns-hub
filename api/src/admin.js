@@ -7,6 +7,7 @@ import {
 } from './auth.js';
 import { liveState } from './public.js';
 import { resetRatings } from './ratings.js';
+import { liveState as tjLiveState } from './tj.js';
 
 const LOCK_AFTER = 5;           // failed logins before a lock
 const LOCK_SECONDS = 10 * 60;
@@ -230,6 +231,69 @@ export async function changeMap(db, user, body) {
   const id = await command(db, user, 'map', '', m.name);
   await log(db, user, 'map', '', '', m.name);
   return { commandId: id };
+}
+
+// ---------------------------------------------------------------------------
+// Trick Jump server: live state, its maps, map change
+// ---------------------------------------------------------------------------
+
+export async function tjOverview(db, user) {
+  need(user, 'view');
+  const live = await tjLiveState(db);
+  const [maps] = await db.query(
+    `SELECT m.name, m.triggers, COALESCE(t.n, 0) AS tricks
+     FROM tj_maps m
+     LEFT JOIN (SELECT map, COUNT(*) AS n FROM tj_tricks WHERE deleted = 0 GROUP BY map) t ON t.map = m.name
+     ORDER BY (COALESCE(t.n, 0) > 0) DESC, m.triggers DESC, m.name`
+  );
+  const [admins] = await db.query('SELECT steamid, name, role, added_by, created FROM tj_admins ORDER BY role DESC, name');
+  return {
+    live,
+    maps: maps.map((m) => ({ name: m.name, triggers: Boolean(m.triggers), tricks: Number(m.tricks) })),
+    admins: admins.map((a) => ({ steamid: a.steamid, name: a.name, role: a.role === 2 ? 'admin' : 'tadmin', addedBy: a.added_by, created: a.created }))
+  };
+}
+
+// Trick Jump admins: 'tadmin' = can create tricks (flag m), 'admin' = full in-game admin.
+export async function tjAdminAdd(db, user, body) {
+  need(user, 'admins');
+  const steam = requireSteam(body.steamid);
+  const role = body.role === 'admin' ? 2 : 1;
+  const name = cleanText(body.name, 64) || (await onlineName(db, steam));
+  await db.query(
+    'INSERT INTO tj_admins (steamid, name, role, added_by, created) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE name = VALUES(name), role = VALUES(role)',
+    [steam, name, role, user.username, now()]
+  );
+  await log(db, user, 'tj_admin-add', steam, name, role === 2 ? 'Admin' : 'TAdmin');
+  return { ok: true };
+}
+
+export async function tjAdminRemove(db, user, steamid) {
+  need(user, 'admins');
+  const steam = requireSteam(decodeURIComponent(String(steamid)));
+  const [[a]] = await db.query('SELECT name FROM tj_admins WHERE steamid = ?', [steam]);
+  await db.query('DELETE FROM tj_admins WHERE steamid = ?', [steam]);
+  await log(db, user, 'tj_admin-remove', steam, a ? a.name : '', '');
+  return { ok: true };
+}
+
+export async function tjChangeMap(db, user, body) {
+  need(user, 'map');
+  const [[m]] = await db.query('SELECT name FROM tj_maps WHERE name = ?', [String(body.map || '')]);
+  if (!m) throw new HttpError(400, 'That map is not on the Trick Jump server.');
+  const [res] = await db.query(
+    'INSERT INTO tj_commands (action, arg, admin, created) VALUES (?, ?, ?, ?)',
+    ['map', m.name, user.username, now()]
+  );
+  await log(db, user, 'tj_map', '', '', m.name);
+  return { commandId: res.insertId };
+}
+
+export async function tjCommandStatus(db, user, id) {
+  need(user, 'view');
+  const [[c]] = await db.query('SELECT id, action, status, result FROM tj_commands WHERE id = ?', [Number(id) || 0]);
+  if (!c) throw new HttpError(404, 'Not found.');
+  return c;
 }
 
 export async function bans(db, user) {

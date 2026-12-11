@@ -1001,7 +1001,10 @@ async function screenTj(tierArg) {
       <div class="titles"><h1>Trick Jump</h1>
         <div class="sub">${esc(d.maps.join(', ') || 'No tricks yet')} · ${esc(d.totals.tricks)} tricks · ${esc(d.totals.runs)} runs by ${esc(d.totals.players)} players${d.sample ? ' &nbsp;<span class="pill sample">Sample data</span>' : ''}</div>
       </div>
-      ${l && l.address ? `<a class="btn primary" href="#" data-join="${esc(l.address)}">Join Trick Jump</a>` : ''}
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        ${typeof adminUser !== 'undefined' && adminUser && perm('map') ? '<a class="btn ghost" href="#/admin/tj">Change map</a>' : ''}
+  ${l && l.address ? `<a class="btn primary" href="#" data-join="${esc(l.address)}">Join Trick Jump</a>` : ''}
+      </div>
     </div>
     ${tjLiveCard(l)}
     ${tabs}

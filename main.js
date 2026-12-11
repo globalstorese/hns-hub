@@ -133,6 +133,7 @@ function adminApi() {
 }
 
 const ADMIN_PATH = /^\/(me|overview|kick|slay|ban|unban|map|bans|history|whitelist|admins|users|commands|settings|ratings)(\/[A-Za-z0-9_%:.\-]{1,80})?(\?limit=\d{1,3})?$/;
+const ADMIN_TJ_PATH = /^\/tj(\/map|\/commands\/\d{1,10}|\/admins(\/[A-Za-z0-9_%:.\-]{1,80})?)?$/;
 const ADMIN_METHODS = ['GET', 'POST', 'PATCH', 'DELETE'];
 
 // ---------------------------------------------------------------------------
@@ -235,7 +236,7 @@ ipcMain.handle('admin:logout', () => { clearSession(); return true; });
 ipcMain.handle('admin:call', async (_e, method, apiPath, body) => {
   const m = String(method || 'GET').toUpperCase();
   const p = String(apiPath || '');
-  if (!ADMIN_METHODS.includes(m) || !ADMIN_PATH.test(p)) {
+  if (!ADMIN_METHODS.includes(m) || !(ADMIN_PATH.test(p) || ADMIN_TJ_PATH.test(p))) {
     throw new Error('Not allowed.');
   }
   if (!adminToken) {

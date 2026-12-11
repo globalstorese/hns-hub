@@ -354,3 +354,33 @@ CREATE TABLE IF NOT EXISTS tj_live_players (
   spot     VARCHAR(32)  NOT NULL DEFAULT '',
   updated  INT UNSIGNED NOT NULL DEFAULT 0
 ) DEFAULT CHARSET=utf8mb4;
+
+-- Maps on the Trick Jump server (reported by trickjump.amxx on every map start).
+CREATE TABLE IF NOT EXISTS tj_maps (
+  name      VARCHAR(64)  NOT NULL PRIMARY KEY,
+  triggers  TINYINT      NOT NULL DEFAULT 0,
+  updated   INT UNSIGNED NOT NULL DEFAULT 0
+) DEFAULT CHARSET=utf8mb4;
+
+-- Admin page -> Trick Jump server (map change). trickjump.amxx runs them.
+CREATE TABLE IF NOT EXISTS tj_commands (
+  id        INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  action    VARCHAR(16)  NOT NULL,
+  arg       VARCHAR(128) NOT NULL DEFAULT '',
+  admin     VARCHAR(64)  NOT NULL DEFAULT '',
+  created   INT UNSIGNED NOT NULL DEFAULT 0,
+  status    VARCHAR(12)  NOT NULL DEFAULT 'pending',
+  result    VARCHAR(255) NOT NULL DEFAULT '',
+  done_at   INT UNSIGNED NOT NULL DEFAULT 0,
+  KEY idx_status (status)
+) DEFAULT CHARSET=utf8mb4;
+
+-- Trick Jump server admins, managed on the KAYTOS admin page.
+-- role 1 = TAdmin (creates and edits tricks, flag m), 2 = full in-game admin.
+CREATE TABLE IF NOT EXISTS tj_admins (
+  steamid   VARCHAR(32)  NOT NULL PRIMARY KEY,
+  name      VARCHAR(64)  NOT NULL DEFAULT '',
+  role      TINYINT      NOT NULL DEFAULT 1,
+  added_by  VARCHAR(64)  NOT NULL DEFAULT '',
+  created   INT UNSIGNED NOT NULL DEFAULT 0
+) DEFAULT CHARSET=utf8mb4;

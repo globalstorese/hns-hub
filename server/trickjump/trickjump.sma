@@ -32,7 +32,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "2.1"
+#define VERSION "2.2"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -58,6 +58,10 @@
 #define TASK_LOADPB   55000
 #define TASK_LIVE     56000
 #define TASK_RATES    57000
+#define TASK_POLL     58000
+#define TASK_MAPCHG   58100
+#define TASK_ADMINS   58200
+#define POLL_EVERY    3.0
 
 #define LIVE_EVERY    10.0
 #define RATES_EVERY   5.0
@@ -148,7 +152,11 @@ new g_hudName, g_hudInfo;
 
 new cv_host, cv_user, cv_pass, cv_dbname, cv_respawn, cv_drawdist;
 new cv_address, cv_settings, cv_rates, cv_fpskick;
-new g_fpsBad[33][2];   // [0] fps_max too high, [1] fps_override on: checks in a row
+new g_fpsBad[33][2];
+new bool:g_polling;
+new bool:g_mapChanging;
+new g_nextMap[64];
+new Trie:g_tAdmins;   // [0] fps_max too high, [1] fps_override on: checks in a row
 
 // =====================================================================
 public plugin_precache()
@@ -203,6 +211,9 @@ public plugin_init()
 	set_task(1.0, "task_Respawn", TASK_RESPAWN, _, _, "b");
 	set_task(LIVE_EVERY, "task_Live", TASK_LIVE, _, _, "b");
 	set_task(RATES_EVERY, "task_Rates", TASK_RATES, _, _, "b");
+	set_task(POLL_EVERY, "task_Poll", TASK_POLL, _, _, "b");
+	set_task(60.0, "task_LoadAdmins", TASK_ADMINS, _, _, "b");
+	g_tAdmins = TrieCreate();
 }
 
 public plugin_cfg()
@@ -229,6 +240,8 @@ public plugin_cfg()
 	load_triggers();
 	db_init();
 	load_tricks();
+	report_maps();
+	task_LoadAdmins();
 	set_task(3.0, "task_Live");
 }
 
@@ -382,6 +395,170 @@ public task_Live()
 	}
 	formatex(query, charsmax(query), "DELETE FROM tj_live_players WHERE updated < %d", t - 300);
 	SQL_ThreadQuery(g_tuple, "sql_Ignore", query);
+}
+
+// ---------------------------------------------------------------------
+// KAYTOS admin page: map list, map change commands, Trick Jump admins
+// ---------------------------------------------------------------------
+bool:safe_map_name(const name[])
+{
+	if (!name[0])
+		return false;
+	for (new i = 0; name[i]; i++)
+	{
+		new c = name[i];
+		if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'))
+			return false;
+	}
+	return true;
+}
+
+// Tells KAYTOS which maps this server has (and which have triggers).
+report_maps()
+{
+	if (g_tuple == Empty_Handle)
+		return;
+
+	new t = get_systime(), query[1536], len, name[64], n, datadir[128], trg[192];
+	get_datadir(datadir, charsmax(datadir));
+
+	new h = open_dir("maps", name, charsmax(name));
+	if (!h)
+		return;
+
+	len = formatex(query, charsmax(query), "REPLACE INTO tj_maps (name, triggers, updated) VALUES ");
+	do
+	{
+		new l = strlen(name);
+		if (l > 4 && equali(name[l - 4], ".bsp"))
+		{
+			name[l - 4] = 0;
+			strtolower(name);
+			if (safe_map_name(name) && strlen(name) < 60)
+			{
+				formatex(trg, charsmax(trg), "%s/trickjump/%s.triggers", datadir, name);
+				len += formatex(query[len], charsmax(query) - len, "%s('%s', %d, %d)", n ? ", " : "", name, file_exists(trg) ? 1 : 0, t);
+				if (++n >= 15)
+				{
+					SQL_ThreadQuery(g_tuple, "sql_Ignore", query);
+					len = formatex(query, charsmax(query), "REPLACE INTO tj_maps (name, triggers, updated) VALUES ");
+					n = 0;
+				}
+			}
+		}
+	}
+	while (next_file(h, name, charsmax(name)));
+	close_dir(h);
+
+	if (n)
+		SQL_ThreadQuery(g_tuple, "sql_Ignore", query);
+	formatex(query, charsmax(query), "DELETE FROM tj_maps WHERE updated < %d", t);
+	SQL_ThreadQuery(g_tuple, "sql_Ignore", query);
+}
+
+public task_Poll()
+{
+	if (g_tuple == Empty_Handle || g_polling || g_mapChanging)
+		return;
+	g_polling = true;
+	SQL_ThreadQuery(g_tuple, "sql_Poll", "SELECT id, action, arg, created FROM tj_commands WHERE status = 'pending' ORDER BY id LIMIT 5");
+}
+
+public sql_Poll(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	g_polling = false;
+	if (failstate != TQUERY_SUCCESS)
+	{
+		log_amx("[TJ] SQL error: %s", error);
+		return;
+	}
+
+	new t = get_systime(), action[16], arg[64], msg[128];
+	while (SQL_MoreResults(query))
+	{
+		new cid = SQL_ReadResult(query, 0);
+		SQL_ReadResult(query, 1, action, charsmax(action));
+		SQL_ReadResult(query, 2, arg, charsmax(arg));
+		new created = SQL_ReadResult(query, 3);
+
+		if (t - created > 120)
+			finish_command(cid, "expired", "Too old - the server was offline");
+		else if (equal(action, "map"))
+		{
+			strtolower(arg);
+			if (g_mapChanging)
+				finish_command(cid, "failed", "A map change is already running");
+			else if (!safe_map_name(arg) || !is_map_valid(arg))
+				finish_command(cid, "failed", "That map is not on the server");
+			else
+			{
+				formatex(msg, charsmax(msg), "Changing to %s", arg);
+				finish_command(cid, "done", msg);
+				copy(g_nextMap, charsmax(g_nextMap), arg);
+				g_mapChanging = true;
+				client_print_color(0, print_team_default, "^4[TJ]^1 Map changes to ^4%s^1 in 3 seconds.", arg);
+				log_amx("[TJ] KAYTOS admin page: changing map to %s", arg);
+				set_task(3.0, "task_ChangeMap", TASK_MAPCHG);
+			}
+		}
+		else
+			finish_command(cid, "failed", "Unknown command");
+		SQL_NextRow(query);
+	}
+}
+
+finish_command(cid, const status[], const result[])
+{
+	new eres[300], query[512];
+	sql_escape(result, eres, charsmax(eres));
+	formatex(query, charsmax(query), "UPDATE tj_commands SET status = '%s', result = '%s', done_at = %d WHERE id = %d AND status = 'pending'", status, eres, get_systime(), cid);
+	SQL_ThreadQuery(g_tuple, "sql_Ignore", query);
+}
+
+public task_ChangeMap()
+{
+	server_cmd("changelevel %s", g_nextMap);
+}
+
+// Trick Jump admins from the KAYTOS admin page: role 1 = TAdmin (flag m), 2 = full admin
+public task_LoadAdmins()
+{
+	if (g_tuple == Empty_Handle)
+		return;
+	SQL_ThreadQuery(g_tuple, "sql_LoadAdmins", "SELECT steamid, role FROM tj_admins");
+}
+
+public sql_LoadAdmins(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+	{
+		log_amx("[TJ] SQL error: %s", error);
+		return;
+	}
+	TrieClear(g_tAdmins);
+	new steam[35];
+	while (SQL_MoreResults(query))
+	{
+		SQL_ReadResult(query, 0, steam, charsmax(steam));
+		TrieSetCell(g_tAdmins, steam, SQL_ReadResult(query, 1));
+		SQL_NextRow(query);
+	}
+	for (new id = 1; id <= 32; id++)
+		if (is_user_connected(id))
+			apply_admin(id);
+}
+
+apply_admin(id)
+{
+	if (!g_steam[id][0])
+		return;
+	new role;
+	if (!TrieGetCell(g_tAdmins, g_steam[id], role))
+		return;
+	if (role == 2)
+		set_user_flags(id, read_flags("abcdefghijklmnopqrstu"));
+	else
+		set_user_flags(id, TADMIN_FLAG);
 }
 
 // tj_players always; kt_players too on MySQL so the player gets a KAYTOS profile
@@ -914,6 +1091,9 @@ db_init()
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_players (steamid VARCHAR(32) NOT NULL PRIMARY KEY, name VARCHAR(64) NOT NULL DEFAULT '', first_seen INT UNSIGNED NOT NULL DEFAULT 0, last_seen INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_live (id TINYINT NOT NULL PRIMARY KEY, updated INT UNSIGNED NOT NULL DEFAULT 0, hostname VARCHAR(64) NOT NULL DEFAULT '', map VARCHAR(64) NOT NULL DEFAULT '', players TINYINT NOT NULL DEFAULT 0, max_players TINYINT NOT NULL DEFAULT 0, address VARCHAR(64) NOT NULL DEFAULT '') DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_live_players (steamid VARCHAR(32) NOT NULL PRIMARY KEY, name VARCHAR(64) NOT NULL DEFAULT '', spot VARCHAR(32) NOT NULL DEFAULT '', updated INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_maps (name VARCHAR(64) NOT NULL PRIMARY KEY, triggers TINYINT NOT NULL DEFAULT 0, updated INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_commands (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, action VARCHAR(16) NOT NULL, arg VARCHAR(128) NOT NULL DEFAULT '', admin VARCHAR(64) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0, status VARCHAR(12) NOT NULL DEFAULT 'pending', result VARCHAR(255) NOT NULL DEFAULT '', done_at INT UNSIGNED NOT NULL DEFAULT 0, KEY idx_status (status)) DEFAULT CHARSET=utf8mb4");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_admins (steamid VARCHAR(32) NOT NULL PRIMARY KEY, name VARCHAR(64) NOT NULL DEFAULT '', role TINYINT NOT NULL DEFAULT 1, added_by VARCHAR(64) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
 	}
 	else
 	{
@@ -925,6 +1105,9 @@ db_init()
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_players (steamid TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL DEFAULT '', first_seen INTEGER NOT NULL DEFAULT 0, last_seen INTEGER NOT NULL DEFAULT 0)");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_live (id INTEGER PRIMARY KEY, updated INTEGER NOT NULL DEFAULT 0, hostname TEXT NOT NULL DEFAULT '', map TEXT NOT NULL DEFAULT '', players INTEGER NOT NULL DEFAULT 0, max_players INTEGER NOT NULL DEFAULT 0, address TEXT NOT NULL DEFAULT '')");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_live_players (steamid TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL DEFAULT '', spot TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL DEFAULT 0)");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_maps (name TEXT NOT NULL PRIMARY KEY, triggers INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL DEFAULT 0)");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_commands (id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, arg TEXT NOT NULL DEFAULT '', admin TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending', result TEXT NOT NULL DEFAULT '', done_at INTEGER NOT NULL DEFAULT 0)");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_admins (steamid TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL DEFAULT '', role INTEGER NOT NULL DEFAULT 1, added_by TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL DEFAULT 0)");
 
 		// a SQLite file from TrickJump 2.0 (columns that already exist fail quietly)
 		sql_exec_quiet("ALTER TABLE tj_tricks ADD COLUMN route TEXT NOT NULL DEFAULT ''");
@@ -1224,6 +1407,7 @@ public task_LoadPB(taskid)
 
 	new query[256];
 	save_player(id);
+	apply_admin(id);
 
 	new data[2];
 	data[0] = id;
