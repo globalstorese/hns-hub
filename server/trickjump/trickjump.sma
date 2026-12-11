@@ -1,0 +1,2492 @@
+/*
+ * TrickJump 2.0 - trick system for Counter-Strike 1.6 (AMX Mod X)
+ *
+ * The whole map is split into named triggers (roofs, crates, ledges, surf
+ * ramps, ladders ...), loaded from data/trickjump/<map>.triggers.
+ * A trick is a route of triggers, e.g.  crate3 > roof4 > surf2.
+ * The plugin remembers the triggers every player touches and recognizes a
+ * trick automatically when the last triggers you touched match its route:
+ *   - strict order: touching any other trigger in between breaks it
+ *     (time in the air does not)
+ *   - the time runs from leaving the first trigger to landing on the last
+ *
+ * Noclip/godmode for everyone. Noclip clears your trigger history, so no
+ * trick can be done (or finished) while in noclip.
+ *
+ * TAdmin = admin flag "m" (ADMIN_LEVEL_A): create tricks by standing on
+ * each trigger and pressing "Add Trigger", then "Finish trick" on the last.
+ * TAdmins can also rename / merge / delete triggers and draw new box triggers.
+ *
+ * Chat: /tj /tricks /menu, /noclip, /god, /toggleknife, /start, /top, /tadmin
+ */
+
+#include <amxmodx>
+#include <amxmisc>
+#include <engine>
+#include <fakemeta>
+#include <fun>
+#include <cstrike>
+#include <hamsandwich>
+#include <sqlx>
+
+#pragma dynamic 65536
+
+#define PLUGIN  "TrickJump"
+#define VERSION "2.1"
+#define AUTHOR  "KAYTOS"
+
+#define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
+
+#define MAX_TRG       512
+#define MAX_POLY      2048
+#define MAX_VERT      16384
+#define MAX_BOX       256
+#define MAX_TRICKS    512
+#define MAX_ROUTE     32
+#define MAX_TNAME     32
+#define MAX_TIERS     9
+#define HIST          32
+
+#define KIND_FLOOR    0
+#define KIND_SURF     1
+#define KIND_LADDER   2
+#define KIND_BOX      3
+
+#define TASK_DRAW     52000
+#define TASK_RESPAWN  53000
+#define TASK_EQUIP    54000
+#define TASK_LOADPB   55000
+#define TASK_LIVE     56000
+#define TASK_RATES    57000
+
+#define LIVE_EVERY    10.0
+#define RATES_EVERY   5.0
+
+#define m_pPlayer       41
+#define XO_WEAPON       4
+#define m_iJoiningState 121
+#define XO_PLAYER       5
+
+new const g_kindNames[4][] = { "floor", "surf", "ladder", "box" };
+
+// ------------------------------------------------------------- triggers
+new g_trgMax;                           // highest id in use
+new bool:g_trgUsed[MAX_TRG];
+new g_trgName[MAX_TRG][MAX_TNAME];
+new g_trgKind[MAX_TRG];
+
+new g_polyCount;
+new g_polyTrg[MAX_POLY];
+new Float:g_polyN[MAX_POLY][3];
+new Float:g_polyD[MAX_POLY];
+new g_polyFirst[MAX_POLY];
+new g_polyNum[MAX_POLY];
+new g_polyAxis[MAX_POLY];               // axis dropped for 2D tests
+new Float:g_polyMin[MAX_POLY][3];
+new Float:g_polyMax[MAX_POLY][3];
+new g_vertCount;
+new Float:g_vert[MAX_VERT][3];
+
+new g_boxCount;
+new g_boxTrg[MAX_BOX];
+new Float:g_boxMin[MAX_BOX][3];
+new Float:g_boxMax[MAX_BOX][3];
+
+// ------------------------------------------------------------- tricks
+new g_trickCount;
+new g_trickDbId[MAX_TRICKS];
+new g_trickName[MAX_TRICKS][MAX_TNAME];
+new g_trickTier[MAX_TRICKS];
+new g_trickLen[MAX_TRICKS];
+new g_trickRoute[MAX_TRICKS][MAX_ROUTE];
+new Float:g_trickStart[MAX_TRICKS][4];  // x y z yaw
+new bool:g_trickActive[MAX_TRICKS];
+
+// ------------------------------------------------------------- players
+new g_cur[33];                          // trigger the player is on right now (0 = none)
+new g_lastPoly[33];
+new g_hTrg[33][HIST];
+new Float:g_hEnter[33][HIST];
+new Float:g_hSeen[33][HIST];
+new g_hHead[33];
+new g_hCount[33];
+
+new g_pbMs[33][MAX_TRICKS];
+new g_selTrick[33];
+new g_viewTrick[33];
+new bool:g_noclip[33];
+new bool:g_god[33];
+new bool:g_hideKnife[33];
+new bool:g_showName[33];
+new bool:g_showAll[33];
+new g_steam[33][35];
+
+// ------------------------------------------------------------- trick creator
+new bool:g_editing[33];
+new g_editName[33][MAX_TNAME];
+new g_editTier[33];
+new g_editLen[33];
+new g_editRoute[33][MAX_ROUTE];
+new Float:g_editStart[33][4];
+new g_pendingName[33][MAX_TNAME];
+new g_pickMode[33];                     // 0 = tier for new trick, 1 = change tier
+
+// ------------------------------------------------------------- trigger editor
+new g_markTrg[33];
+new g_renameTrg[33];
+new bool:g_hasCorner[33];
+new Float:g_corner[33][3];
+
+// ------------------------------------------------------------- misc
+new Handle:g_tuple = Empty_Handle;
+new Handle:g_db = Empty_Handle;
+new bool:g_mysql;
+new g_map[64];
+new g_trgFile[192];
+new g_beam;
+new g_hudName, g_hudInfo;
+
+new cv_host, cv_user, cv_pass, cv_dbname, cv_respawn, cv_drawdist;
+new cv_address, cv_settings, cv_rates, cv_fpskick;
+new g_fpsBad[33][2];   // [0] fps_max too high, [1] fps_override on: checks in a row
+
+// =====================================================================
+public plugin_precache()
+{
+	g_beam = precache_model("sprites/laserbeam.spr");
+}
+
+public plugin_init()
+{
+	register_plugin(PLUGIN, VERSION, AUTHOR);
+	register_cvar("trickjump_version", VERSION, FCVAR_SERVER | FCVAR_SPONLY);
+
+	// Same database settings as the HNS server (configs/kaytos.cfg).
+	// Empty host = a local SQLite file (nothing shows up in KAYTOS then).
+	cv_host     = register_cvar("kt_sql_host", "", FCVAR_PROTECTED);
+	cv_user     = register_cvar("kt_sql_user", "", FCVAR_PROTECTED);
+	cv_pass     = register_cvar("kt_sql_pass", "", FCVAR_PROTECTED);
+	cv_dbname   = register_cvar("kt_sql_db", "", FCVAR_PROTECTED);
+	if (!cvar_exists("kt_whitelist"))
+		register_cvar("kt_whitelist", "0");   // so kaytos.cfg can be copied from the HNS server as-is
+
+	cv_respawn  = register_cvar("tj_respawn", "1");
+	cv_drawdist = register_cvar("tj_draw_distance", "1200");
+	cv_address  = register_cvar("tj_public_address", "");   // ip:port for the KAYTOS "Join" button (empty = automatic)
+	cv_settings = register_cvar("tj_force_settings", "1");  // 100aa, endless rounds, rates
+	cv_rates    = register_cvar("tj_check_rates", "1");     // check players' fps_max / rates
+	cv_fpskick  = register_cvar("tj_fps_kick", "1");        // kick if fps_max > 101 or fps_override 1 after warnings
+
+	register_clcmd("say", "cmd_Say");
+	register_clcmd("say_team", "cmd_Say");
+	register_clcmd("tj_menu", "cmd_Menu");
+	register_clcmd("tj_trickname", "cmd_TrickName");
+	register_clcmd("tj_trgname", "cmd_TrgName");
+
+	register_menucmd(register_menuid("TJ Main"),    1023, "mh_Main");
+	register_menucmd(register_menuid("TJ Tiers"),   1023, "mh_Tiers");
+	register_menucmd(register_menuid("TJ Trick"),   1023, "mh_Trick");
+	register_menucmd(register_menuid("TJ Top"),     1023, "mh_Top");
+	register_menucmd(register_menuid("TJ Admin"),   1023, "mh_Admin");
+	register_menucmd(register_menuid("TJ Trg"),     1023, "mh_Trg");
+	register_menucmd(register_menuid("TJ Pick"),    1023, "mh_PickTier");
+	register_menucmd(register_menuid("TJ Delete"),  1023, "mh_Delete");
+
+	register_forward(FM_PlayerPostThink, "fw_PostThink", 1);
+	RegisterHam(Ham_Spawn, "player", "fw_Spawn_Post", 1);
+	RegisterHam(Ham_Item_Deploy, "weapon_knife", "fw_KnifeDeploy_Post", 1);
+
+	g_hudName = CreateHudSyncObj();
+	g_hudInfo = CreateHudSyncObj();
+
+	set_task(0.5, "task_Draw", TASK_DRAW, _, _, "b");
+	set_task(1.0, "task_Respawn", TASK_RESPAWN, _, _, "b");
+	set_task(LIVE_EVERY, "task_Live", TASK_LIVE, _, _, "b");
+	set_task(RATES_EVERY, "task_Rates", TASK_RATES, _, _, "b");
+}
+
+public plugin_cfg()
+{
+	new cfgdir[128], cfg[160];
+	get_configsdir(cfgdir, charsmax(cfgdir));
+	formatex(cfg, charsmax(cfg), "%s/kaytos.cfg", cfgdir);
+	if (file_exists(cfg))
+		server_cmd("exec %s", cfg);
+	formatex(cfg, charsmax(cfg), "%s/trickjump.cfg", cfgdir);
+	if (file_exists(cfg))
+		server_cmd("exec %s", cfg);
+	server_exec();
+
+	force_settings();
+
+	get_mapname(g_map, charsmax(g_map));
+	strtolower(g_map);
+
+	new dir[128];
+	get_datadir(dir, charsmax(dir));
+	formatex(g_trgFile, charsmax(g_trgFile), "%s/trickjump/%s.triggers", dir, g_map);
+
+	load_triggers();
+	db_init();
+	load_tricks();
+	set_task(3.0, "task_Live");
+}
+
+// ---------------------------------------------------------------------
+// Server settings: 100 airaccelerate, endless rounds (ReGameDLL), rates
+// ---------------------------------------------------------------------
+set_if(const name[], const value[])
+{
+	if (cvar_exists(name))
+		set_cvar_string(name, value);
+}
+
+force_settings()
+{
+	if (!get_pcvar_num(cv_settings))
+		return;
+
+	set_if("sv_airaccelerate", "100");
+	set_if("sv_minrate", "100000");
+	set_if("sv_maxrate", "100000");
+	set_if("sv_minupdaterate", "102");
+	set_if("sv_maxupdaterate", "102");
+
+	// rounds never end until an admin changes the map
+	set_if("mp_timelimit", "0");
+	set_if("mp_maxrounds", "0");
+	set_if("mp_winlimit", "0");
+	set_if("mp_freezetime", "0");
+	set_if("mp_autoteambalance", "0");
+	set_if("mp_limitteams", "0");
+	set_if("mp_friendlyfire", "0");
+
+	if (cvar_exists("mp_round_infinite"))
+	{
+		set_if("mp_round_infinite", "1");
+		set_if("mp_roundtime", "0");
+		set_if("mp_forcerespawn", "1");
+		set_if("mp_auto_join_team", "1");
+		set_if("humans_join_team", "CT");
+	}
+	else
+	{
+		set_if("mp_roundtime", "9");
+		log_amx("[TJ] ReGameDLL not found - rounds can't be endless. Copy dlls/cs.so from the HNS server.");
+	}
+}
+
+// ---------------------------------------------------------------------
+// Client fps / rates: fps_max 100 (hard lock), fps_override 0,
+// cl_updaterate 102, cl_cmdrate 128, rate 100000
+// ---------------------------------------------------------------------
+public task_Rates()
+{
+	if (!get_pcvar_num(cv_rates))
+		return;
+	for (new id = 1; id <= 32; id++)
+	{
+		if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id))
+			continue;
+		query_client_cvar(id, "fps_max", "cvar_Result");
+		query_client_cvar(id, "fps_override", "cvar_Result");
+		query_client_cvar(id, "cl_updaterate", "cvar_Result");
+		query_client_cvar(id, "cl_cmdrate", "cvar_Result");
+		query_client_cvar(id, "rate", "cvar_Result");
+	}
+}
+
+public cvar_Result(id, const cvar[], const value[])
+{
+	if (!is_user_connected(id) || equal(value, "Bad CVAR request"))
+		return;
+
+	new Float:v = str_to_float(value);
+	if (equal(cvar, "fps_max"))
+	{
+		if (v > 101.0)
+			fps_problem(id, 0, "fps_max 100");
+		else
+			g_fpsBad[id][0] = 0;
+	}
+	else if (equal(cvar, "fps_override"))
+	{
+		if (v != 0.0)
+			fps_problem(id, 1, "fps_override 0");
+		else
+			g_fpsBad[id][1] = 0;
+	}
+	else if (equal(cvar, "cl_updaterate"))
+	{
+		if (floatround(v) != 102)
+			client_cmd(id, "cl_updaterate 102");
+	}
+	else if (equal(cvar, "cl_cmdrate"))
+	{
+		if (floatround(v) != 128)
+			client_cmd(id, "cl_cmdrate 128");
+	}
+	else if (equal(cvar, "rate"))
+	{
+		if (floatround(v) != 100000)
+			client_cmd(id, "rate 100000");
+	}
+}
+
+fps_problem(id, which, const fix[])
+{
+	client_cmd(id, fix);
+	g_fpsBad[id][which]++;
+	if (g_fpsBad[id][which] >= 4 && get_pcvar_num(cv_fpskick))
+	{
+		server_cmd("kick #%d ^"FPS is locked to 100: type fps_max 100 and fps_override 0 in console^"", get_user_userid(id));
+		return;
+	}
+	client_print(id, print_center, "FPS is locked to 100 - type in console: fps_max 100 ; fps_override 0");
+	client_print_color(id, print_team_red, "^4[TJ]^1 This server is locked to ^3100 FPS^1. Type in console: ^4fps_max 100^1 and ^4fps_override 0");
+}
+
+// ---------------------------------------------------------------------
+// Live status for the KAYTOS client
+// ---------------------------------------------------------------------
+public task_Live()
+{
+	if (g_tuple == Empty_Handle)
+		return;
+
+	new host[64], ehost[140], addr[64], query[512], t = get_systime();
+	get_cvar_string("hostname", host, charsmax(host));
+	sql_escape(host, ehost, charsmax(ehost));
+	get_pcvar_string(cv_address, addr, charsmax(addr));
+	if (!addr[0])
+		get_cvar_string("net_address", addr, charsmax(addr));
+
+	new players = 0;
+	for (new id = 1; id <= 32; id++)
+		if (is_user_connected(id) && !is_user_bot(id) && !is_user_hltv(id)) players++;
+
+	formatex(query, charsmax(query), "REPLACE INTO tj_live (id, updated, hostname, map, players, max_players, address) VALUES (1, %d, '%s', '%s', %d, %d, '%s')",
+		t, ehost, g_map, players, get_maxplayers(), addr);
+	SQL_ThreadQuery(g_tuple, "sql_Ignore", query);
+
+	new name[32], ename[72], espot[72];
+	for (new id = 1; id <= 32; id++)
+	{
+		if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id) || !g_steam[id][0])
+			continue;
+		get_user_name(id, name, charsmax(name));
+		sql_escape(name, ename, charsmax(ename));
+		sql_escape(g_cur[id] ? g_trgName[g_cur[id]] : "", espot, charsmax(espot));
+		formatex(query, charsmax(query), "REPLACE INTO tj_live_players (steamid, name, spot, updated) VALUES ('%s', '%s', '%s', %d)", g_steam[id], ename, espot, t);
+		SQL_ThreadQuery(g_tuple, "sql_Ignore", query);
+	}
+	formatex(query, charsmax(query), "DELETE FROM tj_live_players WHERE updated < %d", t - 300);
+	SQL_ThreadQuery(g_tuple, "sql_Ignore", query);
+}
+
+// tj_players always; kt_players too on MySQL so the player gets a KAYTOS profile
+save_player(id)
+{
+	if (g_tuple == Empty_Handle || !g_steam[id][0])
+		return;
+	new name[32], ename[72], query[512], t = get_systime();
+	get_user_name(id, name, charsmax(name));
+	sql_escape(name, ename, charsmax(ename));
+	if (g_mysql)
+	{
+		formatex(query, charsmax(query), "INSERT INTO tj_players (steamid, name, first_seen, last_seen) VALUES ('%s', '%s', %d, %d) ON DUPLICATE KEY UPDATE name = VALUES(name), last_seen = VALUES(last_seen)", g_steam[id], ename, t, t);
+		SQL_ThreadQuery(g_tuple, "sql_Ignore", query);
+		formatex(query, charsmax(query), "INSERT INTO kt_players (steamid, name, first_seen, last_seen) VALUES ('%s', '%s', %d, %d) ON DUPLICATE KEY UPDATE name = VALUES(name), last_seen = VALUES(last_seen)", g_steam[id], ename, t, t);
+		SQL_ThreadQuery(g_tuple, "sql_Quiet", query);
+	}
+	else
+	{
+		formatex(query, charsmax(query), "INSERT OR IGNORE INTO tj_players (steamid, name, first_seen, last_seen) VALUES ('%s', '%s', %d, %d)", g_steam[id], ename, t, t);
+		SQL_ThreadQuery(g_tuple, "sql_Ignore", query);
+		formatex(query, charsmax(query), "UPDATE tj_players SET name = '%s', last_seen = %d WHERE steamid = '%s'", ename, t, g_steam[id]);
+		SQL_ThreadQuery(g_tuple, "sql_Ignore", query);
+	}
+}
+
+public sql_Quiet(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	// kt_players is made by the KAYTOS service; if it isn't there yet, skip quietly
+}
+
+
+public plugin_end()
+{
+	if (g_db != Empty_Handle)
+		SQL_FreeHandle(g_db);
+	if (g_tuple != Empty_Handle)
+		SQL_FreeHandle(g_tuple);
+}
+
+// =====================================================================
+// Trigger file
+// =====================================================================
+next_tok(const s[], &pos, out[], len)
+{
+	while (s[pos] == ' ' || s[pos] == '^t')
+		pos++;
+	new j = 0;
+	while (s[pos] && s[pos] != ' ' && s[pos] != '^t' && s[pos] != '^n' && s[pos] != '^r')
+	{
+		if (j < len)
+			out[j++] = s[pos];
+		pos++;
+	}
+	out[j] = 0;
+	return j;
+}
+
+Float:next_float(const s[], &pos)
+{
+	new tok[32];
+	next_tok(s, pos, tok, charsmax(tok));
+	return str_to_float(tok);
+}
+
+next_int(const s[], &pos)
+{
+	new tok[32];
+	next_tok(s, pos, tok, charsmax(tok));
+	return str_to_num(tok);
+}
+
+load_triggers()
+{
+	g_trgMax = 0;
+	g_polyCount = 0;
+	g_vertCount = 0;
+	g_boxCount = 0;
+	for (new i = 0; i < MAX_TRG; i++)
+		g_trgUsed[i] = false;
+
+	if (!file_exists(g_trgFile))
+	{
+		log_amx("[TJ] No trigger file for %s (%s). Only box triggers made in game will work.", g_map, g_trgFile);
+		return;
+	}
+
+	new f = fopen(g_trgFile, "rt");
+	if (!f)
+		return;
+
+	new line[1024], tok[64], pos;
+	while (!feof(f))
+	{
+		line[0] = 0;
+		fgets(f, line, charsmax(line));
+		trim(line);
+		if (!line[0] || line[0] == ';')
+			continue;
+
+		pos = 0;
+		next_tok(line, pos, tok, charsmax(tok));
+
+		if (equal(tok, "T"))
+		{
+			new id = next_int(line, pos);
+			new kind = next_int(line, pos);
+			if (id < 1 || id >= MAX_TRG)
+				continue;
+			next_tok(line, pos, g_trgName[id], charsmax(g_trgName[]));
+			g_trgKind[id] = clamp(kind, 0, 3);
+			g_trgUsed[id] = true;
+			if (id > g_trgMax)
+				g_trgMax = id;
+		}
+		else if (equal(tok, "P"))
+		{
+			new id = next_int(line, pos);
+			if (id < 1 || id >= MAX_TRG || g_polyCount >= MAX_POLY)
+				continue;
+			new p = g_polyCount;
+			for (new k = 0; k < 3; k++)
+				g_polyN[p][k] = next_float(line, pos);
+			g_polyD[p] = next_float(line, pos);
+			new nv = next_int(line, pos);
+			if (nv < 3 || g_vertCount + nv > MAX_VERT)
+				continue;
+			g_polyFirst[p] = g_vertCount;
+			g_polyNum[p] = nv;
+			for (new v = 0; v < nv; v++)
+				for (new k = 0; k < 3; k++)
+					g_vert[g_vertCount + v][k] = next_float(line, pos);
+			g_vertCount += nv;
+			g_polyTrg[p] = id;
+			finish_poly(p);
+			g_polyCount++;
+		}
+		else if (equal(tok, "B"))
+		{
+			new id = next_int(line, pos);
+			if (id < 1 || id >= MAX_TRG || g_boxCount >= MAX_BOX)
+				continue;
+			new b = g_boxCount++;
+			g_boxTrg[b] = id;
+			for (new k = 0; k < 3; k++)
+				g_boxMin[b][k] = next_float(line, pos);
+			for (new k = 0; k < 3; k++)
+				g_boxMax[b][k] = next_float(line, pos);
+		}
+	}
+	fclose(f);
+
+	new n;
+	for (new i = 1; i <= g_trgMax; i++)
+		if (g_trgUsed[i]) n++;
+	log_amx("[TJ] Loaded %d triggers (%d surfaces, %d boxes) for %s", n, g_polyCount, g_boxCount, g_map);
+}
+
+finish_poly(p)
+{
+	new first = g_polyFirst[p];
+	for (new k = 0; k < 3; k++)
+	{
+		g_polyMin[p][k] = g_vert[first][k];
+		g_polyMax[p][k] = g_vert[first][k];
+	}
+	for (new v = 1; v < g_polyNum[p]; v++)
+	{
+		for (new k = 0; k < 3; k++)
+		{
+			if (g_vert[first + v][k] < g_polyMin[p][k]) g_polyMin[p][k] = g_vert[first + v][k];
+			if (g_vert[first + v][k] > g_polyMax[p][k]) g_polyMax[p][k] = g_vert[first + v][k];
+		}
+	}
+	new axis = 0;
+	new Float:best = floatabs(g_polyN[p][0]);
+	for (new k = 1; k < 3; k++)
+	{
+		if (floatabs(g_polyN[p][k]) > best)
+		{
+			best = floatabs(g_polyN[p][k]);
+			axis = k;
+		}
+	}
+	g_polyAxis[p] = axis;
+}
+
+save_triggers()
+{
+	new dir[128];
+	get_datadir(dir, charsmax(dir));
+	add(dir, charsmax(dir), "/trickjump");
+	if (!dir_exists(dir))
+		mkdir(dir);
+
+	new f = fopen(g_trgFile, "wt");
+	if (!f)
+	{
+		log_amx("[TJ] Could not write %s", g_trgFile);
+		return;
+	}
+	fprintf(f, "; TrickJump triggers for %s^n", g_map);
+	fprintf(f, "; T <id> <kind> <name>   kind: 0=floor 1=surf 2=ladder 3=box^n");
+	fprintf(f, "; P <id> nx ny nz dist n x y z ...^n");
+	fprintf(f, "; B <id> minx miny minz maxx maxy maxz^n");
+
+	new line[1024], len;
+	for (new id = 1; id <= g_trgMax; id++)
+	{
+		if (!g_trgUsed[id])
+			continue;
+		fprintf(f, "T %d %d %s^n", id, g_trgKind[id], g_trgName[id]);
+		for (new p = 0; p < g_polyCount; p++)
+		{
+			if (g_polyTrg[p] != id)
+				continue;
+			len = formatex(line, charsmax(line), "P %d %.4f %.4f %.4f %.2f %d", id, g_polyN[p][0], g_polyN[p][1], g_polyN[p][2], g_polyD[p], g_polyNum[p]);
+			for (new v = 0; v < g_polyNum[p]; v++)
+			{
+				new vi = g_polyFirst[p] + v;
+				len += formatex(line[len], charsmax(line) - len, " %.1f %.1f %.1f", g_vert[vi][0], g_vert[vi][1], g_vert[vi][2]);
+			}
+			fprintf(f, "%s^n", line);
+		}
+		for (new b = 0; b < g_boxCount; b++)
+		{
+			if (g_boxTrg[b] != id)
+				continue;
+			fprintf(f, "B %d %.1f %.1f %.1f %.1f %.1f %.1f^n", id, g_boxMin[b][0], g_boxMin[b][1], g_boxMin[b][2], g_boxMax[b][0], g_boxMax[b][1], g_boxMax[b][2]);
+		}
+	}
+	fclose(f);
+}
+
+trg_by_name(const name[])
+{
+	for (new id = 1; id <= g_trgMax; id++)
+		if (g_trgUsed[id] && equali(g_trgName[id], name))
+			return id;
+	return 0;
+}
+
+// =====================================================================
+// Detecting which trigger a player is on
+// =====================================================================
+Float:fsgn(Float:v)
+{
+	if (v > 0.001) return 1.0;
+	if (v < -0.001) return -1.0;
+	return 0.0;
+}
+
+// 2D distance from point to convex polygon (0 = inside), in the poly's plane projection
+Float:poly_dist(p, const Float:pt[3])
+{
+	new ax = g_polyAxis[p];
+	new u = (ax == 0) ? 1 : 0;
+	new w = (ax == 2) ? 1 : 2;
+	new first = g_polyFirst[p], nv = g_polyNum[p];
+
+	new pos = 0, neg = 0;
+	new Float:best = 99999.0;
+	for (new i = 0; i < nv; i++)
+	{
+		new a = first + i;
+		new b = first + ((i + 1) % nv);
+		new Float:ex = g_vert[b][u] - g_vert[a][u];
+		new Float:ey = g_vert[b][w] - g_vert[a][w];
+		new Float:px = pt[u] - g_vert[a][u];
+		new Float:py = pt[w] - g_vert[a][w];
+		new Float:cross = ex * py - ey * px;
+		if (cross > 0.01) pos++;
+		else if (cross < -0.01) neg++;
+
+		new Float:l2 = ex * ex + ey * ey;
+		new Float:t = 0.0;
+		if (l2 > 0.0)
+		{
+			t = (px * ex + py * ey) / l2;
+			if (t < 0.0) t = 0.0;
+			else if (t > 1.0) t = 1.0;
+		}
+		new Float:dx = px - t * ex;
+		new Float:dy = py - t * ey;
+		new Float:d = floatsqroot(dx * dx + dy * dy);
+		if (d < best) best = d;
+	}
+	if (!pos || !neg)
+		return 0.0;
+	return best;
+}
+
+bool:poly_candidate(p, const Float:n[3], const Float:pt[3], Float:tol)
+{
+	if (!g_polyTrg[p])
+		return false;
+	if (floatabs(g_polyN[p][0] - n[0]) > 0.02 || floatabs(g_polyN[p][1] - n[1]) > 0.02 || floatabs(g_polyN[p][2] - n[2]) > 0.02)
+		return false;
+	new Float:dist = g_polyN[p][0] * pt[0] + g_polyN[p][1] * pt[1] + g_polyN[p][2] * pt[2];
+	if (floatabs(dist - g_polyD[p]) > 3.0)
+		return false;
+	for (new k = 0; k < 3; k++)
+	{
+		if (pt[k] < g_polyMin[p][k] - tol - 2.0 || pt[k] > g_polyMax[p][k] + tol + 2.0)
+			return false;
+	}
+	return true;
+}
+
+bool:box_overlap(const Float:amin[3], const Float:amax[3], const Float:bmin[3], const Float:bmax[3], Float:margin)
+{
+	for (new k = 0; k < 3; k++)
+	{
+		if (amax[k] < bmin[k] - margin || amin[k] > bmax[k] + margin)
+			return false;
+	}
+	return true;
+}
+
+detect_trigger(id)
+{
+	new Float:amin[3], Float:amax[3];
+	pev(id, pev_absmin, amin);
+	pev(id, pev_absmax, amax);
+	new flags = pev(id, pev_flags);
+
+	// 1. hand-made box triggers win
+	for (new b = 0; b < g_boxCount; b++)
+	{
+		new t = g_boxTrg[b];
+		if (t && g_trgKind[t] == KIND_BOX && box_overlap(amin, amax, g_boxMin[b], g_boxMax[b], 0.0))
+			return t;
+	}
+
+	// 2. ladders (only while not standing on the ground)
+	if (!(flags & FL_ONGROUND))
+	{
+		for (new b = 0; b < g_boxCount; b++)
+		{
+			new t = g_boxTrg[b];
+			if (t && g_trgKind[t] == KIND_LADDER && box_overlap(amin, amax, g_boxMin[b], g_boxMax[b], 4.0))
+				return t;
+		}
+	}
+
+	if (!g_polyCount)
+		return 0;
+
+	// 3. surfaces: trace the player's hull a few units down
+	new Float:start[3], Float:end[3];
+	pev(id, pev_origin, start);
+	end[0] = start[0];
+	end[1] = start[1];
+	end[2] = start[2] - 4.0;
+
+	new bool:ducked = bool:(flags & FL_DUCKING);
+	engfunc(EngFunc_TraceHull, start, end, IGNORE_MONSTERS, ducked ? HULL_HEAD : HULL_HUMAN, id, 0);
+
+	new Float:frac;
+	get_tr2(0, TR_flFraction, frac);
+	if (frac >= 1.0 || get_tr2(0, TR_StartSolid))
+		return 0;
+
+	new Float:n[3], Float:pos[3];
+	get_tr2(0, TR_vecPlaneNormal, n);
+	get_tr2(0, TR_vecEndPos, pos);
+
+	new Float:tol;
+	if (n[2] >= 0.7)
+	{
+		if (!(flags & FL_ONGROUND))
+			return 0;
+		tol = 23.0;
+	}
+	else if (n[2] > 0.05)
+		tol = 4.0;
+	else
+		return 0;
+
+	// the point of the hull that rests on the surface
+	new Float:pt[3];
+	pt[0] = pos[0] - 16.0 * fsgn(n[0]);
+	pt[1] = pos[1] - 16.0 * fsgn(n[1]);
+	pt[2] = pos[2] - (ducked ? 18.0 : 36.0);
+
+	new lp = g_lastPoly[id];
+	if (lp >= 0 && lp < g_polyCount && poly_candidate(lp, n, pt, tol) && poly_dist(lp, pt) == 0.0)
+		return g_polyTrg[lp];
+
+	new best = -1;
+	new Float:bestd = tol + 0.01;
+	for (new p = 0; p < g_polyCount; p++)
+	{
+		if (!poly_candidate(p, n, pt, tol))
+			continue;
+		new Float:d = poly_dist(p, pt);
+		if (d < bestd)
+		{
+			bestd = d;
+			best = p;
+			if (d == 0.0)
+				break;
+		}
+	}
+	if (best == -1)
+		return 0;
+	g_lastPoly[id] = best;
+	return g_polyTrg[best];
+}
+
+public fw_PostThink(id)
+{
+	if (!is_user_alive(id))
+		return FMRES_IGNORED;
+
+	if (g_noclip[id] || pev(id, pev_movetype) == MOVETYPE_NOCLIP)
+	{
+		g_cur[id] = 0;
+		g_hCount[id] = 0;
+		return FMRES_IGNORED;
+	}
+
+	new t = detect_trigger(id);
+	g_cur[id] = t;
+	if (!t)
+		return FMRES_IGNORED;
+
+	new Float:now = get_gametime();
+	new last = (g_hHead[id] + HIST - 1) % HIST;
+	if (g_hCount[id] > 0 && g_hTrg[id][last] == t)
+	{
+		g_hSeen[id][last] = now;
+		return FMRES_IGNORED;
+	}
+
+	// entered a new trigger
+	new h = g_hHead[id];
+	g_hTrg[id][h] = t;
+	g_hEnter[id][h] = now;
+	g_hSeen[id][h] = now;
+	g_hHead[id] = (h + 1) % HIST;
+	if (g_hCount[id] < HIST)
+		g_hCount[id]++;
+
+	check_tricks(id, t, now);
+	return FMRES_IGNORED;
+}
+
+// k-th history entry counted from the newest (0 = newest)
+hist_index(id, k)
+{
+	return (g_hHead[id] + HIST - 1 - k) % HIST;
+}
+
+check_tricks(id, t, Float:now)
+{
+	for (new i = 0; i < g_trickCount; i++)
+	{
+		if (!g_trickActive[i])
+			continue;
+		new len = g_trickLen[i];
+		if (g_trickRoute[i][len - 1] != t || len > g_hCount[id])
+			continue;
+
+		new bool:ok = true;
+		for (new k = 1; k < len; k++)
+		{
+			if (g_hTrg[id][hist_index(id, k)] != g_trickRoute[i][len - 1 - k])
+			{
+				ok = false;
+				break;
+			}
+		}
+		if (!ok)
+			continue;
+
+		// time: leaving the first trigger -> landing on the last
+		new Float:startTime = g_hSeen[id][hist_index(id, len - 1)];
+		finish_trick(id, i, floatround((now - startTime) * 1000.0));
+	}
+}
+
+clear_history(id)
+{
+	g_hCount[id] = 0;
+	g_hHead[id] = 0;
+	g_cur[id] = 0;
+}
+
+// =====================================================================
+// Database
+// =====================================================================
+db_init()
+{
+	new host[64], user[64], pass[64], db[64];
+	get_pcvar_string(cv_host, host, charsmax(host));
+	get_pcvar_string(cv_user, user, charsmax(user));
+	get_pcvar_string(cv_pass, pass, charsmax(pass));
+	get_pcvar_string(cv_dbname, db, charsmax(db));
+
+	g_mysql = host[0] != 0;
+	if (!g_mysql)
+	{
+		log_amx("[TJ] kt_sql_host is empty - using a local SQLite file. Copy kaytos.cfg from the HNS server to show tricks in KAYTOS.");
+		copy(db, charsmax(db), "trickjump");
+	}
+
+	if (!SQL_SetAffinity(g_mysql ? "mysql" : "sqlite"))
+	{
+		log_amx("[TJ] SQL module ^"%s^" is not loaded. Enable it in modules.ini.", g_mysql ? "mysql" : "sqlite");
+		return;
+	}
+
+	g_tuple = SQL_MakeDbTuple(host, user, pass, db, 8);
+
+	new err[256], errcode;
+	g_db = SQL_Connect(g_tuple, errcode, err, charsmax(err));
+	if (g_db == Empty_Handle)
+	{
+		log_amx("[TJ] Could not connect to the database: %s", err);
+		return;
+	}
+
+	if (g_mysql)
+	{
+		sql_exec_quiet("SET NAMES utf8mb4");
+		// same tables as server/schema.sql in the KAYTOS repository
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_tricks (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, map VARCHAR(64) NOT NULL DEFAULT '', name VARCHAR(64) NOT NULL DEFAULT '', tier TINYINT NOT NULL DEFAULT 1, route VARCHAR(255) NOT NULL DEFAULT '', route_names VARCHAR(1024) NOT NULL DEFAULT '', start_x FLOAT NOT NULL DEFAULT 0, start_y FLOAT NOT NULL DEFAULT 0, start_z FLOAT NOT NULL DEFAULT 0, start_yaw FLOAT NOT NULL DEFAULT 0, creator_steamid VARCHAR(32) NOT NULL DEFAULT '', creator_name VARCHAR(64) NOT NULL DEFAULT '', created_at INT UNSIGNED NOT NULL DEFAULT 0, deleted TINYINT NOT NULL DEFAULT 0, KEY idx_map (map)) DEFAULT CHARSET=utf8mb4");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_times (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, trick_id INT UNSIGNED NOT NULL, map VARCHAR(64) NOT NULL DEFAULT '', steamid VARCHAR(32) NOT NULL, name VARCHAR(64) NOT NULL DEFAULT '', time_ms INT UNSIGNED NOT NULL, finished_at INT UNSIGNED NOT NULL DEFAULT 0, KEY idx_trick (trick_id, time_ms), KEY idx_steam (steamid)) DEFAULT CHARSET=utf8mb4");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_players (steamid VARCHAR(32) NOT NULL PRIMARY KEY, name VARCHAR(64) NOT NULL DEFAULT '', first_seen INT UNSIGNED NOT NULL DEFAULT 0, last_seen INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_live (id TINYINT NOT NULL PRIMARY KEY, updated INT UNSIGNED NOT NULL DEFAULT 0, hostname VARCHAR(64) NOT NULL DEFAULT '', map VARCHAR(64) NOT NULL DEFAULT '', players TINYINT NOT NULL DEFAULT 0, max_players TINYINT NOT NULL DEFAULT 0, address VARCHAR(64) NOT NULL DEFAULT '') DEFAULT CHARSET=utf8mb4");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_live_players (steamid VARCHAR(32) NOT NULL PRIMARY KEY, name VARCHAR(64) NOT NULL DEFAULT '', spot VARCHAR(32) NOT NULL DEFAULT '', updated INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
+	}
+	else
+	{
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_tricks (id INTEGER PRIMARY KEY AUTOINCREMENT, map TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', tier INTEGER NOT NULL DEFAULT 1, route TEXT NOT NULL DEFAULT '', route_names TEXT NOT NULL DEFAULT '', start_x REAL NOT NULL DEFAULT 0, start_y REAL NOT NULL DEFAULT 0, start_z REAL NOT NULL DEFAULT 0, start_yaw REAL NOT NULL DEFAULT 0, creator_steamid TEXT NOT NULL DEFAULT '', creator_name TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0)");
+		sql_exec("CREATE INDEX IF NOT EXISTS tj_tricks_map ON tj_tricks (map)");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_times (id INTEGER PRIMARY KEY AUTOINCREMENT, trick_id INTEGER NOT NULL, map TEXT NOT NULL DEFAULT '', steamid TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', time_ms INTEGER NOT NULL, finished_at INTEGER NOT NULL DEFAULT 0)");
+		sql_exec("CREATE INDEX IF NOT EXISTS tj_times_trick ON tj_times (trick_id, time_ms)");
+		sql_exec("CREATE INDEX IF NOT EXISTS tj_times_steam ON tj_times (steamid)");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_players (steamid TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL DEFAULT '', first_seen INTEGER NOT NULL DEFAULT 0, last_seen INTEGER NOT NULL DEFAULT 0)");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_live (id INTEGER PRIMARY KEY, updated INTEGER NOT NULL DEFAULT 0, hostname TEXT NOT NULL DEFAULT '', map TEXT NOT NULL DEFAULT '', players INTEGER NOT NULL DEFAULT 0, max_players INTEGER NOT NULL DEFAULT 0, address TEXT NOT NULL DEFAULT '')");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_live_players (steamid TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL DEFAULT '', spot TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL DEFAULT 0)");
+
+		// a SQLite file from TrickJump 2.0 (columns that already exist fail quietly)
+		sql_exec_quiet("ALTER TABLE tj_tricks ADD COLUMN route TEXT NOT NULL DEFAULT ''");
+		sql_exec_quiet("ALTER TABLE tj_tricks ADD COLUMN route_names TEXT NOT NULL DEFAULT ''");
+		sql_exec_quiet("ALTER TABLE tj_players ADD COLUMN first_seen INTEGER NOT NULL DEFAULT 0");
+	}
+}
+
+sql_exec_quiet(const query[])
+{
+	if (g_db == Empty_Handle)
+		return;
+	new Handle:q = SQL_PrepareQuery(g_db, "%s", query);
+	SQL_Execute(q);
+	SQL_FreeHandle(q);
+}
+
+bool:sql_exec(const query[])
+{
+	if (g_db == Empty_Handle)
+		return false;
+
+	new Handle:q = SQL_PrepareQuery(g_db, "%s", query);
+	new bool:ok = bool:SQL_Execute(q);
+	if (!ok)
+	{
+		new err[256];
+		SQL_QueryError(q, err, charsmax(err));
+		log_amx("[TJ] SQL error: %s", err);
+	}
+	SQL_FreeHandle(q);
+	return ok;
+}
+
+sql_escape(const src[], dest[], len)
+{
+	new j = 0;
+	for (new i = 0; src[i] && j < len - 2; i++)
+	{
+		if (src[i] == '^'')
+		{
+			dest[j++] = '^'';
+			dest[j++] = '^'';
+		}
+		else if (src[i] == '\' && g_mysql)
+		{
+			dest[j++] = '\';
+			dest[j++] = '\';
+		}
+		else
+			dest[j++] = src[i];
+	}
+	dest[j] = 0;
+}
+
+public sql_Ignore(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+		log_amx("[TJ] SQL error: %s", error);
+}
+
+route_to_string(const route[], len, out[], outlen)
+{
+	new n = 0;
+	out[0] = 0;
+	for (new i = 0; i < len; i++)
+		n += formatex(out[n], outlen - n, i ? ",%d" : "%d", route[i]);
+}
+
+route_names(const route[], len, out[], outlen)
+{
+	new n = 0;
+	out[0] = 0;
+	for (new i = 0; i < len; i++)
+	{
+		new t = route[i];
+		n += formatex(out[n], outlen - n, "%s%s", i ? " > " : "", (t > 0 && t < MAX_TRG && g_trgUsed[t]) ? g_trgName[t] : "?");
+	}
+}
+
+load_tricks()
+{
+	g_trickCount = 0;
+	if (g_db == Empty_Handle)
+		return;
+
+	new Handle:q = SQL_PrepareQuery(g_db, "SELECT id, name, tier, route, start_x, start_y, start_z, start_yaw FROM tj_tricks WHERE map='%s' AND deleted=0 ORDER BY tier, id", g_map);
+	if (!SQL_Execute(q))
+	{
+		new err[256];
+		SQL_QueryError(q, err, charsmax(err));
+		log_amx("[TJ] Could not load tricks: %s", err);
+		SQL_FreeHandle(q);
+		return;
+	}
+
+	new route[256], num[12], Float:f, loaded;
+	while (SQL_MoreResults(q) && g_trickCount < MAX_TRICKS)
+	{
+		new t = g_trickCount++;
+		g_trickDbId[t] = SQL_ReadResult(q, 0);
+		SQL_ReadResult(q, 1, g_trickName[t], charsmax(g_trickName[]));
+		g_trickTier[t] = clamp(SQL_ReadResult(q, 2), 1, MAX_TIERS);
+		SQL_ReadResult(q, 3, route, charsmax(route));
+		for (new k = 0; k < 4; k++)
+		{
+			SQL_ReadResult(q, 4 + k, f);
+			g_trickStart[t][k] = f;
+		}
+
+		// parse "3,17,42"
+		g_trickLen[t] = 0;
+		new j = 0;
+		for (new i = 0; ; i++)
+		{
+			if (route[i] == ',' || !route[i])
+			{
+				num[j] = 0;
+				if (j && g_trickLen[t] < MAX_ROUTE)
+					g_trickRoute[t][g_trickLen[t]++] = str_to_num(num);
+				j = 0;
+				if (!route[i])
+					break;
+			}
+			else if (j < charsmax(num))
+				num[j++] = route[i];
+		}
+
+		g_trickActive[t] = route_valid(t);
+		if (g_trickActive[t])
+			loaded++;
+		else
+			log_amx("[TJ] Trick %s uses a trigger that no longer exists - disabled.", g_trickName[t]);
+		SQL_NextRow(q);
+	}
+	SQL_FreeHandle(q);
+	log_amx("[TJ] Loaded %d tricks for %s", loaded, g_map);
+}
+
+bool:route_valid(t)
+{
+	if (g_trickLen[t] < 2)
+		return false;
+	for (new k = 0; k < g_trickLen[t]; k++)
+	{
+		new r = g_trickRoute[t][k];
+		if (r < 1 || r >= MAX_TRG || !g_trgUsed[r])
+			return false;
+	}
+	return true;
+}
+
+save_trick_route(t)
+{
+	new route[256], names[1024], enames[1100], query[1536];
+	route_to_string(g_trickRoute[t], g_trickLen[t], route, charsmax(route));
+	route_names(g_trickRoute[t], g_trickLen[t], names, charsmax(names));
+	sql_escape(names, enames, charsmax(enames));
+	formatex(query, charsmax(query), "UPDATE tj_tricks SET route='%s', route_names='%s' WHERE id=%d", route, enames, g_trickDbId[t]);
+	sql_exec(query);
+}
+
+// =====================================================================
+// Finishing a trick
+// =====================================================================
+finish_trick(id, t, ms)
+{
+	new name[32], timestr[16];
+	get_user_name(id, name, charsmax(name));
+	format_ms(ms, timestr, charsmax(timestr));
+
+	new bool:pb = (g_pbMs[id][t] == 0 || ms < g_pbMs[id][t]);
+	new oldpb = g_pbMs[id][t];
+	if (pb)
+		g_pbMs[id][t] = ms;
+
+	if (pb && oldpb)
+	{
+		new diff[16];
+		format_ms(oldpb - ms, diff, charsmax(diff));
+		client_print_color(0, id, "^4[TJ]^3 %s^1 did ^4%s^1 (Tier %d) in ^4%s^1 - new PB! (-%s)", name, g_trickName[t], g_trickTier[t], timestr, diff);
+	}
+	else if (pb)
+		client_print_color(0, id, "^4[TJ]^3 %s^1 did ^4%s^1 (Tier %d) in ^4%s^1 - first time!", name, g_trickName[t], g_trickTier[t], timestr);
+	else
+		client_print_color(0, id, "^4[TJ]^3 %s^1 did ^4%s^1 (Tier %d) in ^4%s", name, g_trickName[t], g_trickTier[t], timestr);
+
+	if (g_tuple == Empty_Handle || !g_steam[id][0])
+		return;
+
+	new ename[72], query[512];
+	sql_escape(name, ename, charsmax(ename));
+
+	formatex(query, charsmax(query), "INSERT INTO tj_times (trick_id, map, steamid, name, time_ms, finished_at) VALUES (%d, '%s', '%s', '%s', %d, %d)",
+		g_trickDbId[t], g_map, g_steam[id], ename, ms, get_systime());
+	SQL_ThreadQuery(g_tuple, "sql_Ignore", query);
+
+	save_player(id);
+
+	if (pb)
+	{
+		new data[4];
+		data[0] = id;
+		data[1] = get_user_userid(id);
+		data[2] = t;
+		data[3] = ms;
+		formatex(query, charsmax(query), "SELECT COUNT(*) FROM (SELECT MIN(time_ms) AS best FROM tj_times WHERE trick_id=%d GROUP BY steamid) x WHERE x.best < %d", g_trickDbId[t], ms);
+		SQL_ThreadQuery(g_tuple, "sql_Rank", query, data, sizeof(data));
+	}
+}
+
+public sql_Rank(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+	{
+		log_amx("[TJ] SQL error: %s", error);
+		return;
+	}
+	new id = data[0], t = data[2];
+	if (!is_user_connected(id) || get_user_userid(id) != data[1] || !SQL_MoreResults(query))
+		return;
+
+	new rank = SQL_ReadResult(query, 0) + 1;
+	if (rank <= 10)
+	{
+		new name[32];
+		get_user_name(id, name, charsmax(name));
+		client_print_color(0, id, "^4[TJ]^3 %s^1 is now ^4#%d^1 on ^4%s^1!", name, rank, g_trickName[t]);
+	}
+	else
+		client_print_color(id, print_team_default, "^4[TJ]^1 Your rank on ^4%s^1: ^4#%d", g_trickName[t], rank);
+}
+
+format_ms(ms, out[], len)
+{
+	if (ms < 0) ms = 0;
+	if (ms >= 60000)
+		formatex(out, len, "%d:%02d.%03d", ms / 60000, (ms / 1000) % 60, ms % 1000);
+	else
+		formatex(out, len, "%d.%03ds", ms / 1000, ms % 1000);
+}
+
+// =====================================================================
+// Players
+// =====================================================================
+public client_putinserver(id)
+{
+	reset_player(id);
+	set_task(1.0, "task_LoadPB", TASK_LOADPB + id);
+}
+
+public client_disconnected(id)
+{
+	reset_player(id);
+	remove_task(TASK_LOADPB + id);
+	remove_task(TASK_EQUIP + id);
+}
+
+reset_player(id)
+{
+	for (new t = 0; t < MAX_TRICKS; t++)
+		g_pbMs[id][t] = 0;
+	clear_history(id);
+	g_lastPoly[id] = -1;
+	g_selTrick[id] = -1;
+	g_viewTrick[id] = -1;
+	g_noclip[id] = false;
+	g_god[id] = false;
+	g_hideKnife[id] = false;
+	g_showName[id] = true;
+	g_showAll[id] = false;
+	g_editing[id] = false;
+	g_editLen[id] = 0;
+	g_markTrg[id] = 0;
+	g_hasCorner[id] = false;
+	g_steam[id][0] = 0;
+	g_fpsBad[id][0] = 0;
+	g_fpsBad[id][1] = 0;
+}
+
+public task_LoadPB(taskid)
+{
+	new id = taskid - TASK_LOADPB;
+	if (!is_user_connected(id))
+		return;
+
+	get_user_authid(id, g_steam[id], charsmax(g_steam[]));
+	if (equal(g_steam[id], "STEAM_ID_PENDING") || !g_steam[id][0])
+	{
+		g_steam[id][0] = 0;
+		set_task(2.0, "task_LoadPB", taskid);
+		return;
+	}
+
+	if (g_tuple == Empty_Handle)
+		return;
+
+	new query[256];
+	save_player(id);
+
+	new data[2];
+	data[0] = id;
+	data[1] = get_user_userid(id);
+	formatex(query, charsmax(query), "SELECT trick_id, MIN(time_ms) FROM tj_times WHERE steamid='%s' AND map='%s' GROUP BY trick_id", g_steam[id], g_map);
+	SQL_ThreadQuery(g_tuple, "sql_LoadPB", query, data, sizeof(data));
+}
+
+public sql_LoadPB(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+	{
+		log_amx("[TJ] SQL error: %s", error);
+		return;
+	}
+	new id = data[0];
+	if (!is_user_connected(id) || get_user_userid(id) != data[1])
+		return;
+
+	while (SQL_MoreResults(query))
+	{
+		new t = trick_by_dbid(SQL_ReadResult(query, 0));
+		if (t != -1)
+		{
+			new ms = SQL_ReadResult(query, 1);
+			if (g_pbMs[id][t] == 0 || ms < g_pbMs[id][t])
+				g_pbMs[id][t] = ms;
+		}
+		SQL_NextRow(query);
+	}
+}
+
+trick_by_dbid(dbid)
+{
+	for (new t = 0; t < g_trickCount; t++)
+		if (g_trickDbId[t] == dbid)
+			return t;
+	return -1;
+}
+
+public fw_Spawn_Post(id)
+{
+	if (!is_user_alive(id))
+		return HAM_IGNORED;
+
+	clear_history(id);
+	g_noclip[id] = false;
+	set_user_noclip(id, 0);
+	set_task(0.1, "task_Equip", TASK_EQUIP + id);
+	return HAM_IGNORED;
+}
+
+public task_Equip(taskid)
+{
+	new id = taskid - TASK_EQUIP;
+	if (!is_user_alive(id))
+		return;
+
+	strip_user_weapons(id);
+	give_item(id, "weapon_knife");
+	set_user_godmode(id, g_god[id] ? 1 : 0);
+}
+
+public task_Respawn()
+{
+	if (!get_pcvar_num(cv_respawn))
+		return;
+
+	for (new id = 1; id <= 32; id++)
+	{
+		if (!is_user_connected(id) || is_user_alive(id))
+			continue;
+		if (get_pdata_int(id, m_iJoiningState, XO_PLAYER) != 0)
+			continue;
+		new CsTeams:team = cs_get_user_team(id);
+		if (team == CS_TEAM_T || team == CS_TEAM_CT)
+			ExecuteHamB(Ham_CS_RoundRespawn, id);
+	}
+}
+
+public fw_KnifeDeploy_Post(ent)
+{
+	if (!pev_valid(ent))
+		return HAM_IGNORED;
+	new id = get_pdata_cbase(ent, m_pPlayer, XO_WEAPON);
+	if (id >= 1 && id <= 32 && g_hideKnife[id])
+		entity_set_string(id, EV_SZ_viewmodel, "");
+	return HAM_IGNORED;
+}
+
+toggle_noclip(id)
+{
+	if (!is_user_alive(id))
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 You must be alive to use noclip.");
+		return;
+	}
+	g_noclip[id] = !g_noclip[id];
+	set_user_noclip(id, g_noclip[id] ? 1 : 0);
+	clear_history(id);
+	if (g_noclip[id])
+		client_print_color(id, print_team_default, "^4[TJ]^1 Noclip ^4ON^1 - tricks don't count while in noclip.");
+	else
+		client_print_color(id, print_team_default, "^4[TJ]^1 Noclip ^3OFF");
+}
+
+toggle_god(id)
+{
+	g_god[id] = !g_god[id];
+	if (is_user_alive(id))
+		set_user_godmode(id, g_god[id] ? 1 : 0);
+	client_print_color(id, print_team_default, "^4[TJ]^1 Godmode %s", g_god[id] ? "^4ON" : "^3OFF");
+}
+
+toggle_knife(id)
+{
+	g_hideKnife[id] = !g_hideKnife[id];
+	if (is_user_alive(id) && get_user_weapon(id) == CSW_KNIFE)
+		entity_set_string(id, EV_SZ_viewmodel, g_hideKnife[id] ? "" : "models/v_knife.mdl");
+	client_print_color(id, print_team_default, "^4[TJ]^1 Knife is now %s", g_hideKnife[id] ? "^4hidden" : "^3visible");
+}
+
+goto_trick(id, t)
+{
+	if (t < 0 || t >= g_trickCount || !g_trickActive[t])
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 Pick a trick first: ^4/tj");
+		return;
+	}
+	if (!is_user_alive(id))
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 You must be alive.");
+		return;
+	}
+
+	g_selTrick[id] = t;
+	if (g_noclip[id])
+	{
+		g_noclip[id] = false;
+		set_user_noclip(id, 0);
+	}
+	clear_history(id);
+
+	new Float:origin[3], Float:angles[3], Float:zero[3];
+	origin[0] = g_trickStart[t][0];
+	origin[1] = g_trickStart[t][1];
+	origin[2] = g_trickStart[t][2];
+	angles[1] = g_trickStart[t][3];
+
+	set_pev(id, pev_velocity, zero);
+	engfunc(EngFunc_SetOrigin, id, origin);
+	set_pev(id, pev_angles, angles);
+	set_pev(id, pev_v_angle, angles);
+	set_pev(id, pev_fixangle, 1);
+
+	new names[256];
+	route_names(g_trickRoute[t], g_trickLen[t], names, charsmax(names));
+	client_print_color(id, print_team_default, "^4[TJ]^1 ^4%s^1 (Tier %d): %s", g_trickName[t], g_trickTier[t], names);
+}
+
+bool:is_tadmin(id)
+{
+	return bool:(get_user_flags(id) & TADMIN_FLAG);
+}
+
+// =====================================================================
+// Commands
+// =====================================================================
+public cmd_Say(id)
+{
+	new msg[64];
+	read_args(msg, charsmax(msg));
+	remove_quotes(msg);
+	trim(msg);
+
+	if (msg[0] != '/' && msg[0] != '!')
+		return PLUGIN_CONTINUE;
+
+	new cmd[32], rest[32];
+	strtok(msg[1], cmd, charsmax(cmd), rest, charsmax(rest), ' ');
+
+	if (equali(cmd, "tj") || equali(cmd, "tricks") || equali(cmd, "menu") || equali(cmd, "trick"))
+		show_main(id);
+	else if (equali(cmd, "noclip") || equali(cmd, "nc"))
+		toggle_noclip(id);
+	else if (equali(cmd, "god") || equali(cmd, "godmode"))
+		toggle_god(id);
+	else if (equali(cmd, "toggleknife") || equali(cmd, "knife"))
+		toggle_knife(id);
+	else if (equali(cmd, "start") || equali(cmd, "restart"))
+		goto_trick(id, g_selTrick[id]);
+	else if (equali(cmd, "top"))
+	{
+		if (g_selTrick[id] >= 0 && g_trickActive[g_selTrick[id]])
+			show_top(id, g_selTrick[id]);
+		else
+			client_print_color(id, print_team_default, "^4[TJ]^1 Pick a trick first: ^4/tj");
+	}
+	else if (equali(cmd, "tadmin"))
+	{
+		if (is_tadmin(id))
+			show_admin(id);
+		else
+			client_print_color(id, print_team_default, "^4[TJ]^1 Only TAdmins can create tricks.");
+	}
+	else
+		return PLUGIN_CONTINUE;
+
+	return PLUGIN_HANDLED;
+}
+
+public cmd_Menu(id)
+{
+	show_main(id);
+	return PLUGIN_HANDLED;
+}
+
+clean_name(const src[], dest[], len)
+{
+	new j = 0;
+	for (new i = 0; src[i] && j < len; i++)
+	{
+		new c = src[i];
+		if (c == ' ') c = '_';
+		if (c == '^'' || c == '"' || c == ';' || c == '%')
+			continue;
+		dest[j++] = c;
+	}
+	dest[j] = 0;
+}
+
+public cmd_TrickName(id)
+{
+	if (!is_tadmin(id))
+		return PLUGIN_HANDLED;
+
+	new name[MAX_TNAME];
+	read_args(name, charsmax(name));
+	remove_quotes(name);
+	trim(name);
+	replace_all(name, charsmax(name), "%", "");
+
+	if (!name[0])
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 Name can't be empty.");
+		show_admin(id);
+		return PLUGIN_HANDLED;
+	}
+
+	copy(g_pendingName[id], charsmax(g_pendingName[]), name);
+	g_pickMode[id] = 0;
+	show_pick_tier(id);
+	return PLUGIN_HANDLED;
+}
+
+public cmd_TrgName(id)
+{
+	if (!is_tadmin(id))
+		return PLUGIN_HANDLED;
+
+	new raw[64], name[MAX_TNAME];
+	read_args(raw, charsmax(raw));
+	remove_quotes(raw);
+	trim(raw);
+	clean_name(raw, name, charsmax(name));
+
+	new t = g_renameTrg[id];
+	if (!name[0] || t < 1 || t >= MAX_TRG || !g_trgUsed[t])
+	{
+		show_trg_menu(id);
+		return PLUGIN_HANDLED;
+	}
+	new other = trg_by_name(name);
+	if (other && other != t)
+	{
+		client_print_color(id, print_team_red, "^4[TJ]^1 ^3%s^1 is already used by another trigger. Use Merge if they are the same spot.", name);
+		show_trg_menu(id);
+		return PLUGIN_HANDLED;
+	}
+
+	client_print_color(id, print_team_default, "^4[TJ]^1 Renamed ^4%s^1 -> ^4%s", g_trgName[t], name);
+	copy(g_trgName[t], charsmax(g_trgName[]), name);
+	save_triggers();
+	resave_routes_with(t);
+	show_trg_menu(id);
+	return PLUGIN_HANDLED;
+}
+
+// =====================================================================
+// Menus
+// =====================================================================
+show_main(id)
+{
+	new menu[512], len;
+	len = formatex(menu, charsmax(menu), "\yTrickJump^n\d%s - %d tricks^n^n", g_map, count_active());
+	len += formatex(menu[len], charsmax(menu) - len, "\r1. \wTricks \d(Tier 1-9)^n");
+	len += formatex(menu[len], charsmax(menu) - len, "\r2. \wNoclip %s^n", g_noclip[id] ? "\y[ON]" : "\d[OFF]");
+	len += formatex(menu[len], charsmax(menu) - len, "\r3. \wGodmode %s^n", g_god[id] ? "\y[ON]" : "\d[OFF]");
+	len += formatex(menu[len], charsmax(menu) - len, "\r4. \wHide knife %s^n", g_hideKnife[id] ? "\y[ON]" : "\d[OFF]");
+	len += formatex(menu[len], charsmax(menu) - len, "\r5. \wShow trigger name %s^n", g_showName[id] ? "\y[ON]" : "\d[OFF]");
+	if (g_selTrick[id] >= 0 && g_trickActive[g_selTrick[id]])
+		len += formatex(menu[len], charsmax(menu) - len, "\r6. \wGo to \y%s^n", g_trickName[g_selTrick[id]]);
+	else
+		len += formatex(menu[len], charsmax(menu) - len, "\d6. Go to trick start^n");
+	if (is_tadmin(id))
+		len += formatex(menu[len], charsmax(menu) - len, "^n\r7. \yTAdmin^n");
+	len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \wExit");
+
+	show_menu(id, MENU_KEY_1 | MENU_KEY_2 | MENU_KEY_3 | MENU_KEY_4 | MENU_KEY_5 | MENU_KEY_6 | MENU_KEY_7 | MENU_KEY_0, menu, -1, "TJ Main");
+}
+
+public mh_Main(id, key)
+{
+	switch (key)
+	{
+		case 0: { show_tiers(id); return PLUGIN_HANDLED; }
+		case 1: toggle_noclip(id);
+		case 2: toggle_god(id);
+		case 3: toggle_knife(id);
+		case 4: g_showName[id] = !g_showName[id];
+		case 5: goto_trick(id, g_selTrick[id]);
+		case 6:
+		{
+			if (is_tadmin(id)) { show_admin(id); return PLUGIN_HANDLED; }
+		}
+		case 9: return PLUGIN_HANDLED;
+	}
+	show_main(id);
+	return PLUGIN_HANDLED;
+}
+
+count_active()
+{
+	new c;
+	for (new t = 0; t < g_trickCount; t++)
+		if (g_trickActive[t]) c++;
+	return c;
+}
+
+count_tier(tier)
+{
+	new c;
+	for (new t = 0; t < g_trickCount; t++)
+		if (g_trickActive[t] && g_trickTier[t] == tier) c++;
+	return c;
+}
+
+show_tiers(id)
+{
+	new menu[512], len;
+	len = formatex(menu, charsmax(menu), "\yTricks - choose a tier^n^n");
+	for (new tier = 1; tier <= MAX_TIERS; tier++)
+	{
+		new c = count_tier(tier);
+		if (c)
+			len += formatex(menu[len], charsmax(menu) - len, "\r%d. \wTier %d \d(%d)^n", tier, tier, c);
+		else
+			len += formatex(menu[len], charsmax(menu) - len, "\d%d. Tier %d (0)^n", tier, tier);
+	}
+	len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \wBack");
+	show_menu(id, 1023, menu, -1, "TJ Tiers");
+}
+
+public mh_Tiers(id, key)
+{
+	if (key == 9)
+	{
+		show_main(id);
+		return PLUGIN_HANDLED;
+	}
+	new tier = key + 1;
+	if (!count_tier(tier))
+	{
+		show_tiers(id);
+		return PLUGIN_HANDLED;
+	}
+	show_trick_list(id, tier);
+	return PLUGIN_HANDLED;
+}
+
+show_trick_list(id, tier)
+{
+	new title[64];
+	formatex(title, charsmax(title), "\yTier %d tricks", tier);
+	new m = menu_create(title, "mh_TrickList");
+
+	new item[96], info[8];
+	for (new t = 0; t < g_trickCount; t++)
+	{
+		if (!g_trickActive[t] || g_trickTier[t] != tier)
+			continue;
+		if (g_pbMs[id][t])
+		{
+			new ts[16];
+			format_ms(g_pbMs[id][t], ts, charsmax(ts));
+			formatex(item, charsmax(item), "%s \d[PB %s]", g_trickName[t], ts);
+		}
+		else
+			formatex(item, charsmax(item), "%s", g_trickName[t]);
+		num_to_str(t, info, charsmax(info));
+		menu_additem(m, item, info);
+	}
+	menu_setprop(m, MPROP_EXITNAME, "Back");
+	menu_display(id, m, 0);
+}
+
+public mh_TrickList(id, menu, item)
+{
+	if (item == MENU_EXIT)
+	{
+		menu_destroy(menu);
+		show_tiers(id);
+		return PLUGIN_HANDLED;
+	}
+
+	new info[8], name[64], access, cb;
+	menu_item_getinfo(menu, item, access, info, charsmax(info), name, charsmax(name), cb);
+	menu_destroy(menu);
+
+	new t = str_to_num(info);
+	if (t < 0 || t >= g_trickCount || !g_trickActive[t])
+	{
+		show_tiers(id);
+		return PLUGIN_HANDLED;
+	}
+	g_selTrick[id] = t;
+	show_trick(id, t);
+	return PLUGIN_HANDLED;
+}
+
+show_trick(id, t)
+{
+	new menu[768], len, ts[16], names[256];
+	route_names(g_trickRoute[t], g_trickLen[t], names, charsmax(names));
+	len = formatex(menu, charsmax(menu), "\y%s \d(Tier %d)^n\w%s^n", g_trickName[t], g_trickTier[t], names);
+	if (g_pbMs[id][t])
+	{
+		format_ms(g_pbMs[id][t], ts, charsmax(ts));
+		len += formatex(menu[len], charsmax(menu) - len, "\dYour best: \w%s^n^n", ts);
+	}
+	else
+		len += formatex(menu[len], charsmax(menu) - len, "\dYour best: -^n^n");
+
+	len += formatex(menu[len], charsmax(menu) - len, "\r1. \wGo to start^n");
+	len += formatex(menu[len], charsmax(menu) - len, "\r2. \wTop 10^n");
+	len += formatex(menu[len], charsmax(menu) - len, "\r3. \wShow route %s^n", g_viewTrick[id] == t ? "\y[ON]" : "\d[OFF]");
+
+	new keys = MENU_KEY_1 | MENU_KEY_2 | MENU_KEY_3 | MENU_KEY_0;
+	if (is_tadmin(id))
+	{
+		len += formatex(menu[len], charsmax(menu) - len, "^n\yTAdmin^n\r4. \wChange tier^n\r5. \wDelete trick^n");
+		keys |= MENU_KEY_4 | MENU_KEY_5;
+	}
+	len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \wBack");
+	show_menu(id, keys, menu, -1, "TJ Trick");
+}
+
+public mh_Trick(id, key)
+{
+	new t = g_selTrick[id];
+	if (t < 0 || t >= g_trickCount || !g_trickActive[t])
+	{
+		show_tiers(id);
+		return PLUGIN_HANDLED;
+	}
+
+	switch (key)
+	{
+		case 0: { goto_trick(id, t); return PLUGIN_HANDLED; }
+		case 1: { show_top(id, t); return PLUGIN_HANDLED; }
+		case 2: g_viewTrick[id] = (g_viewTrick[id] == t) ? -1 : t;
+		case 3:
+		{
+			if (is_tadmin(id))
+			{
+				g_pickMode[id] = 1;
+				show_pick_tier(id);
+				return PLUGIN_HANDLED;
+			}
+		}
+		case 4:
+		{
+			if (is_tadmin(id))
+			{
+				show_delete(id, t);
+				return PLUGIN_HANDLED;
+			}
+		}
+		case 9: { show_trick_list(id, g_trickTier[t]); return PLUGIN_HANDLED; }
+	}
+	show_trick(id, t);
+	return PLUGIN_HANDLED;
+}
+
+show_top(id, t)
+{
+	g_selTrick[id] = t;
+	if (g_tuple == Empty_Handle)
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 Database is not available.");
+		return;
+	}
+	new query[512], data[3];
+	formatex(query, charsmax(query), "SELECT p.name, b.best, b.steamid FROM (SELECT steamid, MIN(time_ms) AS best FROM tj_times WHERE trick_id=%d GROUP BY steamid) b LEFT JOIN tj_players p ON p.steamid = b.steamid ORDER BY b.best ASC LIMIT 10", g_trickDbId[t]);
+	data[0] = id;
+	data[1] = get_user_userid(id);
+	data[2] = t;
+	SQL_ThreadQuery(g_tuple, "sql_Top", query, data, sizeof(data));
+}
+
+public sql_Top(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+	{
+		log_amx("[TJ] SQL error: %s", error);
+		return;
+	}
+	new id = data[0], t = data[2];
+	if (!is_user_connected(id) || get_user_userid(id) != data[1])
+		return;
+
+	new menu[1024], len, name[32], ts[16], rank;
+	len = formatex(menu, charsmax(menu), "\yTop 10 - %s^n\dTier %d^n^n", g_trickName[t], g_trickTier[t]);
+
+	while (SQL_MoreResults(query))
+	{
+		rank++;
+		SQL_ReadResult(query, 0, name, charsmax(name));
+		if (!name[0])
+			SQL_ReadResult(query, 2, name, charsmax(name));
+		format_ms(SQL_ReadResult(query, 1), ts, charsmax(ts));
+		len += formatex(menu[len], charsmax(menu) - len, "\r%d. \w%s \y%s^n", rank, name, ts);
+		SQL_NextRow(query);
+	}
+	if (!rank)
+		len += formatex(menu[len], charsmax(menu) - len, "\dNo times yet - be the first!^n");
+
+	if (g_pbMs[id][t])
+	{
+		format_ms(g_pbMs[id][t], ts, charsmax(ts));
+		len += formatex(menu[len], charsmax(menu) - len, "^n\dYour best: \w%s^n", ts);
+	}
+	len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \wBack");
+	show_menu(id, MENU_KEY_0, menu, -1, "TJ Top");
+}
+
+public mh_Top(id, key)
+{
+	new t = g_selTrick[id];
+	if (t >= 0 && t < g_trickCount && g_trickActive[t])
+		show_trick(id, t);
+	else
+		show_main(id);
+	return PLUGIN_HANDLED;
+}
+
+show_delete(id, t)
+{
+	new menu[256];
+	formatex(menu, charsmax(menu), "\yDelete \r%s\y?^n\dTimes are kept in the database.^n^n\r1. \wYes, delete it^n\r0. \wNo", g_trickName[t]);
+	show_menu(id, MENU_KEY_1 | MENU_KEY_0, menu, -1, "TJ Delete");
+}
+
+public mh_Delete(id, key)
+{
+	new t = g_selTrick[id];
+	if (key != 0 || !is_tadmin(id) || t < 0 || t >= g_trickCount || !g_trickActive[t])
+	{
+		if (t >= 0 && t < g_trickCount && g_trickActive[t])
+			show_trick(id, t);
+		else
+			show_tiers(id);
+		return PLUGIN_HANDLED;
+	}
+
+	new query[128];
+	formatex(query, charsmax(query), "UPDATE tj_tricks SET deleted=1 WHERE id=%d", g_trickDbId[t]);
+	sql_exec(query);
+
+	g_trickActive[t] = false;
+	for (new i = 1; i <= 32; i++)
+	{
+		if (g_selTrick[i] == t) g_selTrick[i] = -1;
+		if (g_viewTrick[i] == t) g_viewTrick[i] = -1;
+	}
+
+	new name[32];
+	get_user_name(id, name, charsmax(name));
+	client_print_color(0, id, "^4[TJ]^1 TAdmin ^3%s^1 deleted trick ^4%s^1.", name, g_trickName[t]);
+	log_amx("[TJ] %s <%s> deleted trick %s (id %d)", name, g_steam[id], g_trickName[t], g_trickDbId[t]);
+	show_tiers(id);
+	return PLUGIN_HANDLED;
+}
+
+show_pick_tier(id)
+{
+	new menu[512], len;
+	if (g_pickMode[id] == 0)
+		len = formatex(menu, charsmax(menu), "\yTier for \w%s^n^n", g_pendingName[id]);
+	else
+		len = formatex(menu, charsmax(menu), "\yNew tier for \w%s^n^n", g_trickName[g_selTrick[id]]);
+
+	for (new tier = 1; tier <= MAX_TIERS; tier++)
+		len += formatex(menu[len], charsmax(menu) - len, "\r%d. \wTier %d^n", tier, tier);
+	len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \wCancel");
+	show_menu(id, 1023, menu, -1, "TJ Pick");
+}
+
+public mh_PickTier(id, key)
+{
+	if (!is_tadmin(id))
+		return PLUGIN_HANDLED;
+
+	if (key == 9)
+	{
+		if (g_pickMode[id] == 1 && g_selTrick[id] >= 0)
+			show_trick(id, g_selTrick[id]);
+		else
+			show_admin(id);
+		return PLUGIN_HANDLED;
+	}
+
+	new tier = key + 1;
+	if (g_pickMode[id] == 0)
+	{
+		g_editing[id] = true;
+		copy(g_editName[id], charsmax(g_editName[]), g_pendingName[id]);
+		g_editTier[id] = tier;
+		g_editLen[id] = 0;
+		client_print_color(id, print_team_default, "^4[TJ]^1 Creating ^4%s^1 (Tier %d). Stand on the first trigger and press ^4Add Trigger^1.", g_editName[id], tier);
+		show_admin(id);
+	}
+	else
+	{
+		new t = g_selTrick[id];
+		if (t < 0 || t >= g_trickCount || !g_trickActive[t])
+		{
+			show_tiers(id);
+			return PLUGIN_HANDLED;
+		}
+		new query[128];
+		formatex(query, charsmax(query), "UPDATE tj_tricks SET tier=%d WHERE id=%d", tier, g_trickDbId[t]);
+		if (sql_exec(query))
+		{
+			g_trickTier[t] = tier;
+			client_print_color(id, print_team_default, "^4[TJ]^1 ^4%s^1 moved to Tier %d.", g_trickName[t], tier);
+		}
+		show_trick(id, t);
+	}
+	return PLUGIN_HANDLED;
+}
+
+// =====================================================================
+// TAdmin - trick creator
+// =====================================================================
+show_admin(id)
+{
+	new menu[1024], len, names[256];
+	len = formatex(menu, charsmax(menu), "\yTAdmin - Trick creator^n");
+	if (g_editing[id])
+	{
+		route_names(g_editRoute[id], g_editLen[id], names, charsmax(names));
+		len += formatex(menu[len], charsmax(menu) - len, "\dCreating: \w%s \d(Tier %d)^n\w%s^n^n", g_editName[id], g_editTier[id], g_editLen[id] ? names : "-");
+	}
+	else
+		len += formatex(menu[len], charsmax(menu) - len, "\dNot creating a trick^n^n");
+
+	new keys = MENU_KEY_0 | MENU_KEY_6;
+	if (!g_editing[id])
+	{
+		len += formatex(menu[len], charsmax(menu) - len, "\r1. \wNew trick^n");
+		len += formatex(menu[len], charsmax(menu) - len, "\d2. Add Trigger^n3. Finish trick^n4. Undo last trigger^n5. Cancel trick^n");
+		keys |= MENU_KEY_1;
+	}
+	else
+	{
+		len += formatex(menu[len], charsmax(menu) - len, "\d1. New trick^n");
+		len += formatex(menu[len], charsmax(menu) - len, "\r2. \wAdd Trigger \d(the one you stand on)^n");
+		if (g_editLen[id] >= 1)
+			len += formatex(menu[len], charsmax(menu) - len, "\r3. \wFinish trick \y(on this trigger)^n\r4. \wUndo last trigger^n");
+		else
+			len += formatex(menu[len], charsmax(menu) - len, "\d3. Finish trick^n4. Undo last trigger^n");
+		len += formatex(menu[len], charsmax(menu) - len, "\r5. \wCancel trick^n");
+		keys |= MENU_KEY_2 | MENU_KEY_5;
+		if (g_editLen[id] >= 1)
+			keys |= MENU_KEY_3 | MENU_KEY_4;
+	}
+	len += formatex(menu[len], charsmax(menu) - len, "^n\r6. \wEdit triggers^n");
+	len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \wBack");
+	show_menu(id, keys, menu, -1, "TJ Admin");
+}
+
+public mh_Admin(id, key)
+{
+	if (!is_tadmin(id))
+		return PLUGIN_HANDLED;
+
+	switch (key)
+	{
+		case 0:
+		{
+			client_cmd(id, "messagemode tj_trickname");
+			client_print_color(id, print_team_default, "^4[TJ]^1 Type the trick name and press Enter.");
+			return PLUGIN_HANDLED;
+		}
+		case 1: admin_add_trigger(id);
+		case 2: { admin_finish(id); return PLUGIN_HANDLED; }
+		case 3:
+		{
+			if (g_editLen[id] > 0)
+			{
+				g_editLen[id]--;
+				client_print_color(id, print_team_default, "^4[TJ]^1 Removed the last trigger.");
+			}
+		}
+		case 4:
+		{
+			g_editing[id] = false;
+			g_editLen[id] = 0;
+			client_print_color(id, print_team_default, "^4[TJ]^1 Trick creation cancelled.");
+		}
+		case 5: { show_trg_menu(id); return PLUGIN_HANDLED; }
+		case 9: { show_main(id); return PLUGIN_HANDLED; }
+	}
+	show_admin(id);
+	return PLUGIN_HANDLED;
+}
+
+bool:admin_append_current(id)
+{
+	if (!is_user_alive(id))
+		return false;
+	if (g_noclip[id])
+	{
+		client_print_color(id, print_team_red, "^4[TJ]^1 Turn ^3noclip off^1 and stand on the trigger.");
+		return false;
+	}
+	new t = g_cur[id];
+	if (!t)
+	{
+		client_print_color(id, print_team_red, "^4[TJ]^1 You are not on a trigger. Land on it first.");
+		return false;
+	}
+	if (g_editLen[id] && g_editRoute[id][g_editLen[id] - 1] == t)
+	{
+		client_print_color(id, print_team_red, "^4[TJ]^1 ^3%s^1 is already the last trigger of this trick.", g_trgName[t]);
+		return false;
+	}
+	if (g_editLen[id] >= MAX_ROUTE)
+	{
+		client_print_color(id, print_team_red, "^4[TJ]^1 Max %d triggers per trick.", MAX_ROUTE);
+		return false;
+	}
+
+	if (g_editLen[id] == 0)
+	{
+		new Float:o[3], Float:ang[3];
+		pev(id, pev_origin, o);
+		pev(id, pev_v_angle, ang);
+		g_editStart[id][0] = o[0];
+		g_editStart[id][1] = o[1];
+		g_editStart[id][2] = o[2] + 2.0;
+		g_editStart[id][3] = ang[1];
+	}
+	g_editRoute[id][g_editLen[id]++] = t;
+	return true;
+}
+
+admin_add_trigger(id)
+{
+	if (!g_editing[id])
+		return;
+	if (admin_append_current(id))
+	{
+		new t = g_editRoute[id][g_editLen[id] - 1];
+		if (g_editLen[id] == 1)
+			client_print_color(id, print_team_default, "^4[TJ]^1 Start: ^4%s^1. Players teleport here, facing where you look now.", g_trgName[t]);
+		else
+			client_print_color(id, print_team_default, "^4[TJ]^1 Added ^4%s^1 (#%d).", g_trgName[t], g_editLen[id]);
+	}
+}
+
+admin_finish(id)
+{
+	if (!g_editing[id] || g_editLen[id] < 1)
+	{
+		show_admin(id);
+		return;
+	}
+	if (!admin_append_current(id))
+	{
+		show_admin(id);
+		return;
+	}
+	if (g_trickCount >= MAX_TRICKS || g_db == Empty_Handle)
+	{
+		g_editLen[id]--;
+		client_print_color(id, print_team_red, "^4[TJ]^1 Can't save the trick (database missing or trick limit reached).");
+		show_admin(id);
+		return;
+	}
+
+	// same route already exists?
+	for (new t = 0; t < g_trickCount; t++)
+	{
+		if (!g_trickActive[t] || g_trickLen[t] != g_editLen[id])
+			continue;
+		new bool:same = true;
+		for (new k = 0; k < g_editLen[id]; k++)
+			if (g_trickRoute[t][k] != g_editRoute[id][k]) { same = false; break; }
+		if (same)
+		{
+			g_editLen[id]--;
+			client_print_color(id, print_team_red, "^4[TJ]^1 This route already exists: ^3%s", g_trickName[t]);
+			show_admin(id);
+			return;
+		}
+	}
+
+	new name[32], ename[72], etrick[72], route[256], names[1024], enames[1100];
+	get_user_name(id, name, charsmax(name));
+	sql_escape(name, ename, charsmax(ename));
+	sql_escape(g_editName[id], etrick, charsmax(etrick));
+	route_to_string(g_editRoute[id], g_editLen[id], route, charsmax(route));
+	route_names(g_editRoute[id], g_editLen[id], names, charsmax(names));
+	sql_escape(names, enames, charsmax(enames));
+
+	new Handle:q = SQL_PrepareQuery(g_db, "INSERT INTO tj_tricks (map, name, tier, route, route_names, start_x, start_y, start_z, start_yaw, creator_steamid, creator_name, created_at, deleted) VALUES ('%s', '%s', %d, '%s', '%s', %.2f, %.2f, %.2f, %.2f, '%s', '%s', %d, 0)",
+		g_map, etrick, g_editTier[id], route, enames, g_editStart[id][0], g_editStart[id][1], g_editStart[id][2], g_editStart[id][3], g_steam[id], ename, get_systime());
+	if (!SQL_Execute(q))
+	{
+		new err[256];
+		SQL_QueryError(q, err, charsmax(err));
+		log_amx("[TJ] Could not save trick: %s", err);
+		client_print_color(id, print_team_red, "^4[TJ]^1 Could not save the trick (see server log).");
+		SQL_FreeHandle(q);
+		g_editLen[id]--;
+		show_admin(id);
+		return;
+	}
+	new dbid = SQL_GetInsertId(q);
+	SQL_FreeHandle(q);
+
+	new t = g_trickCount++;
+	g_trickDbId[t] = dbid;
+	copy(g_trickName[t], charsmax(g_trickName[]), g_editName[id]);
+	g_trickTier[t] = g_editTier[id];
+	g_trickLen[t] = g_editLen[id];
+	for (new k = 0; k < g_editLen[id]; k++)
+		g_trickRoute[t][k] = g_editRoute[id][k];
+	for (new k = 0; k < 4; k++)
+		g_trickStart[t][k] = g_editStart[id][k];
+	for (new i = 1; i <= 32; i++)
+		g_pbMs[i][t] = 0;
+	g_trickActive[t] = true;
+
+	g_editing[id] = false;
+	g_editLen[id] = 0;
+	g_selTrick[id] = t;
+
+	client_print_color(0, id, "^4[TJ]^1 New trick ^4%s^1 (Tier %d) by ^3%s^1: %s", g_trickName[t], g_trickTier[t], name, names);
+	log_amx("[TJ] %s <%s> created trick %s (tier %d, route %s, id %d)", name, g_steam[id], g_trickName[t], g_trickTier[t], names, dbid);
+	show_admin(id);
+}
+
+// =====================================================================
+// TAdmin - trigger editor
+// =====================================================================
+show_trg_menu(id)
+{
+	new menu[1024], len;
+	new t = g_cur[id];
+	len = formatex(menu, charsmax(menu), "\yEdit triggers^n");
+	if (t)
+		len += formatex(menu[len], charsmax(menu) - len, "\dStanding on: \w%s \d(%s, id %d)^n", g_trgName[t], g_kindNames[g_trgKind[t]], t);
+	else
+		len += formatex(menu[len], charsmax(menu) - len, "\dStanding on: \w-^n");
+	if (g_markTrg[id] && g_trgUsed[g_markTrg[id]])
+		len += formatex(menu[len], charsmax(menu) - len, "\dMarked: \y%s^n", g_trgName[g_markTrg[id]]);
+	len += formatex(menu[len], charsmax(menu) - len, "^n");
+
+	new keys = MENU_KEY_4 | MENU_KEY_5 | MENU_KEY_7 | MENU_KEY_0;
+	if (t)
+	{
+		len += formatex(menu[len], charsmax(menu) - len, "\r1. \wRename this trigger^n\r2. \wMark this trigger^n");
+		keys |= MENU_KEY_1 | MENU_KEY_2;
+		if (g_markTrg[id] && g_markTrg[id] != t && g_trgUsed[g_markTrg[id]])
+		{
+			len += formatex(menu[len], charsmax(menu) - len, "\r3. \wMerge this into \y%s^n", g_trgName[g_markTrg[id]]);
+			keys |= MENU_KEY_3;
+		}
+		else
+			len += formatex(menu[len], charsmax(menu) - len, "\d3. Merge into marked trigger^n");
+	}
+	else
+		len += formatex(menu[len], charsmax(menu) - len, "\d1. Rename this trigger^n2. Mark this trigger^n3. Merge into marked trigger^n");
+
+	len += formatex(menu[len], charsmax(menu) - len, "\r4. \wBox corner 1 \d(where you are)^n");
+	len += formatex(menu[len], charsmax(menu) - len, "\r5. \wBox corner 2 -> new box trigger%s^n", g_hasCorner[id] ? "" : " \d(set corner 1 first)");
+	if (t)
+	{
+		len += formatex(menu[len], charsmax(menu) - len, "\r6. \wDelete this trigger^n");
+		keys |= MENU_KEY_6;
+	}
+	else
+		len += formatex(menu[len], charsmax(menu) - len, "\d6. Delete this trigger^n");
+	len += formatex(menu[len], charsmax(menu) - len, "\r7. \wShow triggers around me %s^n", g_showAll[id] ? "\y[ON]" : "\d[OFF]");
+	len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \wBack");
+	show_menu(id, keys, menu, -1, "TJ Trg");
+}
+
+public mh_Trg(id, key)
+{
+	if (!is_tadmin(id))
+		return PLUGIN_HANDLED;
+
+	new t = g_cur[id];
+	switch (key)
+	{
+		case 0:
+		{
+			if (t)
+			{
+				g_renameTrg[id] = t;
+				client_cmd(id, "messagemode tj_trgname");
+				client_print_color(id, print_team_default, "^4[TJ]^1 Type the new name for ^4%s^1 (no spaces) and press Enter.", g_trgName[t]);
+				return PLUGIN_HANDLED;
+			}
+		}
+		case 1:
+		{
+			if (t)
+			{
+				g_markTrg[id] = t;
+				client_print_color(id, print_team_default, "^4[TJ]^1 Marked ^4%s^1. Now stand on a trigger that belongs to it and press Merge.", g_trgName[t]);
+			}
+		}
+		case 2:
+		{
+			new into = g_markTrg[id];
+			if (t && into && into != t && g_trgUsed[into])
+				merge_triggers(id, t, into);
+		}
+		case 3:
+		{
+			pev(id, pev_origin, g_corner[id]);
+			g_hasCorner[id] = true;
+			client_print_color(id, print_team_default, "^4[TJ]^1 Corner 1 set. Go to the opposite corner and press Box corner 2.");
+		}
+		case 4:
+		{
+			if (g_hasCorner[id])
+				create_box(id);
+		}
+		case 5:
+		{
+			if (t)
+				delete_trigger(id, t);
+		}
+		case 6: g_showAll[id] = !g_showAll[id];
+		case 9: { show_admin(id); return PLUGIN_HANDLED; }
+	}
+	show_trg_menu(id);
+	return PLUGIN_HANDLED;
+}
+
+count_tricks_using(trg)
+{
+	new c;
+	for (new i = 0; i < g_trickCount; i++)
+	{
+		if (!g_trickActive[i])
+			continue;
+		for (new k = 0; k < g_trickLen[i]; k++)
+			if (g_trickRoute[i][k] == trg) { c++; break; }
+	}
+	return c;
+}
+
+resave_routes_with(trg)
+{
+	for (new i = 0; i < g_trickCount; i++)
+	{
+		if (!g_trickActive[i])
+			continue;
+		for (new k = 0; k < g_trickLen[i]; k++)
+		{
+			if (g_trickRoute[i][k] == trg)
+			{
+				save_trick_route(i);
+				break;
+			}
+		}
+	}
+}
+
+merge_triggers(id, from, into)
+{
+	for (new p = 0; p < g_polyCount; p++)
+		if (g_polyTrg[p] == from) g_polyTrg[p] = into;
+	for (new b = 0; b < g_boxCount; b++)
+		if (g_boxTrg[b] == from) g_boxTrg[b] = into;
+
+	// a ladder/box merged into a surface keeps its own detection type via the box list,
+	// so only the kind of "into" matters for its boxes; keep floor if mixing
+	g_trgUsed[from] = false;
+
+	// update tricks: replace, then collapse repeated triggers
+	for (new i = 0; i < g_trickCount; i++)
+	{
+		if (!g_trickActive[i])
+			continue;
+		new bool:changed = false;
+		new n = 0;
+		for (new k = 0; k < g_trickLen[i]; k++)
+		{
+			new r = g_trickRoute[i][k];
+			if (r == from) { r = into; changed = true; }
+			if (n && g_trickRoute[i][n - 1] == r)
+				continue;
+			g_trickRoute[i][n++] = r;
+		}
+		if (!changed)
+			continue;
+		g_trickLen[i] = n;
+		if (n < 2)
+		{
+			g_trickActive[i] = false;
+			new query[128];
+			formatex(query, charsmax(query), "UPDATE tj_tricks SET deleted=1 WHERE id=%d", g_trickDbId[i]);
+			sql_exec(query);
+			client_print_color(id, print_team_red, "^4[TJ]^1 Trick ^3%s^1 was removed (its route became one trigger).", g_trickName[i]);
+		}
+		else
+			save_trick_route(i);
+	}
+	for (new i = 1; i <= 32; i++)
+	{
+		clear_history(i);
+		g_lastPoly[i] = -1;
+	}
+
+	client_print_color(id, print_team_default, "^4[TJ]^1 Merged ^4%s^1 into ^4%s^1.", g_trgName[from], g_trgName[into]);
+	save_triggers();
+}
+
+delete_trigger(id, t)
+{
+	new used = count_tricks_using(t);
+	if (used)
+	{
+		client_print_color(id, print_team_red, "^4[TJ]^1 ^3%s^1 is used by %d trick(s). Delete those tricks first.", g_trgName[t], used);
+		return;
+	}
+	for (new p = 0; p < g_polyCount; p++)
+		if (g_polyTrg[p] == t) g_polyTrg[p] = 0;
+	for (new b = 0; b < g_boxCount; b++)
+		if (g_boxTrg[b] == t) g_boxTrg[b] = 0;
+	g_trgUsed[t] = false;
+	for (new i = 1; i <= 32; i++)
+	{
+		clear_history(i);
+		g_lastPoly[i] = -1;
+	}
+	client_print_color(id, print_team_default, "^4[TJ]^1 Deleted trigger ^4%s^1.", g_trgName[t]);
+	save_triggers();
+}
+
+create_box(id)
+{
+	if (g_boxCount >= MAX_BOX)
+	{
+		client_print_color(id, print_team_red, "^4[TJ]^1 Box limit reached.");
+		return;
+	}
+	new t = 0;
+	for (new i = 1; i < MAX_TRG; i++)
+	{
+		if (!g_trgUsed[i] && i > g_trgMax)
+		{
+			t = i;
+			break;
+		}
+	}
+	if (!t)
+	{
+		client_print_color(id, print_team_red, "^4[TJ]^1 Trigger limit reached.");
+		return;
+	}
+
+	new Float:o[3];
+	pev(id, pev_origin, o);
+	new b = g_boxCount++;
+	for (new k = 0; k < 3; k++)
+	{
+		new Float:half = (k == 2) ? 36.0 : 16.0;
+		g_boxMin[b][k] = floatmin(o[k], g_corner[id][k]) - half;
+		g_boxMax[b][k] = floatmax(o[k], g_corner[id][k]) + half;
+	}
+	g_boxTrg[b] = t;
+	g_trgUsed[t] = true;
+	g_trgKind[t] = KIND_BOX;
+	g_trgMax = t;
+
+	new n = 1;
+	do
+	{
+		formatex(g_trgName[t], charsmax(g_trgName[]), "box%d", n++);
+	}
+	while (trg_by_name(g_trgName[t]) != t);
+
+	g_hasCorner[id] = false;
+	save_triggers();
+	client_print_color(id, print_team_default, "^4[TJ]^1 Created box trigger ^4%s^1. Stand in it and use Rename to name it.", g_trgName[t]);
+}
+
+// =====================================================================
+// HUD + drawing
+// =====================================================================
+public task_Draw()
+{
+	new Float:dist = get_pcvar_float(cv_drawdist);
+	for (new id = 1; id <= 32; id++)
+	{
+		if (!is_user_connected(id))
+			continue;
+
+		// HUD: current trigger + trick being created
+		if (is_user_alive(id))
+		{
+			if (g_showName[id] || is_tadmin(id))
+			{
+				set_hudmessage(120, 200, 255, 0.02, 0.88, 0, 0.0, 0.6, 0.0, 0.0, -1);
+				if (g_noclip[id])
+					ShowSyncHudMsg(id, g_hudName, "Noclip - tricks don't count");
+				else if (g_cur[id])
+					ShowSyncHudMsg(id, g_hudName, "On: %s", g_trgName[g_cur[id]]);
+				else
+					ShowSyncHudMsg(id, g_hudName, " ");
+			}
+			if (g_editing[id])
+			{
+				new names[256];
+				route_names(g_editRoute[id], g_editLen[id], names, charsmax(names));
+				set_hudmessage(255, 200, 0, -1.0, 0.78, 0, 0.0, 0.6, 0.0, 0.0, -1);
+				ShowSyncHudMsg(id, g_hudInfo, "Creating: %s (Tier %d)^n%s", g_editName[id], g_editTier[id], g_editLen[id] ? names : "Stand on the first trigger -> Add Trigger");
+			}
+		}
+
+		new beams = 0;
+
+		// route of the selected trick
+		new v = g_viewTrick[id];
+		if (v >= 0 && v < g_trickCount && g_trickActive[v])
+		{
+			for (new k = 0; k < g_trickLen[v] && beams < 160; k++)
+			{
+				new r = 255, g = 200, b = 0;
+				if (k == 0) { r = 0; g = 255; b = 0; }
+				else if (k == g_trickLen[v] - 1) { r = 255; g = 0; b = 0; }
+				beams += draw_trigger(id, g_trickRoute[v][k], r, g, b, 0.0, 160 - beams);
+			}
+		}
+
+		// TAdmin: everything nearby
+		if (g_showAll[id] && is_tadmin(id) && beams < 200)
+		{
+			for (new t = 1; t <= g_trgMax && beams < 200; t++)
+			{
+				if (!g_trgUsed[t])
+					continue;
+				new r = 80, g = 160, b = 255;
+				if (g_trgKind[t] == KIND_SURF) { r = 255; g = 60; b = 120; }
+				else if (g_trgKind[t] == KIND_LADDER) { r = 255; g = 220; b = 0; }
+				else if (g_trgKind[t] == KIND_BOX) { r = 0; g = 255; b = 160; }
+				if (t == g_cur[id]) { r = 255; g = 255; b = 255; }
+				beams += draw_trigger(id, t, r, g, b, dist, 200 - beams);
+			}
+		}
+	}
+}
+
+// returns number of beams used
+draw_trigger(id, t, r, g, b, Float:maxdist, budget)
+{
+	new used = 0;
+	new Float:origin[3];
+	pev(id, pev_origin, origin);
+
+	for (new p = 0; p < g_polyCount && used < budget; p++)
+	{
+		if (g_polyTrg[p] != t)
+			continue;
+		if (maxdist > 0.0)
+		{
+			new Float:c[3];
+			for (new k = 0; k < 3; k++)
+				c[k] = (g_polyMin[p][k] + g_polyMax[p][k]) * 0.5;
+			if (get_distance_f(origin, c) > maxdist)
+				continue;
+		}
+		new first = g_polyFirst[p], nv = g_polyNum[p];
+		for (new i = 0; i < nv && used < budget; i++)
+		{
+			new a = first + i, bb = first + ((i + 1) % nv);
+			draw_line(id, g_vert[a][0], g_vert[a][1], g_vert[a][2] + 1.0, g_vert[bb][0], g_vert[bb][1], g_vert[bb][2] + 1.0, r, g, b);
+			used++;
+		}
+	}
+	for (new bx = 0; bx < g_boxCount && used + 12 <= budget; bx++)
+	{
+		if (g_boxTrg[bx] != t)
+			continue;
+		if (maxdist > 0.0)
+		{
+			new Float:c[3];
+			for (new k = 0; k < 3; k++)
+				c[k] = (g_boxMin[bx][k] + g_boxMax[bx][k]) * 0.5;
+			if (get_distance_f(origin, c) > maxdist)
+				continue;
+		}
+		draw_box(id, g_boxMin[bx], g_boxMax[bx], r, g, b);
+		used += 12;
+	}
+	return used;
+}
+
+draw_box(id, const Float:mn[3], const Float:mx[3], r, g, b)
+{
+	draw_line(id, mn[0], mn[1], mn[2], mx[0], mn[1], mn[2], r, g, b);
+	draw_line(id, mx[0], mn[1], mn[2], mx[0], mx[1], mn[2], r, g, b);
+	draw_line(id, mx[0], mx[1], mn[2], mn[0], mx[1], mn[2], r, g, b);
+	draw_line(id, mn[0], mx[1], mn[2], mn[0], mn[1], mn[2], r, g, b);
+	draw_line(id, mn[0], mn[1], mx[2], mx[0], mn[1], mx[2], r, g, b);
+	draw_line(id, mx[0], mn[1], mx[2], mx[0], mx[1], mx[2], r, g, b);
+	draw_line(id, mx[0], mx[1], mx[2], mn[0], mx[1], mx[2], r, g, b);
+	draw_line(id, mn[0], mx[1], mx[2], mn[0], mn[1], mx[2], r, g, b);
+	draw_line(id, mn[0], mn[1], mn[2], mn[0], mn[1], mx[2], r, g, b);
+	draw_line(id, mx[0], mn[1], mn[2], mx[0], mn[1], mx[2], r, g, b);
+	draw_line(id, mx[0], mx[1], mn[2], mx[0], mx[1], mx[2], r, g, b);
+	draw_line(id, mn[0], mx[1], mn[2], mn[0], mx[1], mx[2], r, g, b);
+}
+
+draw_line(id, Float:x1, Float:y1, Float:z1, Float:x2, Float:y2, Float:z2, r, g, b)
+{
+	message_begin(MSG_ONE_UNRELIABLE, SVC_TEMPENTITY, _, id);
+	write_byte(TE_BEAMPOINTS);
+	write_coord(floatround(x1));
+	write_coord(floatround(y1));
+	write_coord(floatround(z1));
+	write_coord(floatround(x2));
+	write_coord(floatround(y2));
+	write_coord(floatround(z2));
+	write_short(g_beam);
+	write_byte(0);
+	write_byte(0);
+	write_byte(6);      // life 0.6s (redrawn every 0.5s)
+	write_byte(6);      // width
+	write_byte(0);
+	write_byte(r);
+	write_byte(g);
+	write_byte(b);
+	write_byte(200);
+	write_byte(0);
+	message_end();
+}

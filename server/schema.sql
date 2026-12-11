@@ -294,3 +294,63 @@ CREATE TABLE IF NOT EXISTS kt_duel_changes (
   PRIMARY KEY (match_id, steamid),
   KEY idx_steam (steamid)
 ) DEFAULT CHARSET=utf8mb4;
+
+-- ---------------------------------------------------------------------------
+-- Trick Jump server (trickjump.amxx). Created by that plugin as well.
+-- A trick is a route of map triggers ("crate3 > roof4 > surf2"), in a tier 1-9.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS tj_tricks (
+  id              INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  map             VARCHAR(64)  NOT NULL DEFAULT '',
+  name            VARCHAR(64)  NOT NULL DEFAULT '',
+  tier            TINYINT      NOT NULL DEFAULT 1,
+  route           VARCHAR(255) NOT NULL DEFAULT '',
+  route_names     VARCHAR(1024) NOT NULL DEFAULT '',
+  start_x         FLOAT        NOT NULL DEFAULT 0,
+  start_y         FLOAT        NOT NULL DEFAULT 0,
+  start_z         FLOAT        NOT NULL DEFAULT 0,
+  start_yaw       FLOAT        NOT NULL DEFAULT 0,
+  creator_steamid VARCHAR(32)  NOT NULL DEFAULT '',
+  creator_name    VARCHAR(64)  NOT NULL DEFAULT '',
+  created_at      INT UNSIGNED NOT NULL DEFAULT 0,
+  deleted         TINYINT      NOT NULL DEFAULT 0,
+  KEY idx_map (map)
+) DEFAULT CHARSET=utf8mb4;
+
+-- Every finished run (all times are kept).
+CREATE TABLE IF NOT EXISTS tj_times (
+  id           INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  trick_id     INT UNSIGNED NOT NULL,
+  map          VARCHAR(64)  NOT NULL DEFAULT '',
+  steamid      VARCHAR(32)  NOT NULL,
+  name         VARCHAR(64)  NOT NULL DEFAULT '',
+  time_ms      INT UNSIGNED NOT NULL,
+  finished_at  INT UNSIGNED NOT NULL DEFAULT 0,
+  KEY idx_trick (trick_id, time_ms),
+  KEY idx_steam (steamid)
+) DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS tj_players (
+  steamid     VARCHAR(32)  NOT NULL PRIMARY KEY,
+  name        VARCHAR(64)  NOT NULL DEFAULT '',
+  first_seen  INT UNSIGNED NOT NULL DEFAULT 0,
+  last_seen   INT UNSIGNED NOT NULL DEFAULT 0
+) DEFAULT CHARSET=utf8mb4;
+
+-- One row: the Trick Jump server right now.
+CREATE TABLE IF NOT EXISTS tj_live (
+  id           TINYINT      NOT NULL PRIMARY KEY,
+  updated      INT UNSIGNED NOT NULL DEFAULT 0,
+  hostname     VARCHAR(64)  NOT NULL DEFAULT '',
+  map          VARCHAR(64)  NOT NULL DEFAULT '',
+  players      TINYINT      NOT NULL DEFAULT 0,
+  max_players  TINYINT      NOT NULL DEFAULT 0,
+  address      VARCHAR(64)  NOT NULL DEFAULT ''
+) DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS tj_live_players (
+  steamid  VARCHAR(32)  NOT NULL PRIMARY KEY,
+  name     VARCHAR(64)  NOT NULL DEFAULT '',
+  spot     VARCHAR(32)  NOT NULL DEFAULT '',
+  updated  INT UNSIGNED NOT NULL DEFAULT 0
+) DEFAULT CHARSET=utf8mb4;

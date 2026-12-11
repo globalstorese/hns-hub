@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('hns', {
   ranked: (side) => ipcRenderer.invoke('data:ranked', side),
   live: () => ipcRenderer.invoke('data:live'),
   duel: () => ipcRenderer.invoke('data:duel'),
+  tj: () => ipcRenderer.invoke('data:tj'),
+  tjTrick: (id) => ipcRenderer.invoke('data:tjTrick', id),
   queryServer: () => ipcRenderer.invoke('server:query'),
   serverAddress: () => ipcRenderer.invoke('server:address'),
   dataSource: () => ipcRenderer.invoke('data:source'),

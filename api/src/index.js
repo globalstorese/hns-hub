@@ -4,6 +4,7 @@ import { connect, ensureSchema, HttpError } from './db.js';
 import * as pub from './public.js';
 import * as adm from './admin.js';
 import { processPending } from './ratings.js';
+import * as tj from './tj.js';
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -49,6 +50,8 @@ async function route(request, env, db) {
   if (method === 'GET' && a === 'ranked' && !b) return pub.ranked(db, url.searchParams.get('side'));
   if (method === 'GET' && a === 'duel' && !b) return pub.duel(db);
   if (method === 'GET' && a === 'live' && !b) return pub.liveMix(db);
+  if (method === 'GET' && a === 'tj' && !b) return tj.overview(db);
+  if (method === 'GET' && a === 'tj' && b === 'tricks' && c) return tj.trick(db, decodeURIComponent(c));
 
   // Setup + login
   if (a === 'setup' && method === 'GET') return adm.setupStatus(db, env);

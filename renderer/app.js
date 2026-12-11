@@ -196,7 +196,7 @@ async function screenGames() {
   view.innerHTML = `
     <div class="page-head"><div class="titles"><h1>Choose a game</h1><div class="sub">KAYTOS runs mixes, stats and ranked on more than one game. Pick where you want to go.</div></div></div>
     <section class="games" aria-label="Games">
-      ${card(GAMES.cs16, `Hide'n'Seek mixes, 5v5 and 1v1 ranked, live mix view.<br><span class="muted">${online}</span>`, '<span class="pill on"><span class="dot"></span>Live</span>')}
+      ${card(GAMES.cs16, `Hide'n'Seek mixes, 5v5 and 1v1 ranked, live mix view and Trick Jump.<br><span class="muted">${online}</span>`, '<span class="pill on"><span class="dot"></span>Live</span>')}
       ${card(GAMES.csgo, 'The KAYTOS CS:GO server is on its way. Matches, players, ranked and live mixes will work the same as on CS 1.6.', '<span class="pill soon">Coming soon</span>')}
     </section>`;
 }
@@ -207,6 +207,7 @@ const SOON_PAGES = {
   players: ['Players', 'Profiles, win rates and stats for every CS:GO player.'],
   ranked: ['5v5 Ranked', 'T Elo and CT Elo from CS:GO 5v5 mixes.'],
   duel: ['1v1 Ranked', 'A 1v1 leaderboard from CS:GO 1v1 wins and losses.'],
+  tj: ['Trick Jump', 'Tricks by tier, records and top 10s from a CS:GO Trick Jump server.'],
   admin: ['Admin', 'Server control for the CS:GO server.']
 };
 function screenComingSoon(page) {
@@ -894,6 +895,232 @@ function duelResultCard(match, rk) {
     </section>`;
 }
 
+// ---------------------------------------------------------------------------
+// Trick Jump: every trick on the Trick Jump server sorted into tiers 1-9,
+// records, top 10 per trick, who completed it, and the live server.
+// ---------------------------------------------------------------------------
+
+const TJ_TIER_COLORS = ['#5fe39b', '#7ddc6a', '#b9d95a', '#ffd166', '#ffb35c', '#ff8f5a', '#ff6b7a', '#f8308a', '#b06bff'];
+const tjColor = (tier) => TJ_TIER_COLORS[Math.min(9, Math.max(1, tier)) - 1];
+function tjTier(tier, big) {
+  return `<span class="tj-tier${big ? ' big' : ''}" style="--tc:${tjColor(tier)}">Tier ${esc(tier)}</span>`;
+}
+// 3.214s, or 1:02.345 for a minute or more.
+function tjTime(ms) {
+  const n = Math.max(0, Math.round(Number(ms) || 0));
+  const s = Math.floor(n / 1000);
+  const frac = String(n % 1000).padStart(3, '0');
+  return s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}.${frac}` : `${s}.${frac}s`;
+}
+function tjRoute(route, full) {
+  const list = route || [];
+  if (!list.length) return '<span class="muted">–</span>';
+  const max = full ? list.length : 4;
+  const shown = list.slice(0, max).map((r, i) => `<span class="tj-step${i === 0 ? ' start' : i === list.length - 1 ? ' end' : ''}">${esc(r)}</span>`);
+  if (list.length > max) shown.push(`<span class="tj-more">+${list.length - max}</span>`);
+  return `<span class="tj-route">${shown.join('<i aria-hidden="true">›</i>')}</span>`;
+}
+const placeCls = (rank) => (rank <= 3 ? ' top' + rank : '');
+
+function tjLiveCard(l) {
+  if (!l) {
+    return `
+      <section class="card live tj-live" aria-label="Trick Jump server">
+        <div class="left">
+          <div class="status-line"><span class="dot grey"></span><span class="sub">Trick Jump server not reporting</span></div>
+          <div class="sub">It shows up here as soon as the server is running with the Trick Jump plugin.</div>
+        </div>
+      </section>`;
+  }
+  const chips = l.online.map((p) => `
+    <a class="chip tj-chip" href="#/player/${encodeURIComponent(p.id)}">${avatar(p.name, 'sm', p.avatar)}<span>${esc(p.name)}</span>${p.spot ? `<span class="tj-spot">${esc(p.spot)}</span>` : ''}</a>`).join('');
+  return `
+    <section class="card live tj-live" aria-label="Trick Jump server">
+      <div class="left">
+        <div class="status-line"><span class="dot"></span><span class="ok">Online</span><span class="sub">· ${esc(l.hostname)}</span></div>
+        <div class="score"><div class="team"><span class="label sub">Players</span><span class="num">${esc(l.players)} / ${esc(l.maxPlayers)}</span></div></div>
+        <div class="sub">Map <span style="color:var(--text)">${esc(l.map)}</span>${l.address ? ` · <span class="num">${esc(l.address)}</span>` : ''}</div>
+      </div>
+      <div class="right">
+        <div class="overline">On the server now</div>
+        <div class="chips">${chips || '<span class="sub">Nobody right now.</span>'}</div>
+      </div>
+    </section>`;
+}
+
+async function screenTj(tierArg) {
+  const d = await hns.tj();
+  const tier = Number(tierArg) >= 1 && Number(tierArg) <= 9 ? Number(tierArg) : 0;
+  const count = (t) => d.tricks.filter((x) => x.tier === t).length;
+  const tabs = `
+    <nav class="seg tj-tabs" role="tablist" aria-label="Tier">
+      <a role="tab" href="#/tj" class="${tier ? '' : 'on'}" aria-selected="${!tier}">All <span class="tj-count">${d.tricks.length}</span></a>
+      ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((t) => `<a role="tab" href="#/tj/${t}" class="${tier === t ? 'on' : ''}${count(t) ? '' : ' none'}" aria-selected="${tier === t}" style="--tc:${tjColor(t)}"><i></i>${t} <span class="tj-count">${count(t)}</span></a>`).join('')}
+    </nav>`;
+
+  const trickRow = (t) => `
+    <a class="row tj-row" href="#/trick/${encodeURIComponent(t.id)}">
+      <span class="tj-name"><span class="ellipsis" style="font-weight:600">${esc(t.name)}</span>${tjRoute(t.route)}</span>
+      <span class="right num">${esc(t.players)}<span class="muted"> ${t.players === 1 ? 'player' : 'players'}</span></span>
+      <span class="tj-rec">${t.record
+        ? `<span class="who-inline">${avatar(t.record.name, 'sm', t.record.avatar)}<span class="ellipsis">${esc(t.record.name)}</span></span><span class="tj-time">${esc(tjTime(t.record.timeMs))}</span>`
+        : '<span class="muted">Not done yet</span>'}</span>
+    </a>`;
+
+  const tiers = (tier ? [tier] : [1, 2, 3, 4, 5, 6, 7, 8, 9]).map((t) => {
+    const list = d.tricks.filter((x) => x.tier === t);
+    if (!list.length && !tier) return '';
+    return `
+      <section class="card list tj-group" aria-label="Tier ${t}" style="--tc:${tjColor(t)}">
+        <div class="card-head"><h2>${tjTier(t, true)}</h2><span class="small">${list.length} ${list.length === 1 ? 'trick' : 'tricks'}</span></div>
+        <div class="row tj-row head"><span>Trick · route</span><span class="right">Completed</span><span class="right">Record</span></div>
+        ${list.map(trickRow).join('') || '<div class="empty">No tricks in this tier yet.</div>'}
+      </section>`;
+  }).join('');
+
+  const leaders = d.leaders.map((l) => `
+    <a class="row tj-lead${placeCls(l.rank)}" href="#/player/${encodeURIComponent(l.id)}">
+      <span class="rank-no">${esc(l.rank)}</span>
+      <span class="who who-inline">${avatar(l.name, 'sm', l.avatar)}<span class="ellipsis" style="font-weight:500">${esc(l.name)}</span></span>
+      <span class="right muted num">${esc(l.completed)}/${esc(d.totals.tricks)}</span>
+      <span class="right num" style="font-weight:700">${esc(l.points)}</span>
+    </a>`).join('');
+
+  const recent = d.recent.map((r) => `
+    <a class="row tj-recent" href="#/trick/${encodeURIComponent(r.trickId)}">
+      <span style="display:flex;flex-direction:column;min-width:0">
+        <span class="ellipsis"><b style="font-weight:600">${esc(r.name)}</b> <span class="muted">did</span> ${esc(r.trick)}</span>
+        <span class="muted" style="font-size:12px">${tjTier(r.tier)} ${esc(when(r.date))}</span>
+      </span>
+      <span class="right"><span class="tj-time">${esc(tjTime(r.timeMs))}</span>${r.record ? '<span class="tj-recflag">Record</span>' : ''}</span>
+    </a>`).join('');
+
+  const l = d.live;
+  view.innerHTML = `
+    <div class="page-head">
+      <div class="titles"><h1>Trick Jump</h1>
+        <div class="sub">${esc(d.maps.join(', ') || 'No tricks yet')} · ${esc(d.totals.tricks)} tricks · ${esc(d.totals.runs)} runs by ${esc(d.totals.players)} players${d.sample ? ' &nbsp;<span class="pill sample">Sample data</span>' : ''}</div>
+      </div>
+      ${l && l.address ? `<a class="btn primary" href="#" data-join="${esc(l.address)}">Join Trick Jump</a>` : ''}
+    </div>
+    ${tjLiveCard(l)}
+    ${tabs}
+    <div class="cols">
+      <div class="wide" style="display:flex;flex-direction:column;gap:24px;min-width:0">
+        ${tiers || '<section class="card list"><div class="empty">No tricks yet. TAdmins create them in game with /tadmin.</div></section>'}
+      </div>
+      <div class="narrow" style="display:flex;flex-direction:column;gap:24px;min-width:0">
+        <section class="card list" aria-label="Most tricks">
+          <div class="card-head"><h2>Leaderboard</h2><span class="small">Done · points</span></div>
+          ${leaders || '<div class="empty">Nobody has finished a trick yet.</div>'}
+          <div class="tj-note">Points = the tier of every trick you have completed, added up.</div>
+        </section>
+        <section class="card list" aria-label="Latest runs">
+          <div class="card-head"><h2>Latest runs</h2></div>
+          ${recent || '<div class="empty">No runs yet.</div>'}
+        </section>
+      </div>
+    </div>`;
+}
+
+async function screenTrick(id) {
+  const t = await hns.tjTrick(id);
+  if (!t) {
+    view.innerHTML = `<a class="back" href="#/tj">${ICON_BACK}Trick Jump</a><div class="empty">This trick could not be found.</div>`;
+    return;
+  }
+  const rec = t.top[0];
+  const tiles = [
+    ['Record', rec ? tjTime(rec.timeMs) : '–', rec ? 'by ' + rec.name : 'Nobody yet'],
+    ['Completed by', t.players, t.players === 1 ? 'player' : 'players'],
+    ['Runs', t.runs, 'all finishes'],
+    ['Triggers', t.route.length, 'in this route']
+  ].map(([k, v, n]) => `<div class="card tile"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span><span class="n ellipsis">${esc(n)}</span></div>`).join('');
+
+  const top = t.top.map((r) => `
+    <a class="row tj-top${placeCls(r.rank)}" href="#/player/${encodeURIComponent(r.id)}">
+      <span class="rank-no">${esc(r.rank)}</span>
+      <span class="who">${avatar(r.name, false, r.avatar)}<span class="names"><span class="ellipsis" style="font-weight:600">${esc(r.name)}</span><span class="steam">${esc(r.runs)} ${r.runs === 1 ? 'run' : 'runs'}</span></span></span>
+      <span class="right tj-time big">${esc(tjTime(r.timeMs))}</span>
+      <span class="right muted">${r.rank > 1 && rec ? '+' + esc(tjTime(r.timeMs - rec.timeMs)) : ''}</span>
+      <span class="right muted" style="font-size:13px">${esc(when(r.date))}</span>
+    </a>`).join('');
+
+  const done = t.completedBy.map((p) => `
+    <a class="row tj-done" href="#/player/${encodeURIComponent(p.id)}">
+      <span class="who who-inline">${avatar(p.name, 'sm', p.avatar)}<span class="ellipsis" style="font-weight:500">${esc(p.name)}</span></span>
+      <span class="right num">#${esc(p.rank)}</span>
+      <span class="right tj-time">${esc(tjTime(p.best))}</span>
+      <span class="right muted num">${esc(p.runs)}</span>
+      <span class="right muted" style="font-size:13px">${esc(when(p.first))}</span>
+    </a>`).join('');
+
+  const recent = t.recent.map((r) => `
+    <a class="row tj-run" href="#/player/${encodeURIComponent(r.id)}">
+      <span class="who who-inline">${avatar(r.name, 'sm', r.avatar)}<span class="ellipsis">${esc(r.name)}</span></span>
+      <span class="right tj-time">${esc(tjTime(r.timeMs))}</span>
+      <span class="right muted" style="font-size:13px">${esc(when(r.date))}</span>
+    </a>`).join('');
+
+  const steps = t.route.map((r, i) => `
+    <li class="tj-node${i === 0 ? ' start' : i === t.route.length - 1 ? ' end' : ''}">
+      <span class="tj-node-no">${i === 0 ? 'Start' : i === t.route.length - 1 ? 'Finish' : i}</span>
+      <span class="tj-node-name">${esc(r)}</span>
+    </li>`).join('');
+
+  view.innerHTML = `
+    <a class="back" href="#/tj/${esc(t.tier)}">${ICON_BACK}Trick Jump · Tier ${esc(t.tier)}</a>
+    <section class="tj-head" style="--tc:${tjColor(t.tier)}">
+      <div class="titles">
+        <div class="name-line">${tjTier(t.tier, true)}<h1>${esc(t.name)}</h1></div>
+        <div class="sub">${esc(t.map)}${t.creator ? ' · made by ' + esc(t.creator) : ''}${t.created ? ' · ' + esc(dayFmt.format(new Date(t.created))) : ''}</div>
+      </div>
+    </section>
+    <section class="card tj-path" aria-label="Route">
+      <div class="overline">Route · touch every trigger in this order</div>
+      <ol class="tj-nodes">${steps}</ol>
+    </section>
+    <section class="tiles" aria-label="Stats">${tiles}</section>
+    <div class="cols">
+      <section class="card list wide" aria-label="Top 10">
+        <div class="card-head"><h2>Top 10</h2><span class="small">Best run per player</span></div>
+        ${top || '<div class="empty">Nobody has done this trick yet. Be the first!</div>'}
+      </section>
+      <section class="card list narrow" aria-label="Latest runs">
+        <div class="card-head"><h2>Latest runs</h2></div>
+        ${recent || '<div class="empty">No runs yet.</div>'}
+      </section>
+    </div>
+    <section class="card list" aria-label="Completed by">
+      <div class="card-head"><h2>Completed by</h2><span class="small">${esc(t.players)} ${t.players === 1 ? 'player' : 'players'}, in the order they first did it</span></div>
+      <div class="row tj-done head"><span>Player</span><span class="right">Rank</span><span class="right">Best</span><span class="right">Runs</span><span class="right">First done</span></div>
+      ${done || '<div class="empty">Nobody yet.</div>'}
+    </section>`;
+}
+
+// Trick Jump part of a player profile.
+function tjProfileCard(tj) {
+  if (!tj) return '';
+  const rows = tj.tricks.slice(0, 12).map((r) => `
+    <a class="row tj-ptrick" href="#/trick/${encodeURIComponent(r.trickId)}">
+      <span style="display:flex;align-items:center;gap:10px;min-width:0">${tjTier(r.tier)}<span class="ellipsis" style="font-weight:500">${esc(r.name)}</span></span>
+      <span class="right num${r.rank === 1 ? ' tj-first' : ''}">#${esc(r.rank)}</span>
+      <span class="right tj-time">${esc(tjTime(r.best))}</span>
+      <span class="right muted num">${esc(r.runs)}</span>
+    </a>`).join('');
+  return `
+    <section class="card list" aria-label="Trick Jump">
+      <div class="card-head"><h2>Trick Jump</h2><a class="small" href="#/tj">All tricks</a></div>
+      <div class="tj-psum">
+        <div><span class="k">Completed</span><span class="v">${esc(tj.completed)}<span class="muted">/${esc(tj.total)}</span></span></div>
+        <div><span class="k">Points</span><span class="v">${esc(tj.points)}</span></div>
+        <div><span class="k">Records</span><span class="v">${esc(tj.records)}</span></div>
+      </div>
+      <div class="row tj-ptrick head"><span>Trick</span><span class="right">Rank</span><span class="right">Best</span><span class="right">Runs</span></div>
+      ${rows}
+    </section>`;
+}
+
 async function screenPlayers() {
   view.innerHTML = `
     <div class="page-head"><div class="titles"><h1>Players</h1><div class="sub">Everyone who has joined the server shows up here automatically.</div></div></div>
@@ -1041,7 +1268,8 @@ async function screenPlayer(id) {
     <section class="card list" aria-label="1v1 results">
       <div class="card-head"><h2>1v1 results</h2><a class="small" href="#/duel">1v1 leaderboard</a></div>
       ${duelHistory}
-    </section>` : ''}`;
+    </section>` : ''}
+    ${tjProfileCard(p.tj)}`;
 }
 
 async function screenSettings() {
@@ -1230,7 +1458,7 @@ async function loadPage(quiet) {
   stopLiveMix();
   const hash = location.hash || '#/home';
   const [, page, arg] = hash.split('/');
-  const navKey = page === 'match' ? 'matches' : page === 'player' ? 'players' : page === 'login' ? 'admin' : page;
+  const navKey = page === 'match' ? 'matches' : page === 'player' ? 'players' : page === 'login' ? 'admin' : page === 'trick' ? 'tj' : page;
   document.querySelectorAll('[data-nav]').forEach((a) => {
     a.classList.toggle('active', a.dataset.nav === navKey);
     if (a.dataset.nav === navKey) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
@@ -1238,7 +1466,7 @@ async function loadPage(quiet) {
 
   if (!quiet) view.innerHTML = '<div class="loading">Loading…</div>';
   try {
-    const soonKey = page === 'match' ? 'matches' : page === 'player' ? 'players' : page === 'login' ? 'admin' : (SOON_PAGES[page] ? page : 'home');
+    const soonKey = page === 'match' ? 'matches' : page === 'player' ? 'players' : page === 'login' ? 'admin' : page === 'trick' ? 'tj' : (SOON_PAGES[page] ? page : 'home');
     if (page === 'games') await screenGames();
     else if (GAMES[game].soon && page !== 'settings') screenComingSoon(soonKey);
     else switch (page) {
@@ -1247,6 +1475,8 @@ async function loadPage(quiet) {
       case 'players': await screenPlayers(); break;
       case 'ranked': await screenRanked(arg === 'ct' ? 'ct' : 't'); break;
       case 'duel': await screenDuel(); break;
+      case 'tj': await screenTj(arg); break;
+      case 'trick': await screenTrick(decodeURIComponent(arg || '')); break;
       case 'player': await screenPlayer(decodeURIComponent(arg || '')); break;
       case 'settings': await screenSettings(); break;
       case 'login': await screenLogin(); break;
@@ -1304,7 +1534,8 @@ window.addEventListener('hashchange', route);
     try {
       if (lm.poll) return; // the live mix view refreshes itself
       if (GAMES[game].soon || (location.hash || '').startsWith('#/games')) return;
-      if ((location.hash || '#/home').startsWith('#/home')) {
+      const h = location.hash || '#/home';
+      if (h.startsWith('#/home') || h.startsWith('#/tj')) {
         // Light refresh of the home card without losing scroll position.
         const y = window.scrollY;
         await route(true);

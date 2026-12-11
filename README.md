@@ -1,7 +1,9 @@
 # KAYTOS
 
 Desktop client for an HnsMatchSystem (CS 1.6 Hide'n'Seek) server: live player
-count, match history with round-by-round stats, player search and profiles.
+count, match history with round-by-round stats, player search and profiles,
+plus the Trick Jump server: tricks by tier, records, top 10 per trick and who
+completed what.
 
 ## Run from source
     npm install
@@ -19,5 +21,9 @@ count, match history with round-by-round stats, player search and profiles.
 - `src/data/sample.js` - sample data; the real database source will provide the
   same five functions (home, matches, match, players, player)
 - `renderer/` - screens (index.html, styles.css, app.js) and bundled fonts
+- `api/` - the KAYTOS service (Cloudflare Worker); `api/src/tj.js` is Trick Jump
+- `server/` - game server plugins; `server/trickjump/` is the Trick Jump plugin,
+  its settings and the trigger file for hns_floppytown (`tools/` makes trigger
+  files from any map .bsp)
 
 Fonts: Inter and Space Grotesk, SIL Open Font License (see renderer/fonts).

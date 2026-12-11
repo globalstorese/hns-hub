@@ -506,13 +506,142 @@ function playersList(query) {
     .map(({ recent, ...rest }) => rest);
 }
 
+// --------------------------------------------------------------------------
+// Trick Jump (sample): tricks by tier on hns_floppytown with runs, records
+// and a top 10, so the Trick Jump page can be seen without the server.
+// --------------------------------------------------------------------------
+
+const TJ_TRICKS = [
+  ['Window Gap', 1, ['ground', 'crate7', 'roof4']],
+  ['Crate Hop', 1, ['crate2', 'crate10', 'crate16']],
+  ['Hedge Surf', 2, ['ground', 'surf2', 'hedge2']],
+  ['Dumpster Dive', 2, ['dumpster2', 'roof1', 'ground']],
+  ['Roof Run', 3, ['roof4', 'roof12', 'roof15']],
+  ['Ladder Boost', 3, ['ladder10', 'roof4', 'ladder12']],
+  ['Tower Drop', 4, ['roof21', 'roof9', 'roof17']],
+  ['Long Surf', 5, ['roof15', 'surf5', 'surf8', 'roof17']],
+  ['Rooftop Chain', 6, ['roof18', 'roof22', 'roof16', 'roof11']],
+  ['Skybridge', 8, ['roof23', 'wood5', 'roof13', 'roof20']]
+];
+
+let tjCache = null;
+function tjBuild() {
+  if (tjCache) return tjCache;
+  const t0 = Date.UTC(2026, 11, 6, 18, 0, 0) / 1000;
+  const runs = [];
+  TJ_TRICKS.forEach(([name, tier], i) => {
+    const base = 700 + tier * 420;
+    const who = players.filter(() => rnd() < (tier > 6 ? 0.25 : 0.6));
+    for (const p of who) {
+      const n = 1 + Math.floor(rnd() * 5);
+      for (let k = 0; k < n; k++) {
+        runs.push({ trick: i + 1, id: p.id, name: p.name, ms: Math.round(base * (0.85 + rnd() * 0.7) / p.skill), at: t0 + Math.floor(rnd() * 4 * 86400) });
+      }
+    }
+  });
+  runs.sort((a, b) => a.at - b.at);
+  tjCache = { runs, t0 };
+  return tjCache;
+}
+
+const isoS = (t) => new Date(t * 1000).toISOString();
+function tjBestByPlayer(trickNo) {
+  const best = new Map();
+  for (const r of tjBuild().runs) {
+    if (r.trick !== trickNo) continue;
+    const b = best.get(r.id) || { id: r.id, name: r.name, best: Infinity, bestAt: 0, runs: 0, first: r.at, last: r.at };
+    b.runs++;
+    b.last = r.at;
+    if (r.ms < b.best) { b.best = r.ms; b.bestAt = r.at; }
+    best.set(r.id, b);
+  }
+  return [...best.values()].sort((a, b) => a.best - b.best || a.bestAt - b.bestAt);
+}
+
+function tjShape(i) {
+  const [name, tier, route] = TJ_TRICKS[i];
+  return { id: String(i + 1), name, map: 'hns_floppytown', tier, route, creator: 'Nordic.ghost', created: isoS(tjBuild().t0 + i * 900) };
+}
+
+function tj() {
+  const { runs } = tjBuild();
+  const tricks = TJ_TRICKS.map((_, i) => {
+    const b = tjBestByPlayer(i + 1);
+    const rec = b[0];
+    return {
+      ...tjShape(i),
+      runs: b.reduce((n, x) => n + x.runs, 0),
+      players: b.length,
+      record: rec ? { id: rec.id, name: rec.name, avatar: null, timeMs: rec.best, date: isoS(rec.bestAt) } : null
+    };
+  });
+  const done = new Map();
+  for (const r of runs) {
+    const d = done.get(r.id) || { id: r.id, name: r.name, set: new Set() };
+    d.set.add(r.trick);
+    done.set(r.id, d);
+  }
+  const leaders = [...done.values()]
+    .map((d) => ({ id: d.id, name: d.name, avatar: null, completed: d.set.size, points: [...d.set].reduce((n, t) => n + TJ_TRICKS[t - 1][1], 0) }))
+    .sort((a, b) => b.points - a.points || b.completed - a.completed)
+    .slice(0, 15)
+    .map((l, i) => ({ rank: i + 1, ...l }));
+  const recent = runs.slice(-12).reverse().map((r) => ({
+    trickId: String(r.trick), trick: TJ_TRICKS[r.trick - 1][0], tier: TJ_TRICKS[r.trick - 1][1],
+    id: r.id, name: r.name, avatar: null, timeMs: r.ms, date: isoS(r.at), record: tjBestByPlayer(r.trick)[0].best === r.ms
+  }));
+  const online = [players[0], players[3], players[6]].map((p, i) => ({ id: p.id, name: p.name, avatar: null, spot: ['roof21', 'surf2', null][i] }));
+  return {
+    sample: true,
+    live: { hostname: 'KAYTOS | Trick Jump', map: 'hns_floppytown', players: online.length, maxPlayers: 32, address: null, updated: new Date().toISOString(), online },
+    maps: ['hns_floppytown'],
+    totals: { tricks: tricks.length, runs: runs.length, players: done.size },
+    tricks,
+    leaders,
+    recent
+  };
+}
+
+function tjTrick(id) {
+  const i = Number(id) - 1;
+  if (!TJ_TRICKS[i]) return null;
+  const b = tjBestByPlayer(i + 1);
+  const rankOf = new Map(b.map((x, k) => [x.id, k + 1]));
+  const recent = tjBuild().runs.filter((r) => r.trick === i + 1).slice(-20).reverse();
+  return {
+    ...tjShape(i),
+    runs: b.reduce((n, x) => n + x.runs, 0),
+    players: b.length,
+    top: b.slice(0, 10).map((x, k) => ({ rank: k + 1, id: x.id, name: x.name, avatar: null, timeMs: x.best, date: isoS(x.bestAt), runs: x.runs })),
+    completedBy: b.map((x) => ({ id: x.id, name: x.name, avatar: null, rank: rankOf.get(x.id), best: x.best, runs: x.runs, first: isoS(x.first), last: isoS(x.last) }))
+      .sort((a, c) => (a.first < c.first ? -1 : 1)),
+    recent: recent.map((r) => ({ id: r.id, name: r.name, avatar: null, timeMs: r.ms, date: isoS(r.at), rank: rankOf.get(r.id) }))
+  };
+}
+
+function tjFor(id) {
+  const mine = TJ_TRICKS.map((t, i) => {
+    const b = tjBestByPlayer(i + 1);
+    const k = b.findIndex((x) => x.id === id);
+    return k < 0 ? null : { trickId: String(i + 1), name: t[0], tier: t[1], best: b[k].best, runs: b[k].runs, rank: k + 1 };
+  }).filter(Boolean).sort((a, b) => b.tier - a.tier);
+  if (!mine.length) return null;
+  return {
+    completed: mine.length,
+    total: TJ_TRICKS.length,
+    points: mine.reduce((n, t) => n + t.tier, 0),
+    records: mine.filter((t) => t.rank === 1).length,
+    tricks: mine
+  };
+}
+
 function player(id) {
   const p = profile(id);
-  return p ? { ...p, ranked: rankedFor(id), duel: duelFor(id) } : p;
+  return p ? { ...p, ranked: rankedFor(id), duel: duelFor(id), tj: tjFor(id) } : p;
 }
 
 function ranked(side) {
   return rankedBoard(side);
 }
 
-module.exports = { home, matches, match, players: playersList, player, ranked, live, duel: duelBoard };
+module.exports = { home, matches, match, players: playersList, player, ranked, live, duel: duelBoard, tj, tjTrick };

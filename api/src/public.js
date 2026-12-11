@@ -3,6 +3,7 @@
 import { HttpError, now, getSetting } from './db.js';
 import { avatarsFor } from './avatars.js';
 import { leaderboard, playerRanked, matchRanked, duelLeaderboard, playerDuel } from './ratings.js';
+import { playerTj } from './tj.js';
 
 const LIVE_STALE = 90; // seconds without an update = server not reporting
 const RULES = ['MR', 'Wintime', 'Duel'];
@@ -295,6 +296,7 @@ export async function player(db, steamid) {
       stabs: Number(r.stabs)
     })),
     ranked: await playerRanked(db, row.steamid),
-    duel: await playerDuel(db, row.steamid)
+    duel: await playerDuel(db, row.steamid),
+    tj: await playerTj(db, row.steamid)
   };
 }
