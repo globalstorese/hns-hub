@@ -50,52 +50,75 @@ def contents(B, clip, node, p):
         node = c0 if nx*p[0] + ny*p[1] + nz*p[2] - dd >= 0 else c1
     return node
 
-def surfaces(path, min_nz=0.05, hull=1):
+def solid_models(B):
+    """world + func_wall brush models (everything the player collides with)"""
+    out = [0]
+    for e in B['ents']:
+        if e.get('classname') in ('func_wall', 'func_wall_toggle') and e.get('model', '').startswith('*'):
+            out.append(int(e['model'][1:]))
+    return out
+
+def surfaces(path, min_nz=0.05, hull=1, models=None):
     B = load(path)
     clip = load_clip(path)
-    head = B['models'][0][9 + hull]
-    solid_cells = []
-    def walk(node, cons):
-        if node < 0:
-            if node == -2: solid_cells.append(cons)
-            return
-        pl, c0, c1 = clip[node]
-        nx, ny, nz, dd, _ = B['planes'][pl]
-        walk(c0, cons + [((nx, ny, nz), dd, True)])
-        walk(c1, cons + [((nx, ny, nz), dd, False)])
     import sys; sys.setrecursionlimit(10000)
-    walk(head, [])
-    out = []
-    for cons in solid_cells:
-        for i, (n, d, front) in enumerate(cons):
-            # outward normal of the solid cell on this plane
-            on = n if not front else tuple(-x for x in n)
-            od = d if not front else -d
-            if on[2] < min_nz:
-                continue
-            poly = base_poly(n, d)
-            for j, (n2, d2, f2) in enumerate(cons):
-                if j == i: continue
-                poly = clip_poly(poly, n2, d2, f2)
-                if not poly: break
-            if not poly: continue
-            out.append((poly, on, od))
-    # keep only fragments that face empty space: push each polygon (nudged out
-    # by 0.5) through the tree and keep the parts that land in non-solid leaves
+    mods = solid_models(B) if models is None else models
+    heads = [B['models'][mi][9 + hull] for mi in mods]
+
+    def cells(head):
+        solid_cells = []
+        def walk(node, cons):
+            if node < 0:
+                if node == -2: solid_cells.append(cons)
+                return
+            pl, c0, c1 = clip[node]
+            nx, ny, nz, dd, _ = B['planes'][pl]
+            walk(c0, cons + [((nx, ny, nz), dd, True)])
+            walk(c1, cons + [((nx, ny, nz), dd, False)])
+        walk(head, [])
+        return solid_cells
+
     res = []
-    def push(node, poly, on, od):
-        if node < 0:
-            if node != -2:
-                res.append(([tuple(p[c] - on[c]*0.5 for c in range(3)) for p in poly], on, od))
-            return
-        pl, c0, c1 = clip[node]
-        nx, ny, nz, dd, _ = B['planes'][pl]
-        f = clip_poly(poly, (nx, ny, nz), dd, True)
-        b = clip_poly(poly, (nx, ny, nz), dd, False)
-        if f: push(c0, f, on, od)
-        if b: push(c1, b, on, od)
-    for poly, on, od in out:
-        push(head, [tuple(p[c] + on[c]*0.5 for c in range(3)) for p in poly], on, od)
+    for mi, head in zip(mods, heads):
+        out = []
+        for cons in cells(head):
+            for i, (n, d, front) in enumerate(cons):
+                on = n if not front else tuple(-x for x in n)
+                od = d if not front else -d
+                if on[2] < min_nz:
+                    continue
+                poly = base_poly(n, d)
+                for j, (n2, d2, f2) in enumerate(cons):
+                    if j == i: continue
+                    poly = clip_poly(poly, n2, d2, f2)
+                    if not poly: break
+                if poly:
+                    out.append((poly, on, od))
+        # keep the parts that face empty space in this model, then drop
+        # parts buried inside any other solid model (a block on the floor)
+        def push(node, poly, on, od, acc):
+            if node < 0:
+                if node != -2:
+                    acc.append(poly)
+                return
+            pl, c0, c1 = clip[node]
+            nx, ny, nz, dd, _ = B['planes'][pl]
+            f = clip_poly(poly, (nx, ny, nz), dd, True)
+            bk = clip_poly(poly, (nx, ny, nz), dd, False)
+            if f: push(c0, f, on, od, acc)
+            if bk: push(c1, bk, on, od, acc)
+        for poly, on, od in out:
+            frags = [[tuple(p[c] + on[c] * 0.5 for c in range(3)) for p in poly]]
+            for h2 in [head] + [h for h in heads if h != head]:
+                nxt = []
+                for fp in frags:
+                    acc = []
+                    push(h2, fp, on, od, acc)
+                    nxt.extend(acc)
+                frags = nxt
+                if not frags: break
+            for fp in frags:
+                res.append(([tuple(p[c] - on[c] * 0.5 for c in range(3)) for p in fp], on, od))
     return B, res
 
 def area(P):

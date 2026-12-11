@@ -37,14 +37,14 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "2.8"
+#define VERSION "2.9"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
 
 #define MAX_TRG       512
-#define MAX_POLY      2048
-#define MAX_VERT      16384
+#define MAX_POLY      6144
+#define MAX_VERT      49152
 #define MAX_BOX       256
 #define MAX_TRICKS    512
 #define MAX_ROUTE     32
@@ -776,7 +776,7 @@ load_triggers()
 	if (!f)
 		return;
 
-	new line[1024], tok[64], pos;
+	new line[2048], tok[64], pos;
 	while (!feof(f))
 	{
 		line[0] = 0;
@@ -897,7 +897,7 @@ save_triggers()
 	fprintf(f, "; H / K <id> ...   collision surface for a standing / crouched player (player-centre positions)^n");
 	fprintf(f, "; B <id> minx miny minz maxx maxy maxz^n");
 
-	new line[1024], len;
+	new line[2048], len;
 	for (new id = 1; id <= g_trgMax; id++)
 	{
 		if (!g_trgUsed[id])
@@ -1000,7 +1000,7 @@ bool:box_overlap(const Float:amin[3], const Float:amax[3], const Float:bmin[3], 
 #define GRID_ORIGIN   -8192.0
 #define GRID_SIZE     256.0
 #define GRID_N        64
-#define MAX_CELLREF   16384
+#define MAX_CELLREF   49152
 
 new g_cellStart[GRID_N * GRID_N + 1];
 new g_cellList[MAX_CELLREF];

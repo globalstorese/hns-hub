@@ -15,6 +15,7 @@ Existing T/P/B lines are kept as they are, so trigger ids and tricks keep workin
 import sys, math
 from collections import defaultdict
 from hull import surfaces, area, clip_poly
+from merge import merge
 
 H1 = (16.0, 16.0, 36.0)
 def support(n): return sum(H1[k] * abs(n[k]) for k in range(3))
@@ -64,7 +65,7 @@ def main(bsp, src, dst, drop=()):
                 continue
             keep.append(line)
         other = keep
-    LEDGES = not gone
+    LEDGES = False   # ledge strips on top of surfs are not wanted (floppytown: hedges were removed)
     B, res = surfaces(bsp)
     frags = []
     for poly, n, od in res:
@@ -79,13 +80,13 @@ def main(bsp, src, dst, drop=()):
         out = [c] + [tuple(c[k] + 0.7 * (p[k] - c[k]) for k in range(3)) for p in pts]
         return out
 
-    def owner(f):
+    def owner(f, H=H1):
         """existing trigger whose visible face this collision piece belongs to:
         same plane direction, collision plane a player-box above the face
         (compilers expand slopes a bit differently, so allow some slack) and
         the player's centre over (or right next to) the face"""
         votes = defaultdict(float)
-        n = f['n']; s = support(n)
+        n = f['n']; s = sum(H[k] * abs(n[k]) for k in range(3))
         for sp in samples(f):
             best = None; bd = 1e9
             for t, pn, pd, ppts in P:
@@ -144,6 +145,23 @@ def main(bsp, src, dst, drop=()):
     groups = defaultdict(list)
     for i, f in enumerate(un): groups[find(i)].append(f)
     added = []
+    # small pieces with no visible face (seams of bumpy ground, slivers) join
+    # the trigger they touch instead of becoming a trigger of their own
+    for g in groups.values():
+        tot = sum(area(f['pts']) for f in g)
+        if tot >= 1500: continue
+        best = None
+        for f in g:
+            for m in frags:
+                if m['t'] and touch_pts(f, m):
+                    if (m['n'][2] >= 0.7) == (f['n'][2] >= 0.7) or not best:
+                        best = m['t']
+                    if (m['n'][2] >= 0.7) == (f['n'][2] >= 0.7): break
+            if best: break
+        if best and not (g[0]['n'][2] >= 0.7 and T[best][0] == 1):   # floor strip under a surf stays a -foot
+            for f in g: f['t'] = best
+    groups = {k: [f for f in g if not f['t']] for k, g in groups.items()}
+    groups = {k: g for k, g in groups.items() if g}
     for g in groups.values():
         if sum(area(f['pts']) for f in g) < 200: continue   # slivers
         kind = 0 if g[0]['n'][2] >= 0.7 else 1
@@ -215,6 +233,7 @@ def main(bsp, src, dst, drop=()):
             if not pts: return []
         return pts
     lost3 = 0
+    lost = []
     for poly, n, od in res3:
         if area(poly) < 2: continue
         got = False
@@ -230,7 +249,40 @@ def main(bsp, src, dst, drop=()):
                 out3.append((t, n, od, piece)); got = True
         if not got:
             lost3 += 1
+            lost.append(dict(pts=poly, n=n, hd=od, d=od))
 
+    # crouch-only places (tunnels, low gaps): the visible face they belong to,
+    # otherwise a trigger of their own
+    H3 = (16.0, 16.0, 18.0)
+    for f in lost:
+        f['t'] = owner(f, H3)
+    un3 = [f for f in lost if not f['t']]
+    par3 = list(range(len(un3)))
+    def find3(x):
+        while par3[x] != x: par3[x] = par3[par3[x]]; x = par3[x]
+        return x
+    for i in range(len(un3)):
+        for j in range(i + 1, len(un3)):
+            if touch(un3[i], un3[j]): par3[find3(i)] = find3(j)
+    g3 = defaultdict(list)
+    for i, f in enumerate(un3): g3[find3(i)].append(f)
+    for g in g3.values():
+        if sum(area(f['pts']) for f in g) < 150: continue
+        kind = 0 if g[0]['n'][2] >= 0.7 else 1
+        count['duck'] += 1
+        T[nid] = [kind, 'duck%d' % count['duck']]
+        added.append(nid)
+        for f in g: f['t'] = nid
+        nid += 1
+    for f in lost:
+        if f['t']:
+            out3.append((f['t'], f['n'], f['hd'], f['pts']))
+    print('crouch-only pieces', len(lost), 'given to visible faces', sum(1 for f in lost if f['t'] and f not in un3), 'new duck triggers', count['duck'])
+
+    nb = (len(out), len(out3))
+    out = merge(out)
+    out3 = merge(out3)
+    print('merged pieces: standing %d -> %d, crouched %d -> %d' % (nb[0], len(out), nb[1], len(out3)))
     lines = []
     tl = []
     for line in other:
@@ -239,11 +291,11 @@ def main(bsp, src, dst, drop=()):
         lines.append('T %d %d %s' % (t, T[t][0], T[t][1]))
     lines.append('; H <id> nx ny nz dist n x y z ...  collision surface (hull 1, standing player): plane and polygon of player-centre positions')
     for t, n, d, pts in out:
-        if len(pts) > 40: continue
+        if len(pts) > 60: continue
         lines.append('H %d %.4f %.4f %.4f %.2f %d %s' % (t, n[0], n[1], n[2], d, len(pts), ' '.join('%.1f %.1f %.1f' % p for p in pts)))
     lines.append('; K <id> ...  same for a crouched player (hull 3)')
     for t, n, d, pts in out3:
-        if len(pts) > 40: continue
+        if len(pts) > 60: continue
         lines.append('K %d %.4f %.4f %.4f %.2f %d %s' % (t, n[0], n[1], n[2], d, len(pts), ' '.join('%.1f %.1f %.1f' % p for p in pts)))
     open(dst, 'w').write('\n'.join(lines) + '\n')
     print('crouch pieces', len(out3), 'hull-3 surfaces with no standing match', lost3)
