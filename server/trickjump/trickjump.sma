@@ -21,7 +21,10 @@
  * the run is saved to data/trickjump/replays/<map>_<trick id>.rpl and anyone
  * can watch it with /replay (tier -> trick), first or third person.
  *
- * Chat: /tj /tricks /menu, /cp /gc, /replay, /noclip, /god, /toggleknife, /start, /top, /tadmin
+ * Duels: /duel - challenge a player on one trick (best time in 1-10 min wins)
+ * or a list of tricks (first to finish them all wins).
+ *
+ * Chat: /tj /tricks /menu, /cp /gc, /replay, /duel /r, /noclip, /god, /toggleknife, /start, /top, /tadmin
  */
 
 #include <amxmodx>
@@ -37,7 +40,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "2.9"
+#define VERSION "3.0"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -81,6 +84,20 @@
 #define TASK_REPSAVE  58300
 #define TASK_SPECBOT  58400
 #define TASK_PUTBACK  58500
+#define TASK_DUEL     58600         // + duel slot
+#define TASK_DINV     58700         // + duel slot
+#define TASK_DTP      58800         // + player
+
+// duels
+#define MAX_DUELS     16
+#define MAX_DT        20            // tricks in a "Tricks" duel
+#define DS_FREE       0
+#define DS_INVITE     1
+#define DS_READY      2
+#define DS_COUNT      3
+#define DS_RUN        4
+#define DM_ONE        1             // one trick, best time when the clock runs out
+#define DM_SERIES     2             // several tricks, first to finish them all
 
 // replays
 #define REC_RATE      0.0095        // record ~100 frames a second
@@ -164,6 +181,16 @@ new bool:g_isReplayBot[33];
 new bool:g_toSpec[33];
 new g_specTries[33];
 new g_watching;
+
+// duels
+new g_dState[MAX_DUELS], g_dP[MAX_DUELS][2], g_dMode[MAX_DUELS];
+new g_dTr[MAX_DUELS][MAX_DT], g_dN[MAX_DUELS], g_dLimit[MAX_DUELS];
+new Float:g_dStart[MAX_DUELS], bool:g_dReady[MAX_DUELS][2];
+new g_dBest[MAX_DUELS][2], g_dStep[MAX_DUELS][2], g_dCount[MAX_DUELS];
+new g_inDuel[33] = { -1, ... };
+// what a player is setting up before sending the challenge
+new g_sMode[33], g_sTr[33][MAX_DT], g_sN[33], g_sLimit[33], g_sTier[33];
+new g_hudDuel;
 new Float:g_retPos[33][3], Float:g_retAng[33][3], bool:g_retDuck[33], g_retTeam[33];
 new g_repDir[160];
 
@@ -258,6 +285,8 @@ public plugin_init()
 	register_clcmd("tj_cp", "cmd_Cp");      // bind a key: bind f "tj_cp"
 	register_clcmd("tj_gc", "cmd_Gc");      // bind a key: bind g "tj_gc"
 	register_clcmd("tj_replay", "cmd_Replay");
+	register_clcmd("tj_duel", "cmd_Duel");
+	register_clcmd("tj_restart", "cmd_DuelRestart");
 	register_clcmd("tj_trickname", "cmd_TrickName");
 	register_clcmd("tj_trgname", "cmd_TrgName");
 
@@ -271,6 +300,12 @@ public plugin_init()
 	register_menucmd(register_menuid("TJ Delete"),  1023, "mh_Delete");
 	register_menucmd(register_menuid("TJ RepTiers"), 1023, "mh_RepTiers");
 	register_menucmd(register_menuid("TJ Playing"), 1023, "mh_Playing");
+	register_menucmd(register_menuid("TJ DuelMode"), 1023, "mh_DuelMode");
+	register_menucmd(register_menuid("TJ DuelTiers"), 1023, "mh_DuelTiers");
+	register_menucmd(register_menuid("TJ DuelTime"), 1023, "mh_DuelTime");
+	register_menucmd(register_menuid("TJ DuelInvite"), 1023, "mh_DuelInvite");
+	register_menucmd(register_menuid("TJ DuelReady"), 1023, "mh_DuelReady");
+	register_menucmd(register_menuid("TJ DuelIn"), 1023, "mh_DuelIn");
 
 	register_forward(FM_PlayerPostThink, "fw_PostThink", 1);
 	register_forward(FM_StartFrame, "fw_StartFrame", 1);
@@ -279,6 +314,7 @@ public plugin_init()
 
 	g_hudName = CreateHudSyncObj();
 	g_hudInfo = CreateHudSyncObj();
+	g_hudDuel = CreateHudSyncObj();
 
 	set_task(0.5, "task_Draw", TASK_DRAW, _, _, "b");
 	set_task(1.0, "task_Respawn", TASK_RESPAWN, _, _, "b");
@@ -1510,6 +1546,8 @@ save_trick_route(t)
 // =====================================================================
 finish_trick(id, t, ms)
 {
+	duel_finish(id, t, ms);
+
 	new name[32], timestr[16];
 	get_user_name(id, name, charsmax(name));
 	format_ms(ms, timestr, charsmax(timestr));
@@ -1614,6 +1652,9 @@ public client_disconnected(id)
 		save_replay(id);         // don't lose a #1 run if they leave right away
 	remove_task(TASK_REPSAVE + id);
 	remove_task(TASK_PUTBACK + id);
+	remove_task(TASK_DTP + id);
+	if (g_inDuel[id] >= 0)
+		duel_leave(id, "left the server");
 	stop_replay(id, false, false);
 	// a replay bot left: whoever watched it goes back into the game
 	if (g_isReplayBot[id])
@@ -1769,6 +1810,8 @@ public fw_KnifeDeploy_Post(ent)
 
 toggle_noclip(id)
 {
+	if (!g_noclip[id] && duel_blocks(id, "Noclip"))
+		return;
 	if (!is_user_alive(id))
 	{
 		client_print_color(id, print_team_default, "^4[TJ]^1 You must be alive to use noclip.");
@@ -1802,6 +1845,8 @@ save_cp(id)
 // Back to the checkpoint exactly as it was saved, standing still.
 go_cp(id)
 {
+	if (duel_blocks(id, "Checkpoints"))
+		return;
 	if (!is_user_alive(id))
 	{
 		client_print_color(id, print_team_default, "^4[TJ]^1 You must be alive.");
@@ -1868,6 +1913,8 @@ toggle_knife(id)
 
 goto_trick(id, t)
 {
+	if (duel_blocks(id, "/start"))
+		return;
 	if (t < 0 || t >= g_trickCount || !g_trickActive[t])
 	{
 		client_print_color(id, print_team_default, "^4[TJ]^1 Pick a trick first: ^4/tj");
@@ -1927,6 +1974,10 @@ public cmd_Say(id)
 
 	if (equali(cmd, "tj") || equali(cmd, "tricks") || equali(cmd, "menu") || equali(cmd, "trick"))
 		show_main(id);
+	else if (equali(cmd, "duel") || equali(cmd, "1v1") || equali(cmd, "challenge"))
+		duel_menu(id);
+	else if ((equali(cmd, "r") || equali(cmd, "restart")) && g_inDuel[id] >= 0)
+		duel_restart(id);
 	else if (equali(cmd, "replay") || equali(cmd, "replays") || equali(cmd, "rp"))
 		show_rep_tiers(id);
 	else if (equali(cmd, "cp") || equali(cmd, "checkpoint") || equali(cmd, "save"))
@@ -3297,6 +3348,8 @@ public mh_RepList(id, menu, item)
 
 start_replay(id, t)
 {
+	if (duel_blocks(id, "Replays"))
+		return;
 	if (t < 0 || t >= g_trickCount || !g_trickActive[t] || !g_repMs[t])
 		return;
 	if (!is_user_alive(id) && g_playTrick[id] < 0)
@@ -3389,6 +3442,7 @@ start_replay(id, t)
 	set_member(bot, m_iJoiningState, JOINED);
 	rg_set_user_team(bot, TEAM_CT, MODEL_CT_GIGN);
 	rg_round_respawn(bot);
+	rg_remove_all_items(bot);          // no knife in the replay
 
 	g_bot[id] = bot;
 	g_play[id] = frs;
@@ -3607,6 +3661,8 @@ drive_bot(id)
 	}
 	if (!is_user_alive(bot))
 		return;
+	if (pev(bot, pev_weapons) & ~(1 << 31))
+		rg_remove_all_items(bot);          // the game hands out a knife on spawn
 
 	new Float:now = get_gametime();
 	new Float:dt = now - g_playLastTime[id];
@@ -3782,4 +3838,742 @@ public sql_ReloadTimes(failstate, Handle:query, error[], errnum, data[], size, F
 	g_recMs[t] = best;
 	if (g_repMs[t] && (best == 0 || g_repMs[t] < best))
 		delete_replay(t);
+}
+
+
+// =====================================================================
+// Duels (/duel)
+// =====================================================================
+// Trick: both race the same trick for 1-10 minutes; after every finish you go
+// back to the start; the best time when the clock runs out wins.
+// Tricks: a list of tricks in order; finishing one sends you to the next;
+// the first to finish them all wins (out of time: most tricks done wins).
+
+bool:duel_blocks(id, const what[])
+{
+	if (g_inDuel[id] < 0 || g_dState[g_inDuel[id]] < DS_READY)
+		return false;
+	client_print_color(id, print_team_default, "^4[TJ]^1 %s can't be used during a duel. ^4/duel^1 to forfeit.", what);
+	return true;
+}
+
+public cmd_Duel(id)
+{
+	duel_menu(id);
+	return PLUGIN_HANDLED;
+}
+
+public cmd_DuelRestart(id)
+{
+	if (g_inDuel[id] >= 0)
+		duel_restart(id);
+	return PLUGIN_HANDLED;
+}
+
+duel_menu(id)
+{
+	new d = g_inDuel[id];
+	if (d >= 0)
+	{
+		show_duel_in(id);
+		return;
+	}
+	if (!is_user_alive(id))
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 You must be alive to duel.");
+		return;
+	}
+	new menu[512], len;
+	len = formatex(menu, charsmax(menu), "\yTrick Jump Duel^n\dChallenge a player^n^n");
+	len += formatex(menu[len], charsmax(menu) - len, "\r1. \wTrick \d- one trick, best time wins^n");
+	len += formatex(menu[len], charsmax(menu) - len, "\r2. \wTricks \d- several tricks, first to finish all wins^n");
+	len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \wExit");
+	show_menu(id, MENU_KEY_1 | MENU_KEY_2 | MENU_KEY_0, menu, -1, "TJ DuelMode");
+}
+
+public mh_DuelMode(id, key)
+{
+	if (key > 1)
+		return PLUGIN_HANDLED;
+	g_sMode[id] = key == 0 ? DM_ONE : DM_SERIES;
+	g_sN[id] = 0;
+	show_duel_tiers(id);
+	return PLUGIN_HANDLED;
+}
+
+duel_count_tier(tier)
+{
+	new c;
+	for (new t = 0; t < g_trickCount; t++)
+		if (g_trickActive[t] && g_trickTier[t] == tier) c++;
+	return c;
+}
+
+show_duel_tiers(id)
+{
+	new menu[700], len;
+	if (g_sMode[id] == DM_ONE)
+		len = formatex(menu, charsmax(menu), "\yDuel - Trick^n\dPick the trick^n^n");
+	else
+	{
+		len = formatex(menu, charsmax(menu), "\yDuel - Tricks^n\dPick tricks in the order you want them (%d/%d)^n", g_sN[id], MAX_DT);
+		if (g_sN[id])
+		{
+			len += formatex(menu[len], charsmax(menu) - len, "\w");
+			for (new k = 0; k < g_sN[id] && len < 400; k++)
+				len += formatex(menu[len], charsmax(menu) - len, "%s%s", k ? " > " : "", g_trickName[g_sTr[id][k]]);
+			len += formatex(menu[len], charsmax(menu) - len, "^n");
+		}
+		len += formatex(menu[len], charsmax(menu) - len, "^n");
+	}
+	for (new tier = 1; tier <= MAX_TIERS; tier++)
+	{
+		new c = duel_count_tier(tier);
+		if (c)
+			len += formatex(menu[len], charsmax(menu) - len, "\r%d. \wTier %d \d(%d)^n", tier, tier, c);
+		else
+			len += formatex(menu[len], charsmax(menu) - len, "\d%d. Tier %d (0)^n", tier, tier);
+	}
+	if (g_sMode[id] == DM_SERIES && g_sN[id])
+		len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \yContinue with %d %s", g_sN[id], g_sN[id] == 1 ? "trick" : "tricks");
+	else
+		len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \wBack");
+	show_menu(id, 1023, menu, -1, "TJ DuelTiers");
+}
+
+public mh_DuelTiers(id, key)
+{
+	if (key == 9)
+	{
+		if (g_sMode[id] == DM_SERIES && g_sN[id])
+			show_duel_time(id);
+		else
+			duel_menu(id);
+		return PLUGIN_HANDLED;
+	}
+	new tier = key + 1;
+	if (!duel_count_tier(tier))
+	{
+		show_duel_tiers(id);
+		return PLUGIN_HANDLED;
+	}
+	g_sTier[id] = tier;
+	show_duel_list(id, 0);
+	return PLUGIN_HANDLED;
+}
+
+duel_picked(id, t)
+{
+	for (new k = 0; k < g_sN[id]; k++)
+		if (g_sTr[id][k] == t) return k;
+	return -1;
+}
+
+show_duel_list(id, page)
+{
+	new title[96];
+	formatex(title, charsmax(title), "\yDuel - Tier %d^n\d%s", g_sTier[id], g_sMode[id] == DM_ONE ? "Pick the trick" : "Pick / unpick tricks");
+	new m = menu_create(title, "mh_DuelList");
+	new item[96], info[8];
+	if (g_sMode[id] == DM_SERIES && g_sN[id])
+	{
+		formatex(item, charsmax(item), "\yContinue with %d %s", g_sN[id], g_sN[id] == 1 ? "trick" : "tricks");
+		menu_additem(m, item, "-1");
+	}
+	for (new t = 0; t < g_trickCount; t++)
+	{
+		if (!g_trickActive[t] || g_trickTier[t] != g_sTier[id])
+			continue;
+		new k = duel_picked(id, t);
+		if (k >= 0)
+			formatex(item, charsmax(item), "%s \y[#%d]", g_trickName[t], k + 1);
+		else
+			formatex(item, charsmax(item), "%s", g_trickName[t]);
+		num_to_str(t, info, charsmax(info));
+		menu_additem(m, item, info);
+	}
+	menu_setprop(m, MPROP_EXITNAME, "Back");
+	menu_display(id, m, page);
+}
+
+public mh_DuelList(id, menu, item)
+{
+	if (item == MENU_EXIT)
+	{
+		menu_destroy(menu);
+		show_duel_tiers(id);
+		return PLUGIN_HANDLED;
+	}
+	new info[8], name[64], access, cb;
+	menu_item_getinfo(menu, item, access, info, charsmax(info), name, charsmax(name), cb);
+	menu_destroy(menu);
+	new t = str_to_num(info);
+	if (t < 0)
+	{
+		show_duel_time(id);
+		return PLUGIN_HANDLED;
+	}
+	if (g_sMode[id] == DM_ONE)
+	{
+		g_sTr[id][0] = t;
+		g_sN[id] = 1;
+		show_duel_time(id);
+		return PLUGIN_HANDLED;
+	}
+	new k = duel_picked(id, t);
+	if (k >= 0)
+	{
+		for (new j = k; j < g_sN[id] - 1; j++)
+			g_sTr[id][j] = g_sTr[id][j + 1];
+		g_sN[id]--;
+	}
+	else if (g_sN[id] < MAX_DT)
+		g_sTr[id][g_sN[id]++] = t;
+	else
+		client_print_color(id, print_team_default, "^4[TJ]^1 A duel can have up to %d tricks.", MAX_DT);
+	show_duel_list(id, item / 7);
+	return PLUGIN_HANDLED;
+}
+
+show_duel_time(id)
+{
+	new menu[512], len;
+	len = formatex(menu, charsmax(menu), "\yDuel - time limit^n\d%s^n^n", g_sMode[id] == DM_ONE ? "Best time when the time is up wins" : "Out of time: most tricks done wins");
+	for (new m = 1; m <= 9; m++)
+		len += formatex(menu[len], charsmax(menu) - len, "\r%d. \w%d min^n", m, m);
+	len += formatex(menu[len], charsmax(menu) - len, "\r0. \w10 min");
+	show_menu(id, 1023, menu, -1, "TJ DuelTime");
+}
+
+public mh_DuelTime(id, key)
+{
+	g_sLimit[id] = (key == 9) ? 10 : key + 1;
+	show_duel_players(id);
+	return PLUGIN_HANDLED;
+}
+
+show_duel_players(id)
+{
+	new m = menu_create("\yDuel - who do you challenge?", "mh_DuelPlayers");
+	new name[32], info[8], n;
+	for (new p = 1; p <= 32; p++)
+	{
+		if (p == id || !is_user_connected(p) || is_user_bot(p) || is_user_hltv(p) || g_isReplayBot[p])
+			continue;
+		get_user_name(p, name, charsmax(name));
+		num_to_str(get_user_userid(p), info, charsmax(info));
+		if (g_inDuel[p] >= 0)
+		{
+			new item[64];
+			formatex(item, charsmax(item), "\d%s (in a duel)", name);
+			menu_additem(m, item, "0");
+		}
+		else
+			menu_additem(m, name, info);
+		n++;
+	}
+	if (!n)
+	{
+		menu_destroy(m);
+		client_print_color(id, print_team_default, "^4[TJ]^1 Nobody else is on the server to duel.");
+		return;
+	}
+	menu_setprop(m, MPROP_EXITNAME, "Cancel");
+	menu_display(id, m, 0);
+}
+
+public mh_DuelPlayers(id, menu, item)
+{
+	if (item == MENU_EXIT)
+	{
+		menu_destroy(menu);
+		return PLUGIN_HANDLED;
+	}
+	new info[8], name[64], access, cb;
+	menu_item_getinfo(menu, item, access, info, charsmax(info), name, charsmax(name), cb);
+	menu_destroy(menu);
+	new opp = find_player("k", str_to_num(info));
+	if (!opp || g_inDuel[opp] >= 0 || g_inDuel[id] >= 0)
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 That player can't duel right now.");
+		return PLUGIN_HANDLED;
+	}
+	duel_invite(id, opp);
+	return PLUGIN_HANDLED;
+}
+
+duel_desc(d, out[], len)
+{
+	new l;
+	if (g_dMode[d] == DM_ONE)
+		l = formatex(out, len, "Trick: %s (Tier %d)", g_trickName[g_dTr[d][0]], g_trickTier[g_dTr[d][0]]);
+	else
+	{
+		l = formatex(out, len, "Tricks: ");
+		for (new k = 0; k < g_dN[d] && l < len - 40; k++)
+			l += formatex(out[l], len - l, "%s%s", k ? ", " : "", g_trickName[g_dTr[d][k]]);
+	}
+	return l;
+}
+
+duel_invite(id, opp)
+{
+	new d = -1;
+	for (new k = 0; k < MAX_DUELS; k++)
+		if (g_dState[k] == DS_FREE) { d = k; break; }
+	if (d < 0)
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 Too many duels at once - try again in a moment.");
+		return;
+	}
+	for (new k = 0; k < g_sN[id]; k++)
+		if (!g_trickActive[g_sTr[id][k]])
+		{
+			client_print_color(id, print_team_default, "^4[TJ]^1 One of the tricks was removed - pick again.");
+			return;
+		}
+	g_dState[d] = DS_INVITE;
+	g_dP[d][0] = id;
+	g_dP[d][1] = opp;
+	g_dMode[d] = g_sMode[id];
+	g_dN[d] = g_sN[id];
+	for (new k = 0; k < g_sN[id]; k++)
+		g_dTr[d][k] = g_sTr[id][k];
+	g_dLimit[d] = g_sLimit[id] * 60;
+	for (new s = 0; s < 2; s++)
+	{
+		g_dReady[d][s] = false;
+		g_dBest[d][s] = 0;
+		g_dStep[d][s] = 0;
+	}
+	g_inDuel[id] = d;
+
+	new name[32], desc[256], menu[640], len;
+	get_user_name(id, name, charsmax(name));
+	duel_desc(d, desc, charsmax(desc));
+	len = formatex(menu, charsmax(menu), "\y%s challenges you to a duel!^n^n\w%s^n\d%s - %d min^n^n",
+		name, desc, g_dMode[d] == DM_ONE ? "Best time wins" : "First to finish all wins", g_sLimit[id]);
+	len += formatex(menu[len], charsmax(menu) - len, "\r1. \wAccept^n\r2. \wDecline");
+	show_menu(opp, MENU_KEY_1 | MENU_KEY_2, menu, 30, "TJ DuelInvite");
+
+	new oname[32];
+	get_user_name(opp, oname, charsmax(oname));
+	client_print_color(id, print_team_default, "^4[TJ]^1 Challenge sent to ^4%s^1 - waiting for an answer (30 s).", oname);
+	client_print_color(opp, print_team_default, "^4[TJ]^3 %s^1 challenges you to a duel: ^4%s", name, desc);
+	set_task(30.0, "task_DuelInviteExpire", TASK_DINV + d);
+}
+
+duel_of_invite(opp)
+{
+	for (new d = 0; d < MAX_DUELS; d++)
+		if (g_dState[d] == DS_INVITE && g_dP[d][1] == opp) return d;
+	return -1;
+}
+
+public task_DuelInviteExpire(taskid)
+{
+	new d = taskid - TASK_DINV;
+	if (g_dState[d] != DS_INVITE)
+		return;
+	if (is_user_connected(g_dP[d][0]))
+		client_print_color(g_dP[d][0], print_team_default, "^4[TJ]^1 No answer to your duel challenge.");
+	duel_free(d);
+}
+
+public mh_DuelInvite(id, key)
+{
+	new d = duel_of_invite(id);
+	if (d < 0)
+		return PLUGIN_HANDLED;
+	remove_task(TASK_DINV + d);
+	new a = g_dP[d][0];
+	new name[32];
+	get_user_name(id, name, charsmax(name));
+	if (key != 0)
+	{
+		client_print_color(a, print_team_default, "^4[TJ]^3 %s^1 declined your duel.", name);
+		duel_free(d);
+		return PLUGIN_HANDLED;
+	}
+	if (g_inDuel[id] >= 0 || !is_user_alive(id) || !is_user_alive(a))
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 The duel can't start - both players must be alive and free.");
+		client_print_color(a, print_team_default, "^4[TJ]^1 The duel can't start - both players must be alive and free.");
+		duel_free(d);
+		return PLUGIN_HANDLED;
+	}
+	g_inDuel[id] = d;
+	g_dState[d] = DS_READY;
+	for (new s = 0; s < 2; s++)
+	{
+		new p = g_dP[d][s];
+		if (g_playTrick[p] >= 0) stop_replay(p, false);
+		if (g_noclip[p]) { g_noclip[p] = false; set_user_noclip(p, 0); }
+		duel_tp(p, g_dTr[d][0]);
+		set_pev(p, pev_flags, pev(p, pev_flags) | FL_FROZEN);
+		show_duel_ready(p);
+	}
+	return PLUGIN_HANDLED;
+}
+
+show_duel_ready(id)
+{
+	new d = g_inDuel[id];
+	if (d < 0 || g_dState[d] != DS_READY)
+		return;
+	new s = g_dP[d][0] == id ? 0 : 1;
+	new other = g_dP[d][1 - s];
+	new oname[32], desc[256], menu[640], len;
+	get_user_name(other, oname, charsmax(oname));
+	duel_desc(d, desc, charsmax(desc));
+	len = formatex(menu, charsmax(menu), "\yDuel vs %s^n\w%s^n\d%d min - %s^n^n", oname, desc, g_dLimit[d] / 60,
+		g_dMode[d] == DM_ONE ? "best time wins" : "first to finish all wins");
+	len += formatex(menu[len], charsmax(menu) - len, "\dYou: %s   %s: %s^n^n", g_dReady[d][s] ? "\yREADY\d" : "not ready", oname, g_dReady[d][1 - s] ? "\yREADY\d" : "not ready");
+	if (g_dReady[d][s])
+		len += formatex(menu[len], charsmax(menu) - len, "\dWaiting for %s...^n", oname);
+	else
+		len += formatex(menu[len], charsmax(menu) - len, "\r1. \yReady!^n");
+	len += formatex(menu[len], charsmax(menu) - len, "\r0. \wCancel the duel");
+	show_menu(id, MENU_KEY_1 | MENU_KEY_0, menu, -1, "TJ DuelReady");
+}
+
+public mh_DuelReady(id, key)
+{
+	new d = g_inDuel[id];
+	if (d < 0 || g_dState[d] != DS_READY)
+		return PLUGIN_HANDLED;
+	if (key == 9)
+	{
+		duel_cancel(d, id);
+		return PLUGIN_HANDLED;
+	}
+	if (key == 0)
+	{
+		new s = g_dP[d][0] == id ? 0 : 1;
+		g_dReady[d][s] = true;
+	}
+	if (g_dReady[d][0] && g_dReady[d][1])
+	{
+		g_dState[d] = DS_COUNT;
+		g_dCount[d] = 3;
+		for (new s = 0; s < 2; s++)
+		{
+			duel_tp(g_dP[d][s], g_dTr[d][0]);
+			show_menu(g_dP[d][s], 0, " ", 1);
+		}
+		set_task(0.1, "task_Duel", TASK_DUEL + d);
+	}
+	else
+	{
+		show_duel_ready(g_dP[d][0]);
+		show_duel_ready(g_dP[d][1]);
+	}
+	return PLUGIN_HANDLED;
+}
+
+// countdown, then once a second: time left, HUD, end of time
+public task_Duel(taskid)
+{
+	new d = taskid - TASK_DUEL;
+	if (g_dState[d] == DS_COUNT)
+	{
+		if (g_dCount[d] > 0)
+		{
+			for (new s = 0; s < 2; s++)
+			{
+				client_print(g_dP[d][s], print_center, "%d", g_dCount[d]);
+				client_cmd(g_dP[d][s], "spk buttons/blip1");
+			}
+			g_dCount[d]--;
+			set_task(1.0, "task_Duel", TASK_DUEL + d);
+			return;
+		}
+		g_dState[d] = DS_RUN;
+		g_dStart[d] = get_gametime();
+		for (new s = 0; s < 2; s++)
+		{
+			new p = g_dP[d][s];
+			set_pev(p, pev_flags, pev(p, pev_flags) & ~FL_FROZEN);
+			clear_history(p);
+			client_print(p, print_center, "GO!");
+			client_cmd(p, "spk buttons/blip2");
+		}
+		set_task(0.5, "task_Duel", TASK_DUEL + d);
+		return;
+	}
+	if (g_dState[d] != DS_RUN)
+		return;
+
+	new Float:left = float(g_dLimit[d]) - (get_gametime() - g_dStart[d]);
+	if (left <= 0.0)
+	{
+		duel_timeup(d);
+		return;
+	}
+	new secs = floatround(left, floatround_ceil);
+	for (new s = 0; s < 2; s++)
+	{
+		new p = g_dP[d][s], o = g_dP[d][1 - s];
+		new oname[32], line[192], mine[24], theirs[24];
+		get_user_name(o, oname, charsmax(oname));
+		if (g_dMode[d] == DM_ONE)
+		{
+			if (g_dBest[d][s]) format_ms(g_dBest[d][s], mine, charsmax(mine)); else copy(mine, charsmax(mine), "-");
+			if (g_dBest[d][1 - s]) format_ms(g_dBest[d][1 - s], theirs, charsmax(theirs)); else copy(theirs, charsmax(theirs), "-");
+			formatex(line, charsmax(line), "DUEL vs %s  %d:%02d^n%s^nYou: %s   %s: %s", oname, secs / 60, secs % 60,
+				g_trickName[g_dTr[d][0]], mine, oname, theirs);
+		}
+		else
+		{
+			new st = g_dStep[d][s];
+			formatex(line, charsmax(line), "DUEL vs %s  %d:%02d^nNow: %s (%d/%d)^nYou: %d/%d   %s: %d/%d", oname, secs / 60, secs % 60,
+				st < g_dN[d] ? g_trickName[g_dTr[d][st]] : "done", min(st + 1, g_dN[d]), g_dN[d],
+				st, g_dN[d], oname, g_dStep[d][1 - s], g_dN[d]);
+		}
+		set_hudmessage(255, 200, 60, -1.0, 0.12, 0, 0.0, 1.1, 0.0, 0.0, -1);
+		ShowSyncHudMsg(p, g_hudDuel, "%s", line);
+	}
+	set_task(0.5, "task_Duel", TASK_DUEL + d);
+}
+
+// called for every finished trick
+duel_finish(id, t, ms)
+{
+	new d = g_inDuel[id];
+	if (d < 0 || g_dState[d] != DS_RUN)
+		return;
+	new s = g_dP[d][0] == id ? 0 : 1;
+	new timestr[16];
+	format_ms(ms, timestr, charsmax(timestr));
+
+	if (g_dMode[d] == DM_ONE)
+	{
+		if (t != g_dTr[d][0])
+			return;
+		if (!g_dBest[d][s] || ms < g_dBest[d][s])
+		{
+			g_dBest[d][s] = ms;
+			client_print_color(id, print_team_default, "^4[TJ]^1 Duel: ^4%s^1 - your best so far.", timestr);
+			client_print_color(g_dP[d][1 - s], print_team_default, "^4[TJ]^1 Duel: your opponent did it in ^4%s^1.", timestr);
+		}
+		else
+		{
+			new best[16];
+			format_ms(g_dBest[d][s], best, charsmax(best));
+			client_print_color(id, print_team_default, "^4[TJ]^1 Duel: %s - your best stays ^4%s^1.", timestr, best);
+		}
+		set_task(1.0, "task_DuelBack", TASK_DTP + id);
+		return;
+	}
+
+	new st = g_dStep[d][s];
+	if (st >= g_dN[d] || t != g_dTr[d][st])
+		return;
+	g_dStep[d][s] = ++st;
+	if (st >= g_dN[d])
+	{
+		duel_end(d, s, floatround((get_gametime() - g_dStart[d]) * 1000.0));
+		return;
+	}
+	client_print_color(id, print_team_default, "^4[TJ]^1 Duel: %d/%d done - next: ^4%s", st, g_dN[d], g_trickName[g_dTr[d][st]]);
+	set_task(0.6, "task_DuelBack", TASK_DTP + id);
+}
+
+// back to the start of the current trick (after a finish, or /r)
+public task_DuelBack(taskid)
+{
+	new id = taskid - TASK_DTP;
+	new d = g_inDuel[id];
+	if (d < 0 || g_dState[d] != DS_RUN || !is_user_alive(id))
+		return;
+	new s = g_dP[d][0] == id ? 0 : 1;
+	duel_tp(id, g_dMode[d] == DM_ONE ? g_dTr[d][0] : g_dTr[d][min(g_dStep[d][s], g_dN[d] - 1)]);
+}
+
+duel_restart(id)
+{
+	new d = g_inDuel[id];
+	if (d < 0 || g_dState[d] != DS_RUN)
+		return;
+	remove_task(TASK_DTP + id);
+	set_task(0.05, "task_DuelBack", TASK_DTP + id);
+}
+
+duel_tp(id, t)
+{
+	if (!is_user_alive(id) || t < 0 || t >= g_trickCount)
+		return;
+	if (g_noclip[id])
+	{
+		g_noclip[id] = false;
+		set_user_noclip(id, 0);
+	}
+	clear_history(id);
+	new Float:origin[3], Float:angles[3], Float:zero[3];
+	origin[0] = g_trickStart[t][0];
+	origin[1] = g_trickStart[t][1];
+	origin[2] = g_trickStart[t][2];
+	angles[1] = g_trickStart[t][3];
+	set_pev(id, pev_velocity, zero);
+	engfunc(EngFunc_SetOrigin, id, origin);
+	set_pev(id, pev_angles, angles);
+	set_pev(id, pev_v_angle, angles);
+	set_pev(id, pev_fixangle, 1);
+	g_selTrick[id] = t;
+}
+
+duel_timeup(d)
+{
+	if (g_dMode[d] == DM_ONE)
+	{
+		new a = g_dBest[d][0], b = g_dBest[d][1];
+		if (!a && !b)
+			duel_end(d, -1, 0);
+		else if (a && (!b || a < b))
+			duel_end(d, 0, a);
+		else if (b && (!a || b < a))
+			duel_end(d, 1, b);
+		else
+			duel_end(d, -1, a);
+	}
+	else
+	{
+		new a = g_dStep[d][0], b = g_dStep[d][1];
+		if (a > b) duel_end(d, 0, 0);
+		else if (b > a) duel_end(d, 1, 0);
+		else duel_end(d, -1, 0);
+	}
+}
+
+// winner: 0/1 = slot, -1 = draw. ms: winning time.
+duel_end(d, winner, ms)
+{
+	new na[32], nb[32], desc[256], timestr[16], other[24];
+	get_user_name(g_dP[d][0], na, charsmax(na));
+	get_user_name(g_dP[d][1], nb, charsmax(nb));
+	duel_desc(d, desc, charsmax(desc));
+
+	if (winner < 0)
+	{
+		if (g_dMode[d] == DM_ONE && ms)
+		{
+			format_ms(ms, timestr, charsmax(timestr));
+			client_print_color(0, print_team_default, "^4[TJ]^1 Duel ^3%s^1 vs ^3%s^1 is a draw - both ^4%s^1 (%s)", na, nb, timestr, desc);
+		}
+		else if (g_dMode[d] == DM_ONE)
+			client_print_color(0, print_team_default, "^4[TJ]^1 Duel ^3%s^1 vs ^3%s^1 is a draw - nobody finished (%s)", na, nb, desc);
+		else
+			client_print_color(0, print_team_default, "^4[TJ]^1 Duel ^3%s^1 vs ^3%s^1 is a draw - %d/%d each (%s)", na, nb, g_dStep[d][0], g_dN[d], desc);
+	}
+	else
+	{
+		new w = g_dP[d][winner];
+		new wn[32], ln[32];
+		copy(wn, charsmax(wn), winner == 0 ? na : nb);
+		copy(ln, charsmax(ln), winner == 0 ? nb : na);
+		if (g_dMode[d] == DM_ONE)
+		{
+			format_ms(ms, timestr, charsmax(timestr));
+			if (g_dBest[d][1 - winner]) format_ms(g_dBest[d][1 - winner], other, charsmax(other)); else copy(other, charsmax(other), "no time");
+			client_print_color(0, w, "^4[TJ]^3 %s^1 won the duel vs ^3%s^1 - ^4%s^1 in ^4%s^1 (%s: %s)", wn, ln, g_trickName[g_dTr[d][0]], timestr, ln, other);
+		}
+		else if (ms)
+		{
+			format_ms(ms, timestr, charsmax(timestr));
+			client_print_color(0, w, "^4[TJ]^3 %s^1 won the duel vs ^3%s^1 - all %d tricks in ^4%s^1 (%s: %d/%d) - %s", wn, ln, g_dN[d], timestr, ln, g_dStep[d][1 - winner], g_dN[d], desc);
+		}
+		else
+			client_print_color(0, w, "^4[TJ]^3 %s^1 won the duel vs ^3%s^1 on time - %d/%d vs %d/%d tricks - %s", wn, ln, g_dStep[d][winner], g_dN[d], g_dStep[d][1 - winner], g_dN[d], desc);
+	}
+	for (new s = 0; s < 2; s++)
+	{
+		new p = g_dP[d][s];
+		if (is_user_connected(p))
+		{
+			client_cmd(p, "spk %s", (winner == s) ? "buttons/bell1" : "buttons/button10");
+			ClearSyncHud(p, g_hudDuel);
+		}
+	}
+	duel_free(d);
+}
+
+duel_cancel(d, by)
+{
+	new name[32];
+	get_user_name(by, name, charsmax(name));
+	for (new s = 0; s < 2; s++)
+		if (is_user_connected(g_dP[d][s]))
+			client_print_color(g_dP[d][s], print_team_default, "^4[TJ]^1 The duel was cancelled by ^3%s^1.", name);
+	duel_free(d);
+}
+
+// a player leaves or forfeits: a running duel is won by the other one
+duel_leave(id, const why[])
+{
+	new d = g_inDuel[id];
+	if (d < 0)
+		return;
+	if (g_dState[d] == DS_RUN)
+	{
+		new s = g_dP[d][0] == id ? 0 : 1;
+		new name[32], oname[32];
+		get_user_name(id, name, charsmax(name));
+		get_user_name(g_dP[d][1 - s], oname, charsmax(oname));
+		client_print_color(0, print_team_default, "^4[TJ]^3 %s^1 won the duel vs ^3%s^1 - %s %s.", oname, name, name, why);
+		for (new k = 0; k < 2; k++)
+			if (is_user_connected(g_dP[d][k])) ClearSyncHud(g_dP[d][k], g_hudDuel);
+		duel_free(d);
+	}
+	else
+		duel_cancel(d, id);
+}
+
+duel_free(d)
+{
+	remove_task(TASK_DUEL + d);
+	remove_task(TASK_DINV + d);
+	for (new s = 0; s < 2; s++)
+	{
+		new p = g_dP[d][s];
+		if (p > 0 && p <= 32)
+		{
+			if (g_inDuel[p] == d)
+				g_inDuel[p] = -1;
+			remove_task(TASK_DTP + p);
+			if (is_user_connected(p))
+				set_pev(p, pev_flags, pev(p, pev_flags) & ~FL_FROZEN);
+		}
+	}
+	g_dState[d] = DS_FREE;
+	g_dP[d][0] = g_dP[d][1] = 0;
+}
+
+show_duel_in(id)
+{
+	new d = g_inDuel[id];
+	if (g_dState[d] == DS_READY)
+	{
+		show_duel_ready(id);
+		return;
+	}
+	new menu[256], len;
+	len = formatex(menu, charsmax(menu), "\yYou are in a duel^n^n");
+	if (g_dState[d] == DS_RUN)
+		len += formatex(menu[len], charsmax(menu) - len, "\r1. \wBack to the trick start \d(/r)^n");
+	else
+		len += formatex(menu[len], charsmax(menu) - len, "\d1. Back to the trick start^n");
+	len += formatex(menu[len], charsmax(menu) - len, "\r2. \w%s^n", g_dState[d] == DS_RUN ? "Forfeit" : "Cancel");
+	len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \wClose");
+	show_menu(id, MENU_KEY_1 | MENU_KEY_2 | MENU_KEY_0, menu, -1, "TJ DuelIn");
+}
+
+public mh_DuelIn(id, key)
+{
+	if (g_inDuel[id] < 0)
+		return PLUGIN_HANDLED;
+	if (key == 0)
+		duel_restart(id);
+	else if (key == 1)
+		duel_leave(id, "gave up");
+	return PLUGIN_HANDLED;
 }
