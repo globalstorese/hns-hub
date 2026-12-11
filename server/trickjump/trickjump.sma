@@ -32,11 +32,12 @@
 #include <cstrike>
 #include <hamsandwich>
 #include <sqlx>
+#include <reapi>
 
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "2.7"
+#define VERSION "2.8"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -78,6 +79,8 @@
 #define TASK_MAPCHG   58100
 #define TASK_ADMINS   58200
 #define TASK_REPSAVE  58300
+#define TASK_SPECBOT  58400
+#define TASK_PUTBACK  58500
 
 // replays
 #define REC_RATE      0.0095        // record ~100 frames a second
@@ -156,10 +159,12 @@ new Float:g_playLastTime[33];
 new Float:g_playEndWait[33];
 new bool:g_playThird[33];
 new bool:g_playSlow[33];
-new g_cam[33], g_ghost[33];
-new bool:g_isGhost[2048];
+new g_bot[33];                           // the replay bot each viewer watches
+new bool:g_isReplayBot[33];
+new bool:g_toSpec[33];
+new g_specTries[33];
 new g_watching;
-new g_seqIdle = -1, g_seqRun = -1, g_seqJump = -1, g_seqDuck = -1, g_seqDuckRun = -1;
+new Float:g_retPos[33][3], Float:g_retAng[33][3], bool:g_retDuck[33], g_retTeam[33];
 new g_repDir[160];
 
 // ------------------------------------------------------------- players
@@ -224,8 +229,6 @@ new Trie:g_tAdmins;   // [0] fps_max too high, [1] fps_override on: checks in a 
 public plugin_precache()
 {
 	g_beam = precache_model("sprites/laserbeam.spr");
-	precache_model("models/rpgrocket.mdl");
-	precache_model("models/player/gign/gign.mdl");
 }
 
 public plugin_init()
@@ -271,7 +274,6 @@ public plugin_init()
 
 	register_forward(FM_PlayerPostThink, "fw_PostThink", 1);
 	register_forward(FM_StartFrame, "fw_StartFrame", 1);
-	register_forward(FM_AddToFullPack, "fw_AddToFullPack", 0);
 	RegisterHam(Ham_Spawn, "player", "fw_Spawn_Post", 1);
 	RegisterHam(Ham_Item_Deploy, "weapon_knife", "fw_KnifeDeploy_Post", 1);
 
@@ -312,6 +314,17 @@ public plugin_cfg()
 	db_init();
 	load_tricks();
 	load_replays();
+
+	// replay bots left over from the last map
+	new bname[32];
+	for (new id = 1; id <= 32; id++)
+	{
+		if (!is_user_connected(id) || !is_user_bot(id))
+			continue;
+		get_user_name(id, bname, charsmax(bname));
+		if (equal(bname, "[Replay]", 8))
+			server_cmd("kick #%d", get_user_userid(id));
+	}
 	report_maps();
 	task_LoadAdmins();
 	set_task(3.0, "task_Live");
@@ -345,6 +358,8 @@ force_settings()
 	set_if("mp_autoteambalance", "0");
 	set_if("mp_limitteams", "0");
 	set_if("mp_friendlyfire", "0");
+	set_if("allow_spectators", "1");      // watching a replay = spectating its bot
+	set_if("mp_forcecamera", "0");
 
 	if (cvar_exists("mp_round_infinite"))
 	{
@@ -693,6 +708,14 @@ public sql_Quiet(failstate, Handle:query, error[], errnum, data[], size, Float:q
 
 public plugin_end()
 {
+	// map change while watching: back into a team on the next map, bots out
+	for (new id = 1; id <= 32; id++)
+	{
+		if (g_playTrick[id] >= 0 && is_user_connected(id) && get_member(id, m_iTeam) == TEAM_SPECTATOR)
+			rg_set_user_team(id, g_retTeam[id], MODEL_AUTO);
+		if (g_isReplayBot[id] && is_user_connected(id))
+			server_cmd("kick #%d", get_user_userid(id));
+	}
 	if (g_db != Empty_Handle)
 		SQL_FreeHandle(g_db);
 	if (g_tuple != Empty_Handle)
@@ -1163,7 +1186,7 @@ detect_trigger(id)
 
 public fw_PostThink(id)
 {
-	if (!is_user_alive(id))
+	if (!is_user_alive(id) || g_isReplayBot[id])
 		return FMRES_IGNORED;
 
 	record_frame(id);
@@ -1574,6 +1597,8 @@ format_ms(ms, out[], len)
 // =====================================================================
 public client_putinserver(id)
 {
+	if (is_user_bot(id) || is_user_hltv(id))
+		return;
 	reset_player(id);
 	if (g_rec[id] == Invalid_Array)
 		g_rec[id] = ArrayCreate(REC_CELLS, REC_MAX);
@@ -1588,7 +1613,19 @@ public client_disconnected(id)
 	if (g_saveTrick[id] >= 0)
 		save_replay(id);         // don't lose a #1 run if they leave right away
 	remove_task(TASK_REPSAVE + id);
-	stop_replay(id, false);
+	remove_task(TASK_PUTBACK + id);
+	stop_replay(id, false, false);
+	// a replay bot left: whoever watched it goes back into the game
+	if (g_isReplayBot[id])
+	{
+		g_isReplayBot[id] = false;
+		for (new v = 1; v <= 32; v++)
+			if (v != id && g_bot[v] == id)
+			{
+				g_bot[v] = 0;
+				stop_replay(v, false);
+			}
+	}
 	if (g_rec[id] != Invalid_Array)
 		ArrayDestroy(g_rec[id]);
 	g_recCount[id] = 0;
@@ -3262,6 +3299,11 @@ start_replay(id, t)
 {
 	if (t < 0 || t >= g_trickCount || !g_trickActive[t] || !g_repMs[t])
 		return;
+	if (!is_user_alive(id) && g_playTrick[id] < 0)
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 Join the game first, then use ^4/replay^1.");
+		return;
+	}
 
 	new file[192];
 	replay_file(t, file, charsmax(file));
@@ -3283,73 +3325,134 @@ start_replay(id, t)
 		client_print_color(id, print_team_default, "^4[TJ]^1 That replay file is damaged.");
 		return;
 	}
-
-	stop_replay(id, false);
-	g_play[id] = ArrayCreate(REC_CELLS, frames);
+	new Array:frs = ArrayCreate(REC_CELLS, frames);
 	new Float:fr[REC_CELLS];
 	for (new k = 0; k < frames; k++)
 	{
 		if (fread_blocks(f, fr, REC_CELLS, BLOCK_INT) != REC_CELLS)
 			break;
-		ArrayPushArray(g_play[id], fr);
+		ArrayPushArray(frs, fr);
 	}
 	fclose(f);
-	if (ArraySize(g_play[id]) < 2)
+	if (ArraySize(frs) < 2)
+	{
+		ArrayDestroy(frs);
+		return;
+	}
+
+	// already watching: just switch the run, keep the bot
+	if (g_playTrick[id] >= 0 && is_user_connected(g_bot[id]))
 	{
 		ArrayDestroy(g_play[id]);
+		g_play[id] = frs;
+		g_playTrick[id] = t;
+		g_playIdx[id] = 0;
+		g_playClock[id] = 0.0;
+		g_playEndWait[id] = 0.0;
+		rename_bot(id);
+		show_playing(id);
 		return;
 	}
 
-	// camera (invisible) and ghost, only sent to this viewer
-	g_cam[id] = create_entity("info_target");
-	g_ghost[id] = create_entity("info_target");
-	if (!is_valid_ent(g_cam[id]) || !is_valid_ent(g_ghost[id]))
+	// remember where the viewer was, to put them back afterwards
+	pev(id, pev_origin, g_retPos[id]);
+	pev(id, pev_v_angle, g_retAng[id]);
+	g_retDuck[id] = bool:(pev(id, pev_flags) & FL_DUCKING);
+	g_retTeam[id] = get_member(id, m_iTeam);
+	if (g_retTeam[id] != _:TEAM_TERRORIST && g_retTeam[id] != _:TEAM_CT)
+		g_retTeam[id] = _:TEAM_CT;
+
+	// the bot that runs the replay (the game draws players smoothly)
+	new name[32];
+	bot_name(t, name, charsmax(name));
+	new bot = engfunc(EngFunc_CreateFakeClient, name);
+	if (!bot)
 	{
-		stop_replay(id, false);
+		ArrayDestroy(frs);
+		client_print_color(id, print_team_default, "^4[TJ]^1 The server is full - a replay needs one free slot.");
 		return;
 	}
-	entity_set_string(g_cam[id], EV_SZ_classname, "tj_replay_cam");
-	entity_set_model(g_cam[id], "models/rpgrocket.mdl");
-	entity_set_int(g_cam[id], EV_INT_movetype, MOVETYPE_NOCLIP);
-	entity_set_int(g_cam[id], EV_INT_solid, SOLID_NOT);
-	entity_set_int(g_cam[id], EV_INT_rendermode, kRenderTransTexture);
-	entity_set_float(g_cam[id], EV_FL_renderamt, 0.0);
-	entity_set_edict(g_cam[id], EV_ENT_owner, id);
+	engfunc(EngFunc_FreeEntPrivateData, bot);
+	dllfunc(MetaFunc_CallGameEntity, "player", bot);
+	set_user_info(bot, "rate", "100000");
+	set_user_info(bot, "cl_updaterate", "102");
+	set_user_info(bot, "cl_lw", "1");
+	set_user_info(bot, "cl_lc", "1");
+	set_user_info(bot, "_vgui_menus", "0");
+	set_user_info(bot, "model", "gign");
+	new reject[128];
+	dllfunc(DLLFunc_ClientConnect, bot, name, "127.0.0.1", reject);
+	if (!is_user_connected(bot))
+		dllfunc(DLLFunc_ClientPutInServer, bot);
+	set_pev(bot, pev_flags, pev(bot, pev_flags) | FL_FAKECLIENT);
+	g_isReplayBot[bot] = true;
+	set_member(bot, m_iJoiningState, JOINED);
+	rg_set_user_team(bot, TEAM_CT, MODEL_CT_GIGN);
+	rg_round_respawn(bot);
 
-	entity_set_string(g_ghost[id], EV_SZ_classname, "tj_replay_ghost");
-	entity_set_model(g_ghost[id], "models/player/gign/gign.mdl");
-	entity_set_int(g_ghost[id], EV_INT_movetype, MOVETYPE_NOCLIP);
-	entity_set_int(g_ghost[id], EV_INT_solid, SOLID_NOT);
-	entity_set_edict(g_ghost[id], EV_ENT_owner, id);
-	entity_set_float(g_ghost[id], EV_FL_framerate, 1.0);
-	if (g_seqRun < 0)
-	{
-		g_seqIdle = max(lookup_sequence(g_ghost[id], "idle1"), 0);
-		g_seqRun = max(lookup_sequence(g_ghost[id], "run"), 0);
-		g_seqJump = max(lookup_sequence(g_ghost[id], "jump"), 0);
-		g_seqDuck = max(lookup_sequence(g_ghost[id], "crouch_idle"), 0);
-		g_seqDuckRun = max(lookup_sequence(g_ghost[id], "crouchrun"), 0);
-	}
-	g_isGhost[g_cam[id]] = true;
-	g_isGhost[g_ghost[id]] = true;
-
+	g_bot[id] = bot;
+	g_play[id] = frs;
 	g_playTrick[id] = t;
 	g_playIdx[id] = 0;
 	g_playClock[id] = 0.0;
 	g_playLastTime[id] = get_gametime();
 	g_playEndWait[id] = 0.0;
 	g_watching++;
+	drive_bot(id);
 
-	// hold the viewer still while watching
-	set_pev(id, pev_flags, pev(id, pev_flags) | FL_FROZEN);
-	clear_history(id);
-	update_replay(id);
-	attach_view(id, g_cam[id]);
+	// the viewer becomes a spectator of the bot
+	g_toSpec[id] = true;
+	set_member(id, m_bTeamChanged, false);
+	set_msg_block(get_user_msgid("DeathMsg"), BLOCK_ONCE);
+	// humans_join_team CT would send them straight back to CT
+	new hjt[16];
+	get_cvar_string("humans_join_team", hjt, charsmax(hjt));
+	set_cvar_string("humans_join_team", "any");
+	rg_join_team(id, TEAM_SPECTATOR);
+	set_cvar_string("humans_join_team", hjt);
+	g_toSpec[id] = false;
+	g_specTries[id] = 0;
+	set_task(0.2, "task_SpecBot", TASK_SPECBOT + id);
 	show_playing(id);
 }
 
-stop_replay(id, bool:tell)
+bot_name(t, out[], len)
 {
+	formatex(out, len, "[Replay] %s", g_trickName[t]);
+	out[31] = 0;
+}
+
+rename_bot(id)
+{
+	new name[32];
+	bot_name(g_playTrick[id], name, charsmax(name));
+	set_user_info(g_bot[id], "name", name);
+}
+
+// point the viewer's spectator camera at the bot (first person or chase)
+public task_SpecBot(taskid)
+{
+	new id = taskid - TASK_SPECBOT;
+	if (g_playTrick[id] < 0 || !is_user_connected(id))
+		return;
+	new bot = g_bot[id];
+	if (!is_user_alive(bot))
+	{
+		if (++g_specTries[id] < 15)
+			set_task(0.2, "task_SpecBot", taskid);
+		return;
+	}
+	rg_set_observer_mode(id, g_playThird[id] ? OBS_CHASE_FREE : OBS_IN_EYE);
+	new name[32];
+	get_user_name(bot, name, charsmax(name));
+	rg_observer_find_next_player(id, false, name);
+	if (pev(id, pev_iuser2) != bot && ++g_specTries[id] < 15)
+		set_task(0.2, "task_SpecBot", taskid);
+}
+
+stop_replay(id, bool:tell, bool:putBack = true)
+{
+	remove_task(TASK_SPECBOT + id);
 	if (g_playTrick[id] < 0 && g_play[id] == Invalid_Array)
 		return;
 	if (g_playTrick[id] >= 0)
@@ -3357,25 +3460,49 @@ stop_replay(id, bool:tell)
 	g_playTrick[id] = -1;
 	if (g_play[id] != Invalid_Array)
 		ArrayDestroy(g_play[id]);
-	if (is_user_connected(id))
+
+	new bot = g_bot[id];
+	g_bot[id] = 0;
+	if (bot > 0 && bot <= 32 && g_isReplayBot[bot] && is_user_connected(bot))
+		server_cmd("kick #%d", get_user_userid(bot));
+
+	// back into the game where they were
+	if (putBack && is_user_connected(id) && get_member(id, m_iTeam) == TEAM_SPECTATOR)
 	{
-		attach_view(id, id);
-		set_pev(id, pev_flags, pev(id, pev_flags) & ~FL_FROZEN);
-		clear_history(id);
+		set_member(id, m_bTeamChanged, false);
+		rg_set_user_team(id, g_retTeam[id], MODEL_AUTO);
+		set_member(id, m_iJoiningState, JOINED);
+		rg_round_respawn(id);
+		set_task(0.15, "task_PutBack", TASK_PUTBACK + id);
 	}
-	for (new k = 0; k < 2; k++)
-	{
-		new e = k ? g_ghost[id] : g_cam[id];
-		if (e > 0 && is_valid_ent(e))
-		{
-			g_isGhost[e] = false;
-			remove_entity(e);
-		}
-	}
-	g_cam[id] = 0;
-	g_ghost[id] = 0;
 	if (tell && is_user_connected(id))
 		client_print_color(id, print_team_default, "^4[TJ]^1 Replay stopped. ^4/replay^1 for another.");
+}
+
+public task_PutBack(taskid)
+{
+	new id = taskid - TASK_PUTBACK;
+	if (!is_user_alive(id))
+		return;
+	new Float:zero[3], Float:view[3];
+	if (g_retDuck[id])
+	{
+		set_pev(id, pev_flags, pev(id, pev_flags) | FL_DUCKING);
+		engfunc(EngFunc_SetSize, id, Float:{-16.0, -16.0, -18.0}, Float:{16.0, 16.0, 18.0});
+		view[2] = 12.0;
+	}
+	else
+		view[2] = 17.0;
+	set_pev(id, pev_view_ofs, view);
+	set_pev(id, pev_velocity, zero);
+	engfunc(EngFunc_SetOrigin, id, g_retPos[id]);
+	new Float:ang[3];
+	ang[0] = g_retAng[id][0];
+	ang[1] = g_retAng[id][1];
+	set_pev(id, pev_v_angle, ang);
+	set_pev(id, pev_angles, ang);
+	set_pev(id, pev_fixangle, 1);
+	clear_history(id);
 }
 
 show_playing(id)
@@ -3389,9 +3516,10 @@ show_playing(id)
 	len += formatex(menu[len], charsmax(menu) - len, "\r1. \wRestart^n");
 	len += formatex(menu[len], charsmax(menu) - len, "\r2. \wView: %s^n", g_playThird[id] ? "\yThird person" : "\yFirst person");
 	len += formatex(menu[len], charsmax(menu) - len, "\r3. \wSpeed: %s^n", g_playSlow[id] ? "\y0.5x" : "\y1x");
-	len += formatex(menu[len], charsmax(menu) - len, "\r4. \wGo to the trick start^n");
+	len += formatex(menu[len], charsmax(menu) - len, "\r4. \wOther replays^n");
+	len += formatex(menu[len], charsmax(menu) - len, "\r5. \wStop and go to the trick start^n");
 	len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \wStop");
-	show_menu(id, MENU_KEY_1 | MENU_KEY_2 | MENU_KEY_3 | MENU_KEY_4 | MENU_KEY_0, menu, -1, "TJ Playing");
+	show_menu(id, MENU_KEY_1 | MENU_KEY_2 | MENU_KEY_3 | MENU_KEY_4 | MENU_KEY_5 | MENU_KEY_0, menu, -1, "TJ Playing");
 }
 
 public mh_Playing(id, key)
@@ -3407,12 +3535,24 @@ public mh_Playing(id, key)
 			g_playClock[id] = 0.0;
 			g_playEndWait[id] = 0.0;
 		}
-		case 1: g_playThird[id] = !g_playThird[id];
+		case 1:
+		{
+			g_playThird[id] = !g_playThird[id];
+			g_specTries[id] = 0;
+			remove_task(TASK_SPECBOT + id);
+			set_task(0.05, "task_SpecBot", TASK_SPECBOT + id);
+		}
 		case 2: g_playSlow[id] = !g_playSlow[id];
 		case 3:
 		{
+			show_rep_tiers(id);
+			return PLUGIN_HANDLED;
+		}
+		case 4:
+		{
 			stop_replay(id, false);
-			goto_trick(id, t);
+			g_selTrick[id] = t;
+			set_task(0.4, "task_GotoTrick", TASK_PUTBACK + id);
 			return PLUGIN_HANDLED;
 		}
 		default:
@@ -3425,13 +3565,20 @@ public mh_Playing(id, key)
 	return PLUGIN_HANDLED;
 }
 
+public task_GotoTrick(taskid)
+{
+	new id = taskid - TASK_PUTBACK;
+	if (is_user_alive(id))
+		goto_trick(id, g_selTrick[id]);
+}
+
 public fw_StartFrame()
 {
 	if (g_watching <= 0)
 		return FMRES_IGNORED;
 	for (new id = 1; id <= 32; id++)
 		if (g_playTrick[id] >= 0)
-			update_replay(id);
+			drive_bot(id);
 	return FMRES_IGNORED;
 }
 
@@ -3442,14 +3589,24 @@ Float:wrap180(Float:a)
 	return a;
 }
 
-update_replay(id)
+// move the bot to where the runner was at this moment of the run
+drive_bot(id)
 {
-	if (!is_user_connected(id) || g_play[id] == Invalid_Array
-	 || !is_valid_ent(g_cam[id]) || !is_valid_ent(g_ghost[id]))
+	new bot = g_bot[id];
+	if (!is_user_connected(id) || g_play[id] == Invalid_Array || !is_user_connected(bot))
 	{
-		stop_replay(id, false);
+		stop_replay(id, false, bool:is_user_connected(id));
 		return;
 	}
+	// the viewer left spectator on their own
+	if (!g_toSpec[id] && get_member(id, m_iTeam) != TEAM_SPECTATOR && task_exists(TASK_SPECBOT + id) == 0 && g_playClock[id] > 0.5)
+	{
+		stop_replay(id, false, false);
+		client_print_color(id, print_team_default, "^4[TJ]^1 Replay stopped (you left spectator).");
+		return;
+	}
+	if (!is_user_alive(bot))
+		return;
 
 	new Float:now = get_gametime();
 	new Float:dt = now - g_playLastTime[id];
@@ -3483,79 +3640,53 @@ update_replay(id)
 		}
 	}
 
-	new Float:f = 0.0;
-	if (b[0] > a[0])
-		f = floatclamp((g_playClock[id] - a[0]) / (b[0] - a[0]), 0.0, 1.0);
+	new Float:f = 0.0, Float:span = b[0] - a[0];
+	if (span > 0.0)
+		f = floatclamp((g_playClock[id] - a[0]) / span, 0.0, 1.0);
 
-	new Float:pos[3], Float:pitch, Float:yaw;
+	new Float:pos[3], Float:vel[3], Float:va[3], Float:ang[3];
 	for (new k = 0; k < 3; k++)
+	{
 		pos[k] = a[1 + k] + (b[1 + k] - a[1 + k]) * f;
-	pitch = a[4] + (b[4] - a[4]) * f;
-	yaw = a[5] + wrap180(b[5] - a[5]) * f;
+		vel[k] = span > 0.0 ? (b[1 + k] - a[1 + k]) / span : 0.0;
+	}
+	if (g_playSlow[id])
+		for (new k = 0; k < 3; k++) vel[k] *= 0.5;
+	va[0] = a[4] + (b[4] - a[4]) * f;
+	va[1] = a[5] + wrap180(b[5] - a[5]) * f;
+	ang[0] = -va[0] / 3.0;
+	ang[1] = va[1];
 	new st = floatround(f < 0.5 ? a[6] : b[6]);
 	new bool:duck = bool:(st & ST_DUCK);
-	new bool:ground = bool:(st & ST_GROUND);
 
-	// ghost: the runner's body
-	new Float:gorg[3], Float:gang[3];
-	gorg = pos;                          // same origin a player model is drawn at
-	gang[1] = yaw;
-	entity_set_origin(g_ghost[id], gorg);
-	entity_set_vector(g_ghost[id], EV_VEC_angles, gang);
-	new Float:spd = floatsqroot((b[1] - a[1]) * (b[1] - a[1]) + (b[2] - a[2]) * (b[2] - a[2])) / floatmax(b[0] - a[0], 0.001);
-	new seq;
-	if (!ground) seq = g_seqJump;
-	else if (duck) seq = (spd > 20.0) ? g_seqDuckRun : g_seqDuck;
-	else seq = (spd > 20.0) ? g_seqRun : g_seqIdle;
-	if (entity_get_int(g_ghost[id], EV_INT_sequence) != seq)
+	new flags = pev(bot, pev_flags);
+	new Float:view[3];
+	if (duck)
 	{
-		entity_set_int(g_ghost[id], EV_INT_sequence, seq);
-		entity_set_float(g_ghost[id], EV_FL_animtime, now);
-		entity_set_float(g_ghost[id], EV_FL_frame, 0.0);
-	}
-	entity_set_int(g_ghost[id], EV_INT_effects, g_playThird[id] ? 0 : EF_NODRAW);
-
-	// camera
-	new Float:corg[3], Float:cang[3];
-	if (!g_playThird[id])
-	{
-		corg = pos;
-		corg[2] += duck ? 12.0 : 17.0;
-		cang[0] = pitch;
-		cang[1] = yaw;
+		flags |= FL_DUCKING;
+		view[2] = 12.0;
 	}
 	else
 	{
-		// behind and a bit above, without going through walls
-		new Float:want[3], Float:yr = yaw * M_PI / 180.0;
-		want[0] = pos[0] - floatcos(yr) * 110.0;
-		want[1] = pos[1] - floatsin(yr) * 110.0;
-		want[2] = pos[2] + 40.0;
-		new tr = 0;
-		engfunc(EngFunc_TraceLine, pos, want, IGNORE_MONSTERS, g_ghost[id], tr);
-		new Float:frac;
-		get_tr2(tr, TR_flFraction, frac);
-		for (new k = 0; k < 3; k++)
-			corg[k] = pos[k] + (want[k] - pos[k]) * floatmax(frac - 0.08, 0.0);
-		cang[0] = 15.0;
-		cang[1] = yaw;
+		flags &= ~FL_DUCKING;
+		view[2] = 17.0;
 	}
-	entity_set_origin(g_cam[id], corg);
-	entity_set_vector(g_cam[id], EV_VEC_angles, cang);
-	entity_set_vector(g_cam[id], EV_VEC_v_angle, cang);
-}
+	if (st & ST_GROUND) flags |= FL_ONGROUND; else flags &= ~FL_ONGROUND;
+	set_pev(bot, pev_flags, flags);
+	set_pev(bot, pev_view_ofs, view);
+	set_pev(bot, pev_movetype, MOVETYPE_NOCLIP);
+	set_pev(bot, pev_solid, SOLID_NOT);
+	set_pev(bot, pev_takedamage, DAMAGE_NO);
+	engfunc(EngFunc_SetOrigin, bot, pos);
+	set_pev(bot, pev_velocity, vel);
+	set_pev(bot, pev_v_angle, va);
+	set_pev(bot, pev_angles, ang);
 
-// the ghost and camera of a replay are only sent to the player watching it
-public fw_AddToFullPack(es, e, ent, host, hostflags, player, pSet)
-{
-	if (player || ent <= 0 || ent >= sizeof(g_isGhost) || !g_isGhost[ent])
-		return FMRES_IGNORED;
-	if (entity_get_edict(ent, EV_ENT_owner) == host)
-		return FMRES_IGNORED;
-	forward_return(FMV_CELL, 0);
-	return FMRES_SUPERCEDE;
+	new ms = clamp(floatround(dt * 1000.0), 0, 255);
+	engfunc(EngFunc_RunPlayerMove, bot, va, 0.0, 0.0, 0.0, duck ? IN_DUCK : 0, 0, ms);
+	// noclip moved it by its velocity; put it exactly where the run was
+	engfunc(EngFunc_SetOrigin, bot, pos);
 }
-
 
 // ---------------------------------------------------------------------
 // Changes from the KAYTOS admin page
