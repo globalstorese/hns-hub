@@ -32,7 +32,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "2.4"
+#define VERSION "2.5"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -133,6 +133,12 @@ new g_pbMs[33][MAX_TRICKS];
 new g_selTrick[33];
 new g_viewTrick[33];
 new bool:g_noclip[33];
+
+// checkpoint: exact spot, view and crouch
+new bool:g_cpHave[33];
+new Float:g_cpPos[33][3];
+new Float:g_cpAng[33][3];
+new bool:g_cpDuck[33];
 new bool:g_god[33];
 new bool:g_hideKnife[33];
 new bool:g_showName[33];
@@ -202,6 +208,8 @@ public plugin_init()
 	register_clcmd("say", "cmd_Say");
 	register_clcmd("say_team", "cmd_Say");
 	register_clcmd("tj_menu", "cmd_Menu");
+	register_clcmd("tj_cp", "cmd_Cp");      // bind a key: bind f "tj_cp"
+	register_clcmd("tj_gc", "cmd_Gc");      // bind a key: bind g "tj_gc"
 	register_clcmd("tj_trickname", "cmd_TrickName");
 	register_clcmd("tj_trgname", "cmd_TrgName");
 
@@ -1481,6 +1489,7 @@ reset_player(id)
 	g_selTrick[id] = -1;
 	g_viewTrick[id] = -1;
 	g_noclip[id] = false;
+	g_cpHave[id] = false;
 	g_god[id] = false;
 	g_hideKnife[id] = false;
 	g_showName[id] = true;
@@ -1620,6 +1629,73 @@ toggle_noclip(id)
 		client_print_color(id, print_team_default, "^4[TJ]^1 Noclip ^3OFF");
 }
 
+// Save where you stand, where you look and whether you are crouched.
+save_cp(id)
+{
+	if (!is_user_alive(id))
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 You must be alive to save a checkpoint.");
+		return;
+	}
+	pev(id, pev_origin, g_cpPos[id]);
+	pev(id, pev_v_angle, g_cpAng[id]);
+	g_cpAng[id][2] = 0.0;
+	g_cpDuck[id] = bool:(pev(id, pev_flags) & FL_DUCKING);
+	g_cpHave[id] = true;
+	client_print_color(id, print_team_default, "^4[TJ]^1 Checkpoint saved%s.", g_cpDuck[id] ? " ^4(crouched)^1" : "");
+}
+
+// Back to the checkpoint exactly as it was saved, standing still.
+go_cp(id)
+{
+	if (!is_user_alive(id))
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 You must be alive.");
+		return;
+	}
+	if (!g_cpHave[id])
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 No checkpoint yet - save one first (^4/cp^1).");
+		return;
+	}
+
+	// noclip off so the attempt counts; a teleport starts a fresh trick
+	if (g_noclip[id] || pev(id, pev_movetype) == MOVETYPE_NOCLIP)
+	{
+		g_noclip[id] = false;
+		set_user_noclip(id, 0);
+	}
+	clear_history(id);
+
+	new Float:zero[3], Float:view[3], flags = pev(id, pev_flags);
+	if (g_cpDuck[id])
+	{
+		// crouch first, so the smaller box fits where it was saved
+		set_pev(id, pev_flags, flags | FL_DUCKING);
+		engfunc(EngFunc_SetSize, id, Float:{-16.0, -16.0, -18.0}, Float:{16.0, 16.0, 18.0});
+		view[2] = 12.0;
+	}
+	else
+	{
+		set_pev(id, pev_flags, flags & ~FL_DUCKING);
+		engfunc(EngFunc_SetSize, id, Float:{-16.0, -16.0, -36.0}, Float:{16.0, 16.0, 36.0});
+		view[2] = 17.0;
+	}
+	set_pev(id, pev_view_ofs, view);
+	set_pev(id, pev_velocity, zero);
+	set_pev(id, pev_basevelocity, zero);
+	set_pev(id, pev_flFallVelocity, 0.0);
+	engfunc(EngFunc_SetOrigin, id, g_cpPos[id]);
+
+	new Float:ang[3];
+	ang[0] = g_cpAng[id][0];
+	ang[1] = g_cpAng[id][1];
+	set_pev(id, pev_v_angle, ang);
+	set_pev(id, pev_angles, ang);
+	set_pev(id, pev_punchangle, zero);
+	set_pev(id, pev_fixangle, 1);
+}
+
 toggle_god(id)
 {
 	g_god[id] = !g_god[id];
@@ -1697,6 +1773,10 @@ public cmd_Say(id)
 
 	if (equali(cmd, "tj") || equali(cmd, "tricks") || equali(cmd, "menu") || equali(cmd, "trick"))
 		show_main(id);
+	else if (equali(cmd, "cp") || equali(cmd, "checkpoint") || equali(cmd, "save"))
+		save_cp(id);
+	else if (equali(cmd, "gc") || equali(cmd, "gcp") || equali(cmd, "tp") || equali(cmd, "gocheck") || equali(cmd, "teleport"))
+		go_cp(id);
 	else if (equali(cmd, "noclip") || equali(cmd, "nc"))
 		toggle_noclip(id);
 	else if (equali(cmd, "god") || equali(cmd, "godmode"))
@@ -1722,6 +1802,18 @@ public cmd_Say(id)
 	else
 		return PLUGIN_CONTINUE;
 
+	return PLUGIN_HANDLED;
+}
+
+public cmd_Cp(id)
+{
+	save_cp(id);
+	return PLUGIN_HANDLED;
+}
+
+public cmd_Gc(id)
+{
+	go_cp(id);
 	return PLUGIN_HANDLED;
 }
 
@@ -1807,35 +1899,42 @@ public cmd_TrgName(id)
 // =====================================================================
 show_main(id)
 {
-	new menu[512], len;
+	new menu[768], len;
 	len = formatex(menu, charsmax(menu), "\yTrickJump^n\d%s - %d tricks^n^n", g_map, count_active());
-	len += formatex(menu[len], charsmax(menu) - len, "\r1. \wTricks \d(Tier 1-9)^n");
-	len += formatex(menu[len], charsmax(menu) - len, "\r2. \wNoclip %s^n", g_noclip[id] ? "\y[ON]" : "\d[OFF]");
-	len += formatex(menu[len], charsmax(menu) - len, "\r3. \wGodmode %s^n", g_god[id] ? "\y[ON]" : "\d[OFF]");
-	len += formatex(menu[len], charsmax(menu) - len, "\r4. \wHide knife %s^n", g_hideKnife[id] ? "\y[ON]" : "\d[OFF]");
-	len += formatex(menu[len], charsmax(menu) - len, "\r5. \wShow trigger name %s^n", g_showName[id] ? "\y[ON]" : "\d[OFF]");
-	if (g_selTrick[id] >= 0 && g_trickActive[g_selTrick[id]])
-		len += formatex(menu[len], charsmax(menu) - len, "\r6. \wGo to \y%s^n", g_trickName[g_selTrick[id]]);
+	len += formatex(menu[len], charsmax(menu) - len, "\r1. \wSave checkpoint \d(CP)^n");
+	if (g_cpHave[id])
+		len += formatex(menu[len], charsmax(menu) - len, "\r2. \wGo to checkpoint \d(GCP)^n^n");
 	else
-		len += formatex(menu[len], charsmax(menu) - len, "\d6. Go to trick start^n");
+		len += formatex(menu[len], charsmax(menu) - len, "\d2. Go to checkpoint (GCP)^n^n");
+	len += formatex(menu[len], charsmax(menu) - len, "\r3. \wTricks \d(Tier 1-9)^n");
+	len += formatex(menu[len], charsmax(menu) - len, "\r4. \wNoclip %s^n", g_noclip[id] ? "\y[ON]" : "\d[OFF]");
+	len += formatex(menu[len], charsmax(menu) - len, "\r5. \wGodmode %s^n", g_god[id] ? "\y[ON]" : "\d[OFF]");
+	len += formatex(menu[len], charsmax(menu) - len, "\r6. \wHide knife %s^n", g_hideKnife[id] ? "\y[ON]" : "\d[OFF]");
+	len += formatex(menu[len], charsmax(menu) - len, "\r7. \wShow trigger name %s^n", g_showName[id] ? "\y[ON]" : "\d[OFF]");
+	if (g_selTrick[id] >= 0 && g_trickActive[g_selTrick[id]])
+		len += formatex(menu[len], charsmax(menu) - len, "\r8. \wGo to \y%s^n", g_trickName[g_selTrick[id]]);
+	else
+		len += formatex(menu[len], charsmax(menu) - len, "\d8. Go to trick start^n");
 	if (is_tadmin(id))
-		len += formatex(menu[len], charsmax(menu) - len, "^n\r7. \yTAdmin^n");
+		len += formatex(menu[len], charsmax(menu) - len, "^n\r9. \yTAdmin^n");
 	len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \wExit");
 
-	show_menu(id, MENU_KEY_1 | MENU_KEY_2 | MENU_KEY_3 | MENU_KEY_4 | MENU_KEY_5 | MENU_KEY_6 | MENU_KEY_7 | MENU_KEY_0, menu, -1, "TJ Main");
+	show_menu(id, MENU_KEY_1 | MENU_KEY_2 | MENU_KEY_3 | MENU_KEY_4 | MENU_KEY_5 | MENU_KEY_6 | MENU_KEY_7 | MENU_KEY_8 | MENU_KEY_9 | MENU_KEY_0, menu, -1, "TJ Main");
 }
 
 public mh_Main(id, key)
 {
 	switch (key)
 	{
-		case 0: { show_tiers(id); return PLUGIN_HANDLED; }
-		case 1: toggle_noclip(id);
-		case 2: toggle_god(id);
-		case 3: toggle_knife(id);
-		case 4: g_showName[id] = !g_showName[id];
-		case 5: goto_trick(id, g_selTrick[id]);
-		case 6:
+		case 0: save_cp(id);
+		case 1: go_cp(id);
+		case 2: { show_tiers(id); return PLUGIN_HANDLED; }
+		case 3: toggle_noclip(id);
+		case 4: toggle_god(id);
+		case 5: toggle_knife(id);
+		case 6: g_showName[id] = !g_showName[id];
+		case 7: goto_trick(id, g_selTrick[id]);
+		case 8:
 		{
 			if (is_tadmin(id)) { show_admin(id); return PLUGIN_HANDLED; }
 		}
