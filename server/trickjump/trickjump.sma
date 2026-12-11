@@ -32,7 +32,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "2.2"
+#define VERSION "2.3"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -714,6 +714,7 @@ load_triggers()
 	new n;
 	for (new i = 1; i <= g_trgMax; i++)
 		if (g_trgUsed[i]) n++;
+	build_grid();
 	log_amx("[TJ] Loaded %d triggers (%d surfaces, %d boxes) for %s", n, g_polyCount, g_boxCount, g_map);
 }
 
@@ -851,22 +852,6 @@ Float:poly_dist(p, const Float:pt[3])
 	return best;
 }
 
-bool:poly_candidate(p, const Float:n[3], const Float:pt[3], Float:tol)
-{
-	if (!g_polyTrg[p])
-		return false;
-	if (floatabs(g_polyN[p][0] - n[0]) > 0.02 || floatabs(g_polyN[p][1] - n[1]) > 0.02 || floatabs(g_polyN[p][2] - n[2]) > 0.02)
-		return false;
-	new Float:dist = g_polyN[p][0] * pt[0] + g_polyN[p][1] * pt[1] + g_polyN[p][2] * pt[2];
-	if (floatabs(dist - g_polyD[p]) > 3.0)
-		return false;
-	for (new k = 0; k < 3; k++)
-	{
-		if (pt[k] < g_polyMin[p][k] - tol - 2.0 || pt[k] > g_polyMax[p][k] + tol + 2.0)
-			return false;
-	}
-	return true;
-}
 
 bool:box_overlap(const Float:amin[3], const Float:amax[3], const Float:bmin[3], const Float:bmax[3], Float:margin)
 {
@@ -876,6 +861,130 @@ bool:box_overlap(const Float:amin[3], const Float:amax[3], const Float:bmin[3], 
 			return false;
 	}
 	return true;
+}
+
+// ---------------------------------------------------------------------
+// Spatial grid over the surface polygons (256 x 256 unit cells)
+// ---------------------------------------------------------------------
+#define GRID_ORIGIN   -8192.0
+#define GRID_SIZE     256.0
+#define GRID_N        64
+#define MAX_CELLREF   16384
+
+new g_cellStart[GRID_N * GRID_N + 1];
+new g_cellList[MAX_CELLREF];
+
+grid_cell(Float:v)
+{
+	return clamp(floatround((v - GRID_ORIGIN) / GRID_SIZE, floatround_floor), 0, GRID_N - 1);
+}
+
+build_grid()
+{
+	new count[GRID_N * GRID_N];
+	for (new p = 0; p < g_polyCount; p++)
+	{
+		for (new x = grid_cell(g_polyMin[p][0] - 4.0); x <= grid_cell(g_polyMax[p][0] + 4.0); x++)
+			for (new y = grid_cell(g_polyMin[p][1] - 4.0); y <= grid_cell(g_polyMax[p][1] + 4.0); y++)
+				count[x * GRID_N + y]++;
+	}
+	new total = 0;
+	for (new c = 0; c < GRID_N * GRID_N; c++)
+	{
+		g_cellStart[c] = total;
+		total += count[c];
+		count[c] = 0;
+	}
+	g_cellStart[GRID_N * GRID_N] = total;
+	if (total > MAX_CELLREF)
+		log_amx("[TJ] Too many surface pieces for the grid (%d) - some may not count.", total);
+
+	for (new p = 0; p < g_polyCount; p++)
+	{
+		for (new x = grid_cell(g_polyMin[p][0] - 4.0); x <= grid_cell(g_polyMax[p][0] + 4.0); x++)
+			for (new y = grid_cell(g_polyMin[p][1] - 4.0); y <= grid_cell(g_polyMax[p][1] + 4.0); y++)
+			{
+				new c = x * GRID_N + y;
+				new at = g_cellStart[c] + count[c]++;
+				if (at < MAX_CELLREF)
+					g_cellList[at] = p;
+			}
+	}
+}
+
+// Which floor / ledge / surf polygon is the player's box resting on or sliding along?
+detect_surface(id, const Float:amin[3], const Float:amax[3], bool:onGround)
+{
+	new Float:mins[3], Float:maxs[3], Float:org[3], Float:c[3], Float:h[3];
+	pev(id, pev_origin, org);
+	pev(id, pev_mins, mins);
+	pev(id, pev_maxs, maxs);
+	for (new k = 0; k < 3; k++)
+	{
+		c[k] = org[k] + (mins[k] + maxs[k]) * 0.5;
+		h[k] = (maxs[k] - mins[k]) * 0.5;
+	}
+
+	new best = -1, bestFloor = -1;
+	new Float:bestScore = 99999.0, Float:bestFloorScore = 99999.0;
+	new Float:pt[3];
+
+	new x0 = grid_cell(amin[0] - 2.0), x1 = grid_cell(amax[0] + 2.0);
+	new y0 = grid_cell(amin[1] - 2.0), y1 = grid_cell(amax[1] + 2.0);
+	for (new gx = x0; gx <= x1; gx++)
+	{
+		for (new gy = y0; gy <= y1; gy++)
+		{
+			new cell = gx * GRID_N + gy;
+			new last = min(g_cellStart[cell + 1], MAX_CELLREF);
+			for (new i = g_cellStart[cell]; i < last; i++)
+			{
+				new p = g_cellList[i];
+				if (!g_polyTrg[p])
+					continue;
+				// quick box test
+				if (amax[0] < g_polyMin[p][0] - 2.0 || amin[0] > g_polyMax[p][0] + 2.0
+				 || amax[1] < g_polyMin[p][1] - 2.0 || amin[1] > g_polyMax[p][1] + 2.0
+				 || amax[2] < g_polyMin[p][2] - 2.0 || amin[2] > g_polyMax[p][2] + 3.0)
+					continue;
+
+				new Float:nx = g_polyN[p][0], Float:ny = g_polyN[p][1], Float:nz = g_polyN[p][2];
+				// distance from the box to the surface's plane (0 = touching)
+				new Float:support = h[0] * floatabs(nx) + h[1] * floatabs(ny) + h[2] * floatabs(nz);
+				new Float:dist = nx * c[0] + ny * c[1] + nz * c[2] - g_polyD[p] - support;
+				if (dist < -2.0 || dist > 2.5)
+					continue;
+
+				// the box corner / edge / face that touches the plane
+				pt[0] = c[0] - h[0] * fsgn(nx);
+				pt[1] = c[1] - h[1] * fsgn(ny);
+				pt[2] = c[2] - h[2] * fsgn(nz);
+
+				// how far that contact may lie from the polygon and still overlap it
+				new Float:fx = (floatabs(nx) < 0.001) ? h[0] : 0.0;
+				new Float:fy = (floatabs(ny) < 0.001) ? h[1] : 0.0;
+				new Float:tol = floatsqroot(fx * fx + fy * fy) + 1.0;
+
+				new Float:d = poly_dist(p, pt);
+				if (d > tol)
+					continue;
+
+				new Float:score = d + floatabs(dist);
+				if (nz >= 0.7)
+				{
+					if (score < bestFloorScore) { bestFloorScore = score; bestFloor = p; }
+				}
+				if (score < bestScore) { bestScore = score; best = p; }
+			}
+		}
+	}
+
+	// standing on the ground next to a ramp counts as the ground, not the ramp
+	if (onGround && bestFloor != -1)
+		return g_polyTrg[bestFloor];
+	if (best == -1)
+		return 0;
+	return g_polyTrg[best];
 }
 
 detect_trigger(id)
@@ -907,66 +1016,9 @@ detect_trigger(id)
 	if (!g_polyCount)
 		return 0;
 
-	// 3. surfaces: trace the player's hull a few units down
-	new Float:start[3], Float:end[3];
-	pev(id, pev_origin, start);
-	end[0] = start[0];
-	end[1] = start[1];
-	end[2] = start[2] - 4.0;
-
-	new bool:ducked = bool:(flags & FL_DUCKING);
-	engfunc(EngFunc_TraceHull, start, end, IGNORE_MONSTERS, ducked ? HULL_HEAD : HULL_HUMAN, id, 0);
-
-	new Float:frac;
-	get_tr2(0, TR_flFraction, frac);
-	if (frac >= 1.0 || get_tr2(0, TR_StartSolid))
-		return 0;
-
-	new Float:n[3], Float:pos[3];
-	get_tr2(0, TR_vecPlaneNormal, n);
-	get_tr2(0, TR_vecEndPos, pos);
-
-	new Float:tol;
-	if (n[2] >= 0.7)
-	{
-		if (!(flags & FL_ONGROUND))
-			return 0;
-		tol = 23.0;
-	}
-	else if (n[2] > 0.05)
-		tol = 4.0;
-	else
-		return 0;
-
-	// the point of the hull that rests on the surface
-	new Float:pt[3];
-	pt[0] = pos[0] - 16.0 * fsgn(n[0]);
-	pt[1] = pos[1] - 16.0 * fsgn(n[1]);
-	pt[2] = pos[2] - (ducked ? 18.0 : 36.0);
-
-	new lp = g_lastPoly[id];
-	if (lp >= 0 && lp < g_polyCount && poly_candidate(lp, n, pt, tol) && poly_dist(lp, pt) == 0.0)
-		return g_polyTrg[lp];
-
-	new best = -1;
-	new Float:bestd = tol + 0.01;
-	for (new p = 0; p < g_polyCount; p++)
-	{
-		if (!poly_candidate(p, n, pt, tol))
-			continue;
-		new Float:d = poly_dist(p, pt);
-		if (d < bestd)
-		{
-			bestd = d;
-			best = p;
-			if (d == 0.0)
-				break;
-		}
-	}
-	if (best == -1)
-		return 0;
-	g_lastPoly[id] = best;
-	return g_polyTrg[best];
+	// 3. surfaces (floors, ledges, surf ramps): checked against the map's own
+	// surface polygons, not an engine trace, so narrow ledges and ramps work.
+	return detect_surface(id, amin, amax, bool:(flags & FL_ONGROUND));
 }
 
 public fw_PostThink(id)
