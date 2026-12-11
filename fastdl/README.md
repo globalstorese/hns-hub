@@ -6,5 +6,5 @@ server's `cstrike` folder: put a new map's `.bsp` in `public/maps/`, and its
 skybox (`gfx/env`), models, sounds, sprites and overview in the same folders as
 on the server. Pushing to `main` deploys it (Deploy FastDL workflow).
 
-On the server: `sv_downloadurl "https://kaytos-fastdl.kevinerza1999.workers.dev/"`
-(set in `addons/amxmodx/configs/trickjump.cfg` on the Trick Jump server).
+On the servers: `sv_downloadurl "https://kaytos-fastdl.kevinerza1999.workers.dev/"`
+(Trick Jump: `addons/amxmodx/configs/trickjump.cfg`; HNS: `server.cfg`).
