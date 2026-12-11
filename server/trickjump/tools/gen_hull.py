@@ -50,8 +50,21 @@ def pip_xy(pts, x, y):
 def plane_z(n, d, x, y):
     return (d - n[0]*x - n[1]*y) / n[2]
 
-def main(bsp, src, dst):
+def main(bsp, src, dst, drop=()):
     T, P, other = read(src)
+    # triggers we don't want (e.g. 'hedge'): remove them and their faces
+    gone = {t for t, (k, name) in T.items() if any(name.rstrip('0123456789') == d for d in drop)}
+    if gone:
+        T = {t: v for t, v in T.items() if t not in gone}
+        P = [p for p in P if p[0] not in gone]
+        keep = []
+        for line in other:
+            s2 = line.split()
+            if s2 and s2[0] in ('T', 'P', 'B') and int(s2[1]) in gone:
+                continue
+            keep.append(line)
+        other = keep
+    LEDGES = not gone
     B, res = surfaces(bsp)
     frags = []
     for poly, n, od in res:
@@ -172,7 +185,7 @@ def main(bsp, src, dst):
                 if abs(plane_z(pn, pd, cx, cy) - ftop) > 12: continue
                 if pip_xy(ppts, cx, cy) > 6: continue
                 led = t; break
-            if led:
+            if led and LEDGES:
                 # cut the strip within 8 units (horizontally) of the top edge
                 cut_d = hx * mx + hy * my - 8.0
                 lo = clip_poly(f['pts'], (hx, hy, 0.0), cut_d, False)
@@ -238,4 +251,9 @@ def main(bsp, src, dst):
           'new triggers', [(t, T[t][1]) for t in added], 'ledge strips', ledge_split, 'H lines', len(out))
 
 if __name__ == '__main__':
-    main(*sys.argv[1:4])
+    # gen_hull.py map.bsp in.triggers out.triggers [--drop hedge]
+    a = sys.argv[1:]
+    drop = ()
+    if '--drop' in a:
+        i = a.index('--drop'); drop = tuple(a[i + 1].split(',')); a = a[:i] + a[i + 2:]
+    main(a[0], a[1], a[2], drop)
