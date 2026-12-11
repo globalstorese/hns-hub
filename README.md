@@ -5,6 +5,10 @@ count, match history with round-by-round stats, player search and profiles,
 plus the Trick Jump server: tricks by tier, records, top 10 per trick and who
 completed what.
 
+The switcher at the top of the menu picks a section: **HNS Matches** (home,
+matches, players, 5v5 and 1v1 ranked) or **Trick Jump** (home, tricks by tier,
+leaderboard), with CS:GO coming. Each section has its own menu.
+
 ## Run from source
     npm install
     npm start

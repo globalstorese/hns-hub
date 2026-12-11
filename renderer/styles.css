@@ -517,6 +517,8 @@ select:focus { border-color: var(--accent); outline: none; }
 .game-tile { flex: none; display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; font-family: var(--head); font-weight: 800; font-size: 13px; letter-spacing: .3px; color: #071014; }
 .game-tile.cs16 { background: linear-gradient(135deg, #2ae4f8, #1b8fd8); }
 .game-tile.csgo { background: linear-gradient(135deg, #ffb547, #f8308a); color: #1a0710; }
+.game-tile.tj { background: linear-gradient(135deg, #8ff07a, #1fae6b); color: #06150c; }
+body.sec-tj .nav[data-sec="hns"], body:not(.sec-tj) .nav[data-sec="tj"] { display: none; }
 .game-tile.big { width: 76px; height: 76px; border-radius: 20px; font-size: 26px; box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
 
 .games { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }
@@ -525,6 +527,10 @@ select:focus { border-color: var(--accent); outline: none; }
 .game-card:hover { transform: translateY(-2px); border-color: #34404d; }
 .game-card.current { border-color: color-mix(in srgb, var(--cyan) 45%, var(--line)); }
 .game-card.csgo.current { border-color: color-mix(in srgb, var(--pink) 45%, var(--line)); }
+.game-card.tj.current { border-color: color-mix(in srgb, #5fe39b 45%, var(--line)); }
+.game-card.tj .game-art { background: radial-gradient(circle at 30% 20%, rgba(143, 240, 122, .2), transparent 60%), radial-gradient(circle at 80% 90%, rgba(31, 174, 107, .25), transparent 55%), #0f1612; }
+.game-card.tj .game-open { color: #8ff07a; }
+.game-group { font-size: 12px; color: var(--muted); font-weight: 600; letter-spacing: .4px; text-transform: uppercase; }
 .game-art { display: grid; place-items: center; height: 150px; position: relative;
   background: radial-gradient(circle at 30% 20%, rgba(42, 228, 248, .22), transparent 60%), radial-gradient(circle at 80% 90%, rgba(27, 143, 216, .25), transparent 55%), #10141a; }
 .game-card.csgo .game-art { background: radial-gradient(circle at 30% 20%, rgba(255, 181, 71, .2), transparent 60%), radial-gradient(circle at 80% 90%, rgba(248, 48, 138, .25), transparent 55%), #14101a; }
@@ -616,3 +622,7 @@ a.row:hover { background: var(--panel-hover); }
   .tj-done { grid-template-columns: minmax(0, 1fr) 48px 84px 96px; }
   .tj-done > span:nth-child(4) { display: none; }
 }
+
+/* ---- Trick Jump section: home + leaderboard ------------------------------ */
+.tj-new { grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
+.tj-lead.head { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .6px; }

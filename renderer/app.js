@@ -131,6 +131,13 @@ async function refreshLive() {
 
 function renderSideStatus() {
   const svc = lastService;
+  if (game === 'tj') {
+    const l = lastTj && lastTj.live;
+    sideStatus.innerHTML = l
+      ? `<div style="display:flex;align-items:center;gap:8px;font-weight:600"><span class="dot"></span>${esc(l.players)} / ${esc(l.maxPlayers)} online</div><div class="small ellipsis">Trick Jump · ${esc(l.map)}</div>`
+      : `<div style="display:flex;align-items:center;gap:8px;font-weight:600"><span class="dot off"></span>Trick Jump</div><div class="small">Server not reporting</div>`;
+    return;
+  }
   if (GAMES[game] && GAMES[game].soon) {
     sideStatus.innerHTML = `<div style="display:flex;align-items:center;gap:8px;font-weight:600"><span class="dot grey"></span>CS:GO server</div>
       <div class="small">Coming soon</div>`;
@@ -154,9 +161,14 @@ function renderSideStatus() {
 // ---------------------------------------------------------------------------
 // Games: CS 1.6 (live) and CS:GO (coming soon). The chosen game is remembered.
 const GAMES = {
-  cs16: { key: 'cs16', name: 'Counter-Strike 1.6', short: 'CS 1.6', tile: '1.6', soon: false },
-  csgo: { key: 'csgo', name: 'Counter-Strike: Global Offensive', short: 'CS:GO', tile: 'GO', soon: true }
+  cs16: { key: 'cs16', name: 'HNS Matches', group: 'CS 1.6', short: 'HNS Matches', tile: '1.6', soon: false, home: '#/home' },
+  tj: { key: 'tj', name: 'Trick Jump', group: 'CS 1.6', short: 'Trick Jump', tile: 'TJ', soon: false, home: '#/tj-home' },
+  csgo: { key: 'csgo', name: 'Counter-Strike: Global Offensive', group: 'CS:GO', short: 'CS:GO', tile: 'GO', soon: true, home: '#/home' }
 };
+// Pages that belong to one section; opening one switches to that section.
+const TJ_PAGES = ['tj-home', 'tj', 'trick', 'tj-leaders'];
+const HNS_PAGES = ['home', 'matches', 'match', 'ranked', 'duel'];
+let lastTj = null; // latest Trick Jump overview (sidebar status)
 function savedGame() {
   try { return GAMES[localStorage.getItem('kt_game')] ? localStorage.getItem('kt_game') : null; } catch { return null; }
 }
@@ -166,6 +178,8 @@ function setGame(key) {
   try { localStorage.setItem('kt_game', game); } catch { /* not saved, still works this session */ }
   renderGameSwitch();
   renderSideStatus();
+  const navAdmin = document.getElementById('nav-admin');
+  if (navAdmin) navAdmin.href = game === 'tj' ? '#/admin/tj' : '#/admin';
 }
 const gameSwitch = document.getElementById('game-switch');
 function renderGameSwitch() {
@@ -173,30 +187,36 @@ function renderGameSwitch() {
   gameSwitch.innerHTML = `
     <a class="game-current" href="#/games" title="Switch game">
       <span class="game-tile ${g.key}">${esc(g.tile)}</span>
-      <span class="game-names"><span class="game-name">${esc(g.short)}</span><span class="game-hint">${g.soon ? 'Coming soon' : 'Switch game'}</span></span>
+      <span class="game-names"><span class="game-name">${esc(g.short)}</span><span class="game-hint">${g.soon ? 'Coming soon' : esc(g.group) + ' · switch'}</span></span>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></svg>
     </a>`;
   document.body.classList.toggle('game-soon', !!g.soon);
+  document.body.classList.toggle('sec-tj', g.key === 'tj');
 }
 
 async function screenGames() {
-  let info = null;
+  let info = null, tj = null;
   try { info = await hns.home(); } catch { /* the card still works without numbers */ }
+  try { tj = await hns.tj(); lastTj = tj; } catch { /* same */ }
+  const tjLive = tj && tj.live;
+  const tjLine = tjLive ? `${esc(tjLive.players)} / ${esc(tjLive.maxPlayers)} online · ${esc(tjLive.map)}` : 'Trick Jump server not reporting';
   const live = info && info.live;
   const online = live ? `${esc(live.players)} / ${esc(live.maxPlayers)} online · ${esc(live.map)}` : 'Server status unavailable';
   const card = (g, body, status) => `
     <button class="card game-card ${g.key}${game === g.key ? ' current' : ''}" type="button" data-game="${g.key}">
       <span class="game-art"><span class="game-tile big ${g.key}">${esc(g.tile)}</span></span>
       <span class="game-body">
+        <span class="game-group">${esc(g.group)}</span>
         <span class="game-row"><span class="game-title">${esc(g.name)}</span>${status}</span>
         <span class="game-text">${body}</span>
         <span class="game-open">${g.soon ? 'Take a look' : 'Open'} <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></span>
       </span>
     </button>`;
   view.innerHTML = `
-    <div class="page-head"><div class="titles"><h1>Choose a game</h1><div class="sub">KAYTOS runs mixes, stats and ranked on more than one game. Pick where you want to go.</div></div></div>
+    <div class="page-head"><div class="titles"><h1>Choose where to go</h1><div class="sub">HNS Matches and Trick Jump on CS 1.6, and CS:GO soon. You can switch any time from the top of the menu.</div></div></div>
     <section class="games" aria-label="Games">
-      ${card(GAMES.cs16, `Hide'n'Seek mixes, 5v5 and 1v1 ranked, live mix view and Trick Jump.<br><span class="muted">${online}</span>`, '<span class="pill on"><span class="dot"></span>Live</span>')}
+      ${card(GAMES.cs16, `Hide'n'Seek mixes, match history, 5v5 and 1v1 ranked and the live mix view.<br><span class="muted">${online}</span>`, '<span class="pill on"><span class="dot"></span>Live</span>')}
+      ${card(GAMES.tj, `Tricks in tiers 1-9, records, top 10 per trick and the Trick Jump leaderboard.<br><span class="muted">${tjLine}</span>`, tjLive ? '<span class="pill on"><span class="dot"></span>Live</span>' : '')}
       ${card(GAMES.csgo, 'The KAYTOS CS:GO server is on its way. Matches, players, ranked and live mixes will work the same as on CS 1.6.', '<span class="pill soon">Coming soon</span>')}
     </section>`;
 }
@@ -222,7 +242,7 @@ function screenComingSoon(page) {
       <h2>CS:GO is coming to KAYTOS</h2>
       <p class="muted">${esc(what)} We're setting up the CS:GO server now. Everything you know from CS 1.6 will be here too.</p>
       <div class="soon-list">${list}</div>
-      <div class="actions"><button class="btn primary" type="button" data-game="cs16">Back to CS 1.6</button><a class="btn ghost" href="#/games">All games</a></div>
+      <div class="actions"><button class="btn primary" type="button" data-game="cs16">Back to HNS Matches</button><a class="btn ghost" href="#/games">All games</a></div>
     </section>`;
 }
 
@@ -231,7 +251,8 @@ document.addEventListener('click', (e) => {
   if (!g) return;
   e.preventDefault();
   setGame(g.dataset.game);
-  if (location.hash === '#/home') route(); else location.hash = '#/home';
+  const home = GAMES[game].home;
+  if (location.hash === home) route(); else location.hash = home;
 });
 
 // ---------------------------------------------------------------------------
@@ -950,6 +971,8 @@ function tjLiveCard(l) {
 
 async function screenTj(tierArg) {
   const d = await hns.tj();
+  lastTj = d;
+  renderSideStatus();
   const tier = Number(tierArg) >= 1 && Number(tierArg) <= 9 ? Number(tierArg) : 0;
   const count = (t) => d.tricks.filter((x) => x.tier === t).length;
   const tabs = `
@@ -978,13 +1001,26 @@ async function screenTj(tierArg) {
       </section>`;
   }).join('');
 
-  const leaders = d.leaders.map((l) => `
-    <a class="row tj-lead${placeCls(l.rank)}" href="#/player/${encodeURIComponent(l.id)}">
-      <span class="rank-no">${esc(l.rank)}</span>
-      <span class="who who-inline">${avatar(l.name, 'sm', l.avatar)}<span class="ellipsis" style="font-weight:500">${esc(l.name)}</span></span>
-      <span class="right muted num">${esc(l.completed)}/${esc(d.totals.tricks)}</span>
-      <span class="right num" style="font-weight:700">${esc(l.points)}</span>
-    </a>`).join('');
+  const l = d.live;
+  view.innerHTML = `
+    <div class="page-head">
+      <div class="titles"><h1>Tricks</h1>
+        <div class="sub">${esc(d.maps.join(', ') || 'No tricks yet')} · ${esc(d.totals.tricks)} tricks in tiers 1-9, in the order they were made${d.sample ? ' &nbsp;<span class="pill sample">Sample data</span>' : ''}</div>
+      </div>
+      ${l && l.address ? `<a class="btn primary" href="#" data-join="${esc(l.address)}">Join Trick Jump</a>` : ''}
+    </div>
+    ${tabs}
+    <div style="display:flex;flex-direction:column;gap:24px;min-width:0">
+      ${tiers || '<section class="card list"><div class="empty">No tricks yet. TAdmins create them in game with /tadmin.</div></section>'}
+    </div>`;
+}
+
+// Trick Jump home: the server, totals, latest runs, top of the leaderboard, newest tricks.
+async function screenTjHome() {
+  const d = await hns.tj();
+  lastTj = d;
+  renderSideStatus();
+  const l = d.live;
 
   const recent = d.recent.map((r) => `
     <a class="row tj-recent" href="#/trick/${encodeURIComponent(r.trickId)}">
@@ -995,35 +1031,76 @@ async function screenTj(tierArg) {
       <span class="right"><span class="tj-time">${esc(tjTime(r.timeMs))}</span>${r.record ? '<span class="tj-recflag">Record</span>' : ''}</span>
     </a>`).join('');
 
-  const l = d.live;
+  const top = d.leaders.slice(0, 5).map((p) => tjLeaderRow(p, d.totals.tricks)).join('');
+
+  const newest = [...d.tricks].sort((a, b) => (a.created < b.created ? 1 : -1)).slice(0, 6).map((t) => `
+    <a class="row tj-new" href="#/trick/${encodeURIComponent(t.id)}">
+      <span style="display:flex;align-items:center;gap:10px;min-width:0">${tjTier(t.tier)}<span class="tj-name"><span class="ellipsis" style="font-weight:600">${esc(t.name)}</span>${tjRoute(t.route)}</span></span>
+      <span class="right muted" style="font-size:13px">${t.creator ? 'by ' + esc(t.creator) + ' · ' : ''}${esc(when(t.created))}</span>
+    </a>`).join('');
+
+  const records = d.tricks.filter((t) => t.record).length;
+  const tiles = [
+    ['Tricks', d.totals.tricks, 'in tiers 1-9'],
+    ['Runs', d.totals.runs, 'every finish counts'],
+    ['Players', d.totals.players, 'have done a trick'],
+    ['Records', records, 'tricks with a record']
+  ].map(([k, v, n]) => `<div class="card tile"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span><span class="n">${esc(n)}</span></div>`).join('');
+
   view.innerHTML = `
     <div class="page-head">
       <div class="titles"><h1>Trick Jump</h1>
-        <div class="sub">${esc(d.maps.join(', ') || 'No tricks yet')} · ${esc(d.totals.tricks)} tricks · ${esc(d.totals.runs)} runs by ${esc(d.totals.players)} players${d.sample ? ' &nbsp;<span class="pill sample">Sample data</span>' : ''}</div>
+        <div class="sub">CS 1.6 · ${esc(d.maps.join(', ') || 'no tricks yet')}${d.sample ? ' &nbsp;<span class="pill sample">Sample data</span>' : ''}</div>
       </div>
       <div style="display:flex;gap:10px;flex-wrap:wrap">
         ${typeof adminUser !== 'undefined' && adminUser && perm('map') ? '<a class="btn ghost" href="#/admin/tj">Change map</a>' : ''}
-  ${l && l.address ? `<a class="btn primary" href="#" data-join="${esc(l.address)}">Join Trick Jump</a>` : ''}
+        ${l && l.address ? `<a class="btn primary" href="#" data-join="${esc(l.address)}">Join Trick Jump</a>` : ''}
       </div>
     </div>
     ${tjLiveCard(l)}
-    ${tabs}
+    <section class="tiles" aria-label="Totals">${tiles}</section>
     <div class="cols">
       <div class="wide" style="display:flex;flex-direction:column;gap:24px;min-width:0">
-        ${tiers || '<section class="card list"><div class="empty">No tricks yet. TAdmins create them in game with /tadmin.</div></section>'}
+        <section class="card list" aria-label="Latest runs">
+          <div class="card-head"><h2>Latest runs</h2><a class="small" href="#/tj">All tricks</a></div>
+          ${recent || '<div class="empty">No runs yet. Finish a trick on the server and it shows up here.</div>'}
+        </section>
+        <section class="card list" aria-label="Newest tricks">
+          <div class="card-head"><h2>Newest tricks</h2></div>
+          ${newest || '<div class="empty">No tricks yet. TAdmins create them in game with /tadmin.</div>'}
+        </section>
       </div>
       <div class="narrow" style="display:flex;flex-direction:column;gap:24px;min-width:0">
-        <section class="card list" aria-label="Most tricks">
-          <div class="card-head"><h2>Leaderboard</h2><span class="small">Done · points</span></div>
-          ${leaders || '<div class="empty">Nobody has finished a trick yet.</div>'}
-          <div class="tj-note">Points = the tier of every trick you have completed, added up.</div>
-        </section>
-        <section class="card list" aria-label="Latest runs">
-          <div class="card-head"><h2>Latest runs</h2></div>
-          ${recent || '<div class="empty">No runs yet.</div>'}
+        <section class="card list" aria-label="Top players">
+          <div class="card-head"><h2>Leaderboard</h2><a class="small" href="#/tj-leaders">See all</a></div>
+          ${top || '<div class="empty">Nobody has finished a trick yet.</div>'}
         </section>
       </div>
     </div>`;
+}
+
+function tjLeaderRow(l, total) {
+  return `
+    <a class="row tj-lead${placeCls(l.rank)}" href="#/player/${encodeURIComponent(l.id)}">
+      <span class="rank-no">${esc(l.rank)}</span>
+      <span class="who who-inline">${avatar(l.name, 'sm', l.avatar)}<span class="ellipsis" style="font-weight:500">${esc(l.name)}</span></span>
+      <span class="right muted num">${esc(l.completed)}/${esc(total)}</span>
+      <span class="right num" style="font-weight:700">${esc(l.points)}</span>
+    </a>`;
+}
+
+async function screenTjLeaders() {
+  const d = await hns.tj();
+  lastTj = d;
+  renderSideStatus();
+  const rows = d.leaders.map((p) => tjLeaderRow(p, d.totals.tricks)).join('');
+  view.innerHTML = `
+    <div class="page-head"><div class="titles"><h1>Leaderboard</h1>
+      <div class="sub">Trick Jump · points = the tier of every trick you have completed, added up (a Tier 5 trick gives 5)</div></div></div>
+    <section class="card list" aria-label="Leaderboard" style="max-width:860px">
+      <div class="row tj-lead head"><span>#</span><span>Player</span><span class="right">Done</span><span class="right">Points</span></div>
+      ${rows || '<div class="empty">Nobody has finished a trick yet.</div>'}
+    </section>`;
 }
 
 async function screenTrick(id) {
@@ -1072,7 +1149,7 @@ async function screenTrick(id) {
     </li>`).join('');
 
   view.innerHTML = `
-    <a class="back" href="#/tj/${esc(t.tier)}">${ICON_BACK}Trick Jump · Tier ${esc(t.tier)}</a>
+    <a class="back" href="#/tj/${esc(t.tier)}">${ICON_BACK}Tricks · Tier ${esc(t.tier)}</a>
     <section class="tj-head" style="--tc:${tjColor(t.tier)}">
       <div class="titles">
         <div class="name-line">${tjTier(t.tier, true)}<h1>${esc(t.name)}</h1></div>
@@ -1461,7 +1538,13 @@ async function loadPage(quiet) {
   stopLiveMix();
   const hash = location.hash || '#/home';
   const [, page, arg] = hash.split('/');
-  const navKey = page === 'match' ? 'matches' : page === 'player' ? 'players' : page === 'login' ? 'admin' : page === 'trick' ? 'tj' : page;
+  // Each section (HNS Matches / Trick Jump) has its own pages: follow the page.
+  if (TJ_PAGES.includes(page) && game !== 'tj' && !GAMES[game].soon) setGame('tj');
+  if (HNS_PAGES.includes(page) && game === 'tj') {
+    if (page === 'home' || !page) { location.hash = '#/tj-home'; return; }
+    setGame('cs16');
+  }
+  const navKey = page === 'match' ? 'matches' : page === 'player' ? (game === 'tj' ? '' : 'players') : page === 'login' ? 'admin' : page === 'trick' ? 'tj' : page;
   document.querySelectorAll('[data-nav]').forEach((a) => {
     a.classList.toggle('active', a.dataset.nav === navKey);
     if (a.dataset.nav === navKey) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
@@ -1469,7 +1552,7 @@ async function loadPage(quiet) {
 
   if (!quiet) view.innerHTML = '<div class="loading">Loading…</div>';
   try {
-    const soonKey = page === 'match' ? 'matches' : page === 'player' ? 'players' : page === 'login' ? 'admin' : page === 'trick' ? 'tj' : (SOON_PAGES[page] ? page : 'home');
+    const soonKey = page === 'match' ? 'matches' : page === 'player' ? 'players' : page === 'login' ? 'admin' : TJ_PAGES.includes(page) ? 'tj' : (SOON_PAGES[page] ? page : 'home');
     if (page === 'games') await screenGames();
     else if (GAMES[game].soon && page !== 'settings') screenComingSoon(soonKey);
     else switch (page) {
@@ -1479,11 +1562,13 @@ async function loadPage(quiet) {
       case 'ranked': await screenRanked(arg === 'ct' ? 'ct' : 't'); break;
       case 'duel': await screenDuel(); break;
       case 'tj': await screenTj(arg); break;
+      case 'tj-home': await screenTjHome(); break;
+      case 'tj-leaders': await screenTjLeaders(); break;
       case 'trick': await screenTrick(decodeURIComponent(arg || '')); break;
       case 'player': await screenPlayer(decodeURIComponent(arg || '')); break;
       case 'settings': await screenSettings(); break;
       case 'login': await screenLogin(); break;
-      case 'admin': await screenAdmin(arg || 'players'); break;
+      case 'admin': await screenAdmin(arg || (game === 'tj' ? 'tj' : 'players')); break;
       default: await screenHome();
     }
   } catch (err) {
@@ -1543,6 +1628,9 @@ window.addEventListener('hashchange', route);
         const y = window.scrollY;
         await route(true);
         window.scrollTo(0, y);
+      } else if (game === 'tj') {
+        try { lastTj = await hns.tj(); } catch { /* keep the last one */ }
+        renderSideStatus();
       } else {
         await refreshLive();
       }
