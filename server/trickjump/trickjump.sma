@@ -17,7 +17,11 @@
  * each trigger and pressing "Add Trigger", then "Finish trick" on the last.
  * TAdmins can also rename / merge / delete triggers and draw new box triggers.
  *
- * Chat: /tj /tricks /menu, /noclip, /god, /toggleknife, /start, /top, /tadmin
+ * Replays: every run is recorded; when someone sets the #1 time on a trick
+ * the run is saved to data/trickjump/replays/<map>_<trick id>.rpl and anyone
+ * can watch it with /replay (tier -> trick), first or third person.
+ *
+ * Chat: /tj /tricks /menu, /cp /gc, /replay, /noclip, /god, /toggleknife, /start, /top, /tadmin
  */
 
 #include <amxmodx>
@@ -32,7 +36,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "2.5"
+#define VERSION "2.6"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -73,6 +77,17 @@
 #define TASK_POLL     58000
 #define TASK_MAPCHG   58100
 #define TASK_ADMINS   58200
+#define TASK_REPSAVE  58300
+
+// replays
+#define REC_RATE      0.0095        // record ~100 frames a second
+#define REC_MAX       6000          // 60 s of frames kept per player
+#define REC_CELLS     7             // time x y z pitch yaw state
+#define REC_PRE       0.5           // seconds kept before the run starts
+#define REC_POST      0.6           // and after the landing
+#define REP_MAGIC     0x31524A54    // "TJR1"
+#define ST_DUCK       1
+#define ST_GROUND     2
 #define POLL_EVERY    3.0
 
 #define LIVE_EVERY    10.0
@@ -119,6 +134,33 @@ new g_trickLen[MAX_TRICKS];
 new g_trickRoute[MAX_TRICKS][MAX_ROUTE];
 new Float:g_trickStart[MAX_TRICKS][4];  // x y z yaw
 new bool:g_trickActive[MAX_TRICKS];
+new g_recMs[MAX_TRICKS];                 // #1 time on the trick (from the database)
+new g_repMs[MAX_TRICKS];                 // time of the saved replay (0 = none)
+new g_repName[MAX_TRICKS][32];           // who did it
+
+// recording (ring buffer of the last REC_MAX frames per player)
+new Array:g_rec[33] = { Invalid_Array, ... };
+new g_recHead[33], g_recCount[33];
+new Float:g_recLast[33];
+// a #1 run waiting for its last frames before it is saved
+new g_saveTrick[33] = { -1, ... };
+new g_saveMs[33];
+new Float:g_saveFrom[33];
+
+// watching a replay
+new Array:g_play[33] = { Invalid_Array, ... };
+new g_playTrick[33] = { -1, ... };
+new g_playIdx[33];
+new Float:g_playClock[33];
+new Float:g_playLastTime[33];
+new Float:g_playEndWait[33];
+new bool:g_playThird[33];
+new bool:g_playSlow[33];
+new g_cam[33], g_ghost[33];
+new bool:g_isGhost[2048];
+new g_watching;
+new g_seqIdle = -1, g_seqRun = -1, g_seqJump = -1, g_seqDuck = -1, g_seqDuckRun = -1;
+new g_repDir[160];
 
 // ------------------------------------------------------------- players
 new g_cur[33];                          // trigger the player is on right now (0 = none)
@@ -182,6 +224,8 @@ new Trie:g_tAdmins;   // [0] fps_max too high, [1] fps_override on: checks in a 
 public plugin_precache()
 {
 	g_beam = precache_model("sprites/laserbeam.spr");
+	precache_model("models/rpgrocket.mdl");
+	precache_model("models/player/gign/gign.mdl");
 }
 
 public plugin_init()
@@ -210,6 +254,7 @@ public plugin_init()
 	register_clcmd("tj_menu", "cmd_Menu");
 	register_clcmd("tj_cp", "cmd_Cp");      // bind a key: bind f "tj_cp"
 	register_clcmd("tj_gc", "cmd_Gc");      // bind a key: bind g "tj_gc"
+	register_clcmd("tj_replay", "cmd_Replay");
 	register_clcmd("tj_trickname", "cmd_TrickName");
 	register_clcmd("tj_trgname", "cmd_TrgName");
 
@@ -221,8 +266,12 @@ public plugin_init()
 	register_menucmd(register_menuid("TJ Trg"),     1023, "mh_Trg");
 	register_menucmd(register_menuid("TJ Pick"),    1023, "mh_PickTier");
 	register_menucmd(register_menuid("TJ Delete"),  1023, "mh_Delete");
+	register_menucmd(register_menuid("TJ RepTiers"), 1023, "mh_RepTiers");
+	register_menucmd(register_menuid("TJ Playing"), 1023, "mh_Playing");
 
 	register_forward(FM_PlayerPostThink, "fw_PostThink", 1);
+	register_forward(FM_StartFrame, "fw_StartFrame", 1);
+	register_forward(FM_AddToFullPack, "fw_AddToFullPack", 0);
 	RegisterHam(Ham_Spawn, "player", "fw_Spawn_Post", 1);
 	RegisterHam(Ham_Item_Deploy, "weapon_knife", "fw_KnifeDeploy_Post", 1);
 
@@ -262,6 +311,7 @@ public plugin_cfg()
 	load_triggers();
 	db_init();
 	load_tricks();
+	load_replays();
 	report_maps();
 	task_LoadAdmins();
 	set_task(3.0, "task_Live");
@@ -1088,6 +1138,8 @@ public fw_PostThink(id)
 	if (!is_user_alive(id))
 		return FMRES_IGNORED;
 
+	record_frame(id);
+
 	if (g_noclip[id] || pev(id, pev_movetype) == MOVETYPE_NOCLIP)
 	{
 		g_cur[id] = 0;
@@ -1359,6 +1411,22 @@ load_tricks()
 	}
 	SQL_FreeHandle(q);
 	log_amx("[TJ] Loaded %d tricks for %s", loaded, g_map);
+
+	// #1 time per trick, so we know when a run is a new record
+	for (new t = 0; t < g_trickCount; t++)
+		g_recMs[t] = 0;
+	q = SQL_PrepareQuery(g_db, "SELECT trick_id, MIN(time_ms) FROM tj_times WHERE map='%s' GROUP BY trick_id", g_map);
+	if (SQL_Execute(q))
+	{
+		while (SQL_MoreResults(q))
+		{
+			new t = trick_by_dbid(SQL_ReadResult(q, 0));
+			if (t >= 0)
+				g_recMs[t] = SQL_ReadResult(q, 1);
+			SQL_NextRow(q);
+		}
+	}
+	SQL_FreeHandle(q);
 }
 
 bool:route_valid(t)
@@ -1392,6 +1460,13 @@ finish_trick(id, t, ms)
 	new name[32], timestr[16];
 	get_user_name(id, name, charsmax(name));
 	format_ms(ms, timestr, charsmax(timestr));
+
+	// a new #1 time: keep this run as the trick's replay
+	if (g_recMs[t] == 0 || ms < g_recMs[t])
+	{
+		g_recMs[t] = ms;
+		queue_replay(id, t, ms);
+	}
 
 	new bool:pb = (g_pbMs[id][t] == 0 || ms < g_pbMs[id][t]);
 	new oldpb = g_pbMs[id][t];
@@ -1470,11 +1545,23 @@ format_ms(ms, out[], len)
 public client_putinserver(id)
 {
 	reset_player(id);
+	if (g_rec[id] == Invalid_Array)
+		g_rec[id] = ArrayCreate(REC_CELLS, REC_MAX);
+	ArrayResize(g_rec[id], REC_MAX);
+	g_recHead[id] = 0;
+	g_recCount[id] = 0;
 	set_task(1.0, "task_LoadPB", TASK_LOADPB + id);
 }
 
 public client_disconnected(id)
 {
+	if (g_saveTrick[id] >= 0)
+		save_replay(id);         // don't lose a #1 run if they leave right away
+	remove_task(TASK_REPSAVE + id);
+	stop_replay(id, false);
+	if (g_rec[id] != Invalid_Array)
+		ArrayDestroy(g_rec[id]);
+	g_recCount[id] = 0;
 	reset_player(id);
 	remove_task(TASK_LOADPB + id);
 	remove_task(TASK_EQUIP + id);
@@ -1773,6 +1860,8 @@ public cmd_Say(id)
 
 	if (equali(cmd, "tj") || equali(cmd, "tricks") || equali(cmd, "menu") || equali(cmd, "trick"))
 		show_main(id);
+	else if (equali(cmd, "replay") || equali(cmd, "replays") || equali(cmd, "rp"))
+		show_rep_tiers(id);
 	else if (equali(cmd, "cp") || equali(cmd, "checkpoint") || equali(cmd, "save"))
 		save_cp(id);
 	else if (equali(cmd, "gc") || equali(cmd, "gcp") || equali(cmd, "tp") || equali(cmd, "gocheck") || equali(cmd, "teleport"))
@@ -1802,6 +1891,12 @@ public cmd_Say(id)
 	else
 		return PLUGIN_CONTINUE;
 
+	return PLUGIN_HANDLED;
+}
+
+public cmd_Replay(id)
+{
+	show_rep_tiers(id);
 	return PLUGIN_HANDLED;
 }
 
@@ -2889,4 +2984,525 @@ draw_line(id, Float:x1, Float:y1, Float:z1, Float:x2, Float:y2, Float:z2, r, g, 
 	write_byte(200);
 	write_byte(0);
 	message_end();
+}
+
+
+// =====================================================================
+// Replays
+// =====================================================================
+// Recording: every player's last 60 s of movement sits in a ring buffer.
+// When a run is a new #1 time, the frames from just before the start to
+// just after the landing are written to a file. Watching uses a camera
+// entity (first person: the runner's own eyes and aim; third person: behind
+// a ghost model). The ghost and camera are only sent to the viewer.
+
+record_frame(id)
+{
+	if (g_rec[id] == Invalid_Array)
+		return;
+	new Float:now = get_gametime();
+	if (now - g_recLast[id] < REC_RATE)
+		return;
+	g_recLast[id] = now;
+
+	new Float:fr[REC_CELLS], Float:o[3], Float:a[3];
+	pev(id, pev_origin, o);
+	pev(id, pev_v_angle, a);
+	new flags = pev(id, pev_flags);
+	fr[0] = now;
+	fr[1] = o[0]; fr[2] = o[1]; fr[3] = o[2];
+	fr[4] = a[0]; fr[5] = a[1];
+	fr[6] = float(((flags & FL_DUCKING) ? ST_DUCK : 0) | ((flags & FL_ONGROUND) ? ST_GROUND : 0));
+	ArraySetArray(g_rec[id], g_recHead[id], fr);
+	g_recHead[id] = (g_recHead[id] + 1) % REC_MAX;
+	if (g_recCount[id] < REC_MAX)
+		g_recCount[id]++;
+}
+
+queue_replay(id, t, ms)
+{
+	if (g_saveTrick[id] >= 0)
+	{
+		remove_task(TASK_REPSAVE + id);
+		save_replay(id);
+	}
+	g_saveTrick[id] = t;
+	g_saveMs[id] = ms;
+	g_saveFrom[id] = get_gametime() - float(ms) / 1000.0 - REC_PRE;
+	set_task(REC_POST, "task_SaveReplay", TASK_REPSAVE + id);
+}
+
+public task_SaveReplay(taskid)
+{
+	save_replay(taskid - TASK_REPSAVE);
+}
+
+replay_file(t, out[], len)
+{
+	formatex(out, len, "%s/%s_%d.rpl", g_repDir, g_map, g_trickDbId[t]);
+}
+
+save_replay(id)
+{
+	new t = g_saveTrick[id];
+	g_saveTrick[id] = -1;
+	if (t < 0 || t >= g_trickCount || g_rec[id] == Invalid_Array || !g_recCount[id])
+		return;
+	// someone faster got there in the meantime
+	if (g_repMs[t] && g_repMs[t] <= g_saveMs[id])
+		return;
+
+	// oldest frame we still have
+	new count = g_recCount[id];
+	new first = (g_recHead[id] - count + REC_MAX) % REC_MAX;
+	new Float:fr[REC_CELLS], start = -1;
+	for (new k = 0; k < count; k++)
+	{
+		ArrayGetArray(g_rec[id], (first + k) % REC_MAX, fr);
+		if (fr[0] >= g_saveFrom[id]) { start = k; break; }
+	}
+	if (start < 0)
+		return;
+	new n = count - start;
+	if (n < 2)
+		return;
+	if (start == 0 && n == REC_MAX)
+		log_amx("[TJ] Replay of %s is longer than 60 s - only the last 60 s were kept.", g_trickName[t]);
+
+	new file[192];
+	replay_file(t, file, charsmax(file));
+	new f = fopen(file, "wb");
+	if (!f)
+	{
+		log_amx("[TJ] Could not write replay %s", file);
+		return;
+	}
+	new name[32], steam[32];
+	get_user_name(id, name, charsmax(name));
+	get_user_authid(id, steam, charsmax(steam));
+
+	fwrite(f, REP_MAGIC, BLOCK_INT);
+	fwrite(f, g_saveMs[id], BLOCK_INT);
+	fwrite(f, n, BLOCK_INT);
+	fwrite(f, get_systime(), BLOCK_INT);
+	fwrite_blocks(f, name, 32, BLOCK_INT);
+	fwrite_blocks(f, steam, 32, BLOCK_INT);
+
+	new Float:t0;
+	for (new k = 0; k < n; k++)
+	{
+		ArrayGetArray(g_rec[id], (first + start + k) % REC_MAX, fr);
+		if (!k) t0 = fr[0];
+		fr[0] -= t0;
+		fwrite_blocks(f, fr, REC_CELLS, BLOCK_INT);
+	}
+	fclose(f);
+
+	g_repMs[t] = g_saveMs[id];
+	copy(g_repName[t], charsmax(g_repName[]), name);
+	client_print_color(0, id, "^4[TJ]^1 The #1 run of ^4%s^1 by ^3%s^1 is saved - watch it with ^4/replay", g_trickName[t], name);
+}
+
+// headers of all saved replays for this map
+load_replays()
+{
+	new dir[128];
+	get_datadir(dir, charsmax(dir));
+	formatex(g_repDir, charsmax(g_repDir), "%s/trickjump/replays", dir);
+	if (!dir_exists(g_repDir))
+		mkdir(g_repDir);
+
+	new n;
+	for (new t = 0; t < g_trickCount; t++)
+	{
+		g_repMs[t] = 0;
+		g_repName[t][0] = 0;
+		new file[192];
+		replay_file(t, file, charsmax(file));
+		if (!file_exists(file))
+			continue;
+		new f = fopen(file, "rb");
+		if (!f)
+			continue;
+		new magic, ms, frames, when;
+		fread(f, magic, BLOCK_INT);
+		fread(f, ms, BLOCK_INT);
+		fread(f, frames, BLOCK_INT);
+		fread(f, when, BLOCK_INT);
+		fread_blocks(f, g_repName[t], 32, BLOCK_INT);
+		g_repName[t][31] = 0;
+		fclose(f);
+		if (magic != REP_MAGIC || frames < 2)
+			continue;
+		g_repMs[t] = ms;
+		n++;
+	}
+	log_amx("[TJ] %d replays for %s", n, g_map);
+}
+
+count_rep_tier(tier)
+{
+	new c;
+	for (new t = 0; t < g_trickCount; t++)
+		if (g_trickActive[t] && g_trickTier[t] == tier && g_repMs[t]) c++;
+	return c;
+}
+
+show_rep_tiers(id)
+{
+	new menu[512], len, total;
+	for (new t = 0; t < g_trickCount; t++)
+		if (g_trickActive[t] && g_repMs[t]) total++;
+	len = formatex(menu, charsmax(menu), "\yReplays - #1 runs^n\d%d tricks with a replay^n^n", total);
+	for (new tier = 1; tier <= MAX_TIERS; tier++)
+	{
+		new c = count_rep_tier(tier);
+		if (c)
+			len += formatex(menu[len], charsmax(menu) - len, "\r%d. \wTier %d \d(%d)^n", tier, tier, c);
+		else
+			len += formatex(menu[len], charsmax(menu) - len, "\d%d. Tier %d (0)^n", tier, tier);
+	}
+	len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \wExit");
+	show_menu(id, 1023, menu, -1, "TJ RepTiers");
+}
+
+public mh_RepTiers(id, key)
+{
+	if (key == 9)
+		return PLUGIN_HANDLED;
+	new tier = key + 1;
+	if (!count_rep_tier(tier))
+	{
+		show_rep_tiers(id);
+		return PLUGIN_HANDLED;
+	}
+	new title[64];
+	formatex(title, charsmax(title), "\yReplays - Tier %d", tier);
+	new m = menu_create(title, "mh_RepList");
+	new item[96], info[8], ts[16];
+	for (new t = 0; t < g_trickCount; t++)
+	{
+		if (!g_trickActive[t] || g_trickTier[t] != tier || !g_repMs[t])
+			continue;
+		format_ms(g_repMs[t], ts, charsmax(ts));
+		formatex(item, charsmax(item), "%s \d- %s \y%s", g_trickName[t], g_repName[t], ts);
+		num_to_str(t, info, charsmax(info));
+		menu_additem(m, item, info);
+	}
+	menu_setprop(m, MPROP_EXITNAME, "Back");
+	menu_display(id, m, 0);
+	return PLUGIN_HANDLED;
+}
+
+public mh_RepList(id, menu, item)
+{
+	if (item == MENU_EXIT)
+	{
+		menu_destroy(menu);
+		show_rep_tiers(id);
+		return PLUGIN_HANDLED;
+	}
+	new info[8], name[64], access, cb;
+	menu_item_getinfo(menu, item, access, info, charsmax(info), name, charsmax(name), cb);
+	menu_destroy(menu);
+	start_replay(id, str_to_num(info));
+	return PLUGIN_HANDLED;
+}
+
+start_replay(id, t)
+{
+	if (t < 0 || t >= g_trickCount || !g_trickActive[t] || !g_repMs[t])
+		return;
+
+	new file[192];
+	replay_file(t, file, charsmax(file));
+	new f = fopen(file, "rb");
+	if (!f)
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 That replay could not be opened.");
+		return;
+	}
+	new magic, ms, frames, when, skip[64];
+	fread(f, magic, BLOCK_INT);
+	fread(f, ms, BLOCK_INT);
+	fread(f, frames, BLOCK_INT);
+	fread(f, when, BLOCK_INT);
+	fread_blocks(f, skip, 64, BLOCK_INT);
+	if (magic != REP_MAGIC || frames < 2 || frames > REC_MAX)
+	{
+		fclose(f);
+		client_print_color(id, print_team_default, "^4[TJ]^1 That replay file is damaged.");
+		return;
+	}
+
+	stop_replay(id, false);
+	g_play[id] = ArrayCreate(REC_CELLS, frames);
+	new Float:fr[REC_CELLS];
+	for (new k = 0; k < frames; k++)
+	{
+		if (fread_blocks(f, fr, REC_CELLS, BLOCK_INT) != REC_CELLS)
+			break;
+		ArrayPushArray(g_play[id], fr);
+	}
+	fclose(f);
+	if (ArraySize(g_play[id]) < 2)
+	{
+		ArrayDestroy(g_play[id]);
+		return;
+	}
+
+	// camera (invisible) and ghost, only sent to this viewer
+	g_cam[id] = create_entity("info_target");
+	g_ghost[id] = create_entity("info_target");
+	if (!is_valid_ent(g_cam[id]) || !is_valid_ent(g_ghost[id]))
+	{
+		stop_replay(id, false);
+		return;
+	}
+	entity_set_string(g_cam[id], EV_SZ_classname, "tj_replay_cam");
+	entity_set_model(g_cam[id], "models/rpgrocket.mdl");
+	entity_set_int(g_cam[id], EV_INT_movetype, MOVETYPE_NOCLIP);
+	entity_set_int(g_cam[id], EV_INT_solid, SOLID_NOT);
+	entity_set_int(g_cam[id], EV_INT_rendermode, kRenderTransTexture);
+	entity_set_float(g_cam[id], EV_FL_renderamt, 0.0);
+	entity_set_edict(g_cam[id], EV_ENT_owner, id);
+
+	entity_set_string(g_ghost[id], EV_SZ_classname, "tj_replay_ghost");
+	entity_set_model(g_ghost[id], "models/player/gign/gign.mdl");
+	entity_set_int(g_ghost[id], EV_INT_movetype, MOVETYPE_NOCLIP);
+	entity_set_int(g_ghost[id], EV_INT_solid, SOLID_NOT);
+	entity_set_edict(g_ghost[id], EV_ENT_owner, id);
+	entity_set_float(g_ghost[id], EV_FL_framerate, 1.0);
+	if (g_seqRun < 0)
+	{
+		g_seqIdle = max(lookup_sequence(g_ghost[id], "idle1"), 0);
+		g_seqRun = max(lookup_sequence(g_ghost[id], "run"), 0);
+		g_seqJump = max(lookup_sequence(g_ghost[id], "jump"), 0);
+		g_seqDuck = max(lookup_sequence(g_ghost[id], "crouch_idle"), 0);
+		g_seqDuckRun = max(lookup_sequence(g_ghost[id], "crouchrun"), 0);
+	}
+	g_isGhost[g_cam[id]] = true;
+	g_isGhost[g_ghost[id]] = true;
+
+	g_playTrick[id] = t;
+	g_playIdx[id] = 0;
+	g_playClock[id] = 0.0;
+	g_playLastTime[id] = get_gametime();
+	g_playEndWait[id] = 0.0;
+	g_watching++;
+
+	// hold the viewer still while watching
+	set_pev(id, pev_flags, pev(id, pev_flags) | FL_FROZEN);
+	clear_history(id);
+	update_replay(id);
+	attach_view(id, g_cam[id]);
+	show_playing(id);
+}
+
+stop_replay(id, bool:tell)
+{
+	if (g_playTrick[id] < 0 && g_play[id] == Invalid_Array)
+		return;
+	if (g_playTrick[id] >= 0)
+		g_watching--;
+	g_playTrick[id] = -1;
+	if (g_play[id] != Invalid_Array)
+		ArrayDestroy(g_play[id]);
+	if (is_user_connected(id))
+	{
+		attach_view(id, id);
+		set_pev(id, pev_flags, pev(id, pev_flags) & ~FL_FROZEN);
+		clear_history(id);
+	}
+	for (new k = 0; k < 2; k++)
+	{
+		new e = k ? g_ghost[id] : g_cam[id];
+		if (e > 0 && is_valid_ent(e))
+		{
+			g_isGhost[e] = false;
+			remove_entity(e);
+		}
+	}
+	g_cam[id] = 0;
+	g_ghost[id] = 0;
+	if (tell && is_user_connected(id))
+		client_print_color(id, print_team_default, "^4[TJ]^1 Replay stopped. ^4/replay^1 for another.");
+}
+
+show_playing(id)
+{
+	new t = g_playTrick[id];
+	if (t < 0)
+		return;
+	new menu[512], len, ts[16];
+	format_ms(g_repMs[t], ts, charsmax(ts));
+	len = formatex(menu, charsmax(menu), "\yReplay: \w%s \d(Tier %d)^n\d#1 \w%s \y%s^n^n", g_trickName[t], g_trickTier[t], g_repName[t], ts);
+	len += formatex(menu[len], charsmax(menu) - len, "\r1. \wRestart^n");
+	len += formatex(menu[len], charsmax(menu) - len, "\r2. \wView: %s^n", g_playThird[id] ? "\yThird person" : "\yFirst person");
+	len += formatex(menu[len], charsmax(menu) - len, "\r3. \wSpeed: %s^n", g_playSlow[id] ? "\y0.5x" : "\y1x");
+	len += formatex(menu[len], charsmax(menu) - len, "\r4. \wGo to the trick start^n");
+	len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \wStop");
+	show_menu(id, MENU_KEY_1 | MENU_KEY_2 | MENU_KEY_3 | MENU_KEY_4 | MENU_KEY_0, menu, -1, "TJ Playing");
+}
+
+public mh_Playing(id, key)
+{
+	new t = g_playTrick[id];
+	if (t < 0)
+		return PLUGIN_HANDLED;
+	switch (key)
+	{
+		case 0:
+		{
+			g_playIdx[id] = 0;
+			g_playClock[id] = 0.0;
+			g_playEndWait[id] = 0.0;
+		}
+		case 1: g_playThird[id] = !g_playThird[id];
+		case 2: g_playSlow[id] = !g_playSlow[id];
+		case 3:
+		{
+			stop_replay(id, false);
+			goto_trick(id, t);
+			return PLUGIN_HANDLED;
+		}
+		default:
+		{
+			stop_replay(id, true);
+			return PLUGIN_HANDLED;
+		}
+	}
+	show_playing(id);
+	return PLUGIN_HANDLED;
+}
+
+public fw_StartFrame()
+{
+	if (g_watching <= 0)
+		return FMRES_IGNORED;
+	for (new id = 1; id <= 32; id++)
+		if (g_playTrick[id] >= 0)
+			update_replay(id);
+	return FMRES_IGNORED;
+}
+
+Float:wrap180(Float:a)
+{
+	while (a > 180.0) a -= 360.0;
+	while (a < -180.0) a += 360.0;
+	return a;
+}
+
+update_replay(id)
+{
+	if (!is_user_connected(id) || g_play[id] == Invalid_Array
+	 || !is_valid_ent(g_cam[id]) || !is_valid_ent(g_ghost[id]))
+	{
+		stop_replay(id, false);
+		return;
+	}
+
+	new Float:now = get_gametime();
+	new Float:dt = now - g_playLastTime[id];
+	g_playLastTime[id] = now;
+	if (dt < 0.0 || dt > 0.5) dt = 0.0;
+	g_playClock[id] += g_playSlow[id] ? dt * 0.5 : dt;
+
+	new n = ArraySize(g_play[id]);
+	new Float:a[REC_CELLS], Float:b[REC_CELLS];
+	new i = g_playIdx[id];
+	ArrayGetArray(g_play[id], min(i + 1, n - 1), b);
+	while (i < n - 2 && b[0] <= g_playClock[id])
+	{
+		i++;
+		ArrayGetArray(g_play[id], i + 1, b);
+	}
+	g_playIdx[id] = i;
+	ArrayGetArray(g_play[id], i, a);
+
+	// the end: hold the last frame a moment, then start again
+	if (g_playClock[id] >= b[0] && i >= n - 2)
+	{
+		if (g_playEndWait[id] == 0.0)
+			g_playEndWait[id] = now;
+		else if (now - g_playEndWait[id] > 1.5)
+		{
+			g_playIdx[id] = 0;
+			g_playClock[id] = 0.0;
+			g_playEndWait[id] = 0.0;
+			return;
+		}
+	}
+
+	new Float:f = 0.0;
+	if (b[0] > a[0])
+		f = floatclamp((g_playClock[id] - a[0]) / (b[0] - a[0]), 0.0, 1.0);
+
+	new Float:pos[3], Float:pitch, Float:yaw;
+	for (new k = 0; k < 3; k++)
+		pos[k] = a[1 + k] + (b[1 + k] - a[1 + k]) * f;
+	pitch = a[4] + (b[4] - a[4]) * f;
+	yaw = a[5] + wrap180(b[5] - a[5]) * f;
+	new st = floatround(f < 0.5 ? a[6] : b[6]);
+	new bool:duck = bool:(st & ST_DUCK);
+	new bool:ground = bool:(st & ST_GROUND);
+
+	// ghost: the runner's body
+	new Float:gorg[3], Float:gang[3];
+	gorg = pos;                          // same origin a player model is drawn at
+	gang[1] = yaw;
+	entity_set_origin(g_ghost[id], gorg);
+	entity_set_vector(g_ghost[id], EV_VEC_angles, gang);
+	new Float:spd = floatsqroot((b[1] - a[1]) * (b[1] - a[1]) + (b[2] - a[2]) * (b[2] - a[2])) / floatmax(b[0] - a[0], 0.001);
+	new seq;
+	if (!ground) seq = g_seqJump;
+	else if (duck) seq = (spd > 20.0) ? g_seqDuckRun : g_seqDuck;
+	else seq = (spd > 20.0) ? g_seqRun : g_seqIdle;
+	if (entity_get_int(g_ghost[id], EV_INT_sequence) != seq)
+	{
+		entity_set_int(g_ghost[id], EV_INT_sequence, seq);
+		entity_set_float(g_ghost[id], EV_FL_animtime, now);
+		entity_set_float(g_ghost[id], EV_FL_frame, 0.0);
+	}
+	entity_set_int(g_ghost[id], EV_INT_effects, g_playThird[id] ? 0 : EF_NODRAW);
+
+	// camera
+	new Float:corg[3], Float:cang[3];
+	if (!g_playThird[id])
+	{
+		corg = pos;
+		corg[2] += duck ? 12.0 : 17.0;
+		cang[0] = pitch;
+		cang[1] = yaw;
+	}
+	else
+	{
+		// behind and a bit above, without going through walls
+		new Float:want[3], Float:yr = yaw * M_PI / 180.0;
+		want[0] = pos[0] - floatcos(yr) * 110.0;
+		want[1] = pos[1] - floatsin(yr) * 110.0;
+		want[2] = pos[2] + 40.0;
+		new tr = 0;
+		engfunc(EngFunc_TraceLine, pos, want, IGNORE_MONSTERS, g_ghost[id], tr);
+		new Float:frac;
+		get_tr2(tr, TR_flFraction, frac);
+		for (new k = 0; k < 3; k++)
+			corg[k] = pos[k] + (want[k] - pos[k]) * floatmax(frac - 0.08, 0.0);
+		cang[0] = 15.0;
+		cang[1] = yaw;
+	}
+	entity_set_origin(g_cam[id], corg);
+	entity_set_vector(g_cam[id], EV_VEC_angles, cang);
+	entity_set_vector(g_cam[id], EV_VEC_v_angle, cang);
+}
+
+// the ghost and camera of a replay are only sent to the player watching it
+public fw_AddToFullPack(es, e, ent, host, hostflags, player, pSet)
+{
+	if (player || ent <= 0 || ent >= sizeof(g_isGhost) || !g_isGhost[ent])
+		return FMRES_IGNORED;
+	if (entity_get_edict(ent, EV_ENT_owner) == host)
+		return FMRES_IGNORED;
+	forward_return(FMV_CELL, 0);
+	return FMRES_SUPERCEDE;
 }
