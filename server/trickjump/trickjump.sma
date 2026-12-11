@@ -32,7 +32,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "2.3"
+#define VERSION "2.4"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -51,6 +51,18 @@
 #define KIND_SURF     1
 #define KIND_LADDER   2
 #define KIND_BOX      3
+
+// Surface types in the trigger file:
+//  P = visible face of the map (used for drawing, and for detection when the
+//      trigger has no collision surfaces)
+//  H = the engine's real collision surface for a standing player (hull 1),
+//      as the polygon of centre positions where the player rests on it
+//  K = the same for a crouched player (hull 3)
+// Clip brushes and sloped brushes make the collision differ from what you
+// see (hedge surfs on hns_floppytown), so H/K are what count when present.
+#define POLY_FACE     0
+#define POLY_STAND    1
+#define POLY_CROUCH   2
 
 #define TASK_DRAW     52000
 #define TASK_RESPAWN  53000
@@ -86,6 +98,8 @@ new Float:g_polyD[MAX_POLY];
 new g_polyFirst[MAX_POLY];
 new g_polyNum[MAX_POLY];
 new g_polyAxis[MAX_POLY];               // axis dropped for 2D tests
+new g_polyType[MAX_POLY];               // POLY_FACE (P), POLY_STAND (H), POLY_CROUCH (K)
+new bool:g_trgHull[MAX_TRG];            // trigger has collision (H/K) surfaces
 new Float:g_polyMin[MAX_POLY][3];
 new Float:g_polyMax[MAX_POLY][3];
 new g_vertCount;
@@ -638,7 +652,10 @@ load_triggers()
 	g_vertCount = 0;
 	g_boxCount = 0;
 	for (new i = 0; i < MAX_TRG; i++)
+	{
 		g_trgUsed[i] = false;
+		g_trgHull[i] = false;
+	}
 
 	if (!file_exists(g_trgFile))
 	{
@@ -674,8 +691,9 @@ load_triggers()
 			if (id > g_trgMax)
 				g_trgMax = id;
 		}
-		else if (equal(tok, "P"))
+		else if (equal(tok, "P") || equal(tok, "H") || equal(tok, "K"))
 		{
+			new ptype = equal(tok, "H") ? POLY_STAND : (equal(tok, "K") ? POLY_CROUCH : POLY_FACE);
 			new id = next_int(line, pos);
 			if (id < 1 || id >= MAX_TRG || g_polyCount >= MAX_POLY)
 				continue;
@@ -693,6 +711,9 @@ load_triggers()
 					g_vert[g_vertCount + v][k] = next_float(line, pos);
 			g_vertCount += nv;
 			g_polyTrg[p] = id;
+			g_polyType[p] = ptype;
+			if (ptype != POLY_FACE)
+				g_trgHull[id] = true;
 			finish_poly(p);
 			g_polyCount++;
 		}
@@ -763,7 +784,8 @@ save_triggers()
 	}
 	fprintf(f, "; TrickJump triggers for %s^n", g_map);
 	fprintf(f, "; T <id> <kind> <name>   kind: 0=floor 1=surf 2=ladder 3=box^n");
-	fprintf(f, "; P <id> nx ny nz dist n x y z ...^n");
+	fprintf(f, "; P <id> nx ny nz dist n x y z ...   visible face^n");
+	fprintf(f, "; H / K <id> ...   collision surface for a standing / crouched player (player-centre positions)^n");
 	fprintf(f, "; B <id> minx miny minz maxx maxy maxz^n");
 
 	new line[1024], len;
@@ -776,7 +798,7 @@ save_triggers()
 		{
 			if (g_polyTrg[p] != id)
 				continue;
-			len = formatex(line, charsmax(line), "P %d %.4f %.4f %.4f %.2f %d", id, g_polyN[p][0], g_polyN[p][1], g_polyN[p][2], g_polyD[p], g_polyNum[p]);
+			len = formatex(line, charsmax(line), "%s %d %.4f %.4f %.4f %.2f %d", g_polyType[p] == POLY_STAND ? "H" : (g_polyType[p] == POLY_CROUCH ? "K" : "P"), id, g_polyN[p][0], g_polyN[p][1], g_polyN[p][2], g_polyD[p], g_polyNum[p]);
 			for (new v = 0; v < g_polyNum[p]; v++)
 			{
 				new vi = g_polyFirst[p] + v;
@@ -928,6 +950,8 @@ detect_surface(id, const Float:amin[3], const Float:amax[3], bool:onGround)
 	new best = -1, bestFloor = -1;
 	new Float:bestScore = 99999.0, Float:bestFloorScore = 99999.0;
 	new Float:pt[3];
+	// crouched players collide with hull 3 (box 36 high instead of 72)
+	new want = (h[2] < 27.0) ? POLY_CROUCH : POLY_STAND;
 
 	new x0 = grid_cell(amin[0] - 2.0), x1 = grid_cell(amax[0] + 2.0);
 	new y0 = grid_cell(amin[1] - 2.0), y1 = grid_cell(amax[1] + 2.0);
@@ -940,7 +964,38 @@ detect_surface(id, const Float:amin[3], const Float:amax[3], bool:onGround)
 			for (new i = g_cellStart[cell]; i < last; i++)
 			{
 				new p = g_cellList[i];
-				if (!g_polyTrg[p])
+				new t = g_polyTrg[p];
+				if (!t)
+					continue;
+
+				new Float:nx = g_polyN[p][0], Float:ny = g_polyN[p][1], Float:nz = g_polyN[p][2];
+				new Float:score, Float:dist, Float:d;
+
+				if (g_polyType[p] != POLY_FACE)
+				{
+					// collision surface: the player's centre must lie on it
+					if (g_polyType[p] != want)
+						continue;
+					if (c[0] < g_polyMin[p][0] - 2.0 || c[0] > g_polyMax[p][0] + 2.0
+					 || c[1] < g_polyMin[p][1] - 2.0 || c[1] > g_polyMax[p][1] + 2.0
+					 || c[2] < g_polyMin[p][2] - 3.0 || c[2] > g_polyMax[p][2] + 3.0)
+						continue;
+					dist = nx * c[0] + ny * c[1] + nz * c[2] - g_polyD[p];
+					if (dist < -2.0 || dist > 2.5)
+						continue;
+					d = poly_dist(p, c);
+					if (d > 1.0)
+						continue;
+					score = d + floatabs(dist);
+					if (nz >= 0.7)
+					{
+						if (score < bestFloorScore) { bestFloorScore = score; bestFloor = p; }
+					}
+					if (score < bestScore) { bestScore = score; best = p; }
+					continue;
+				}
+				// visible face: only for triggers without collision surfaces
+				if (g_trgHull[t])
 					continue;
 				// quick box test
 				if (amax[0] < g_polyMin[p][0] - 2.0 || amin[0] > g_polyMax[p][0] + 2.0
@@ -948,10 +1003,9 @@ detect_surface(id, const Float:amin[3], const Float:amax[3], bool:onGround)
 				 || amax[2] < g_polyMin[p][2] - 2.0 || amin[2] > g_polyMax[p][2] + 3.0)
 					continue;
 
-				new Float:nx = g_polyN[p][0], Float:ny = g_polyN[p][1], Float:nz = g_polyN[p][2];
 				// distance from the box to the surface's plane (0 = touching)
 				new Float:support = h[0] * floatabs(nx) + h[1] * floatabs(ny) + h[2] * floatabs(nz);
-				new Float:dist = nx * c[0] + ny * c[1] + nz * c[2] - g_polyD[p] - support;
+				dist = nx * c[0] + ny * c[1] + nz * c[2] - g_polyD[p] - support;
 				if (dist < -2.0 || dist > 2.5)
 					continue;
 
@@ -965,11 +1019,11 @@ detect_surface(id, const Float:amin[3], const Float:amax[3], bool:onGround)
 				new Float:fy = (floatabs(ny) < 0.001) ? h[1] : 0.0;
 				new Float:tol = floatsqroot(fx * fx + fy * fy) + 1.0;
 
-				new Float:d = poly_dist(p, pt);
+				d = poly_dist(p, pt);
 				if (d > tol)
 					continue;
 
-				new Float:score = d + floatabs(dist);
+				score = d + floatabs(dist);
 				if (nz >= 0.7)
 				{
 					if (score < bestFloorScore) { bestFloorScore = score; bestFloor = p; }
@@ -2460,6 +2514,8 @@ merge_triggers(id, from, into)
 {
 	for (new p = 0; p < g_polyCount; p++)
 		if (g_polyTrg[p] == from) g_polyTrg[p] = into;
+	if (g_trgHull[from])
+		g_trgHull[into] = true;
 	for (new b = 0; b < g_boxCount; b++)
 		if (g_boxTrg[b] == from) g_boxTrg[b] = into;
 
@@ -2649,10 +2705,19 @@ draw_trigger(id, t, r, g, b, Float:maxdist, budget)
 	new Float:origin[3];
 	pev(id, pev_origin, origin);
 
+	// draw the visible faces; collision pieces only for triggers that have no face
+	new bool:hasFace = false;
+	for (new p = 0; p < g_polyCount; p++)
+		if (g_polyTrg[p] == t && g_polyType[p] == POLY_FACE) { hasFace = true; break; }
+
 	for (new p = 0; p < g_polyCount && used < budget; p++)
 	{
 		if (g_polyTrg[p] != t)
 			continue;
+		if (g_polyType[p] == POLY_CROUCH || (hasFace && g_polyType[p] == POLY_STAND))
+			continue;
+		// standing pieces are at centre height: draw them at the feet
+		new Float:dz = (g_polyType[p] == POLY_STAND) ? -35.0 : 1.0;
 		if (maxdist > 0.0)
 		{
 			new Float:c[3];
@@ -2665,7 +2730,7 @@ draw_trigger(id, t, r, g, b, Float:maxdist, budget)
 		for (new i = 0; i < nv && used < budget; i++)
 		{
 			new a = first + i, bb = first + ((i + 1) % nv);
-			draw_line(id, g_vert[a][0], g_vert[a][1], g_vert[a][2] + 1.0, g_vert[bb][0], g_vert[bb][1], g_vert[bb][2] + 1.0, r, g, b);
+			draw_line(id, g_vert[a][0], g_vert[a][1], g_vert[a][2] + dz, g_vert[bb][0], g_vert[bb][1], g_vert[bb][2] + dz, r, g, b);
 			used++;
 		}
 	}
