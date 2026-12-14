@@ -40,7 +40,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "3.7"
+#define VERSION "3.8"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -1401,14 +1401,11 @@ build_grid()
 // Which floor / ledge / surf polygon is the player's box resting on or sliding along?
 detect_surface(id, const Float:amin[3], const Float:amax[3], bool:onGround)
 {
-	new Float:mins[3], Float:maxs[3], Float:org[3], Float:c[3], Float:h[3];
-	pev(id, pev_origin, org);
-	pev(id, pev_mins, mins);
-	pev(id, pev_maxs, maxs);
+	new Float:c[3], Float:h[3];
 	for (new k = 0; k < 3; k++)
 	{
-		c[k] = org[k] + (mins[k] + maxs[k]) * 0.5;
-		h[k] = (maxs[k] - mins[k]) * 0.5;
+		c[k] = (amin[k] + amax[k]) * 0.5;      // the player's origin is the centre of its box
+		h[k] = (amax[k] - amin[k]) * 0.5;
 	}
 
 	new best = -1, bestFloor = -1;
@@ -1507,10 +1504,14 @@ detect_surface(id, const Float:amin[3], const Float:amax[3], bool:onGround)
 
 detect_trigger(id)
 {
-	new Float:amin[3], Float:amax[3];
-	pev(id, pev_absmin, amin);
-	pev(id, pev_absmax, amax);
+	// the player's box from the duck flag the movement code sets this frame - the entity's own
+	// mins/maxs can lag a frame behind, which made crouched landings miss their trigger
 	new flags = pev(id, pev_flags);
+	new Float:org[3], Float:amin[3], Float:amax[3];
+	pev(id, pev_origin, org);
+	new Float:hz = (flags & FL_DUCKING) ? 18.0 : 36.0;
+	amin[0] = org[0] - 16.0; amin[1] = org[1] - 16.0; amin[2] = org[2] - hz;
+	amax[0] = org[0] + 16.0; amax[1] = org[1] + 16.0; amax[2] = org[2] + hz;
 
 	// 1. hand-made box triggers win
 	for (new b = 0; b < g_boxCount; b++)
@@ -1537,7 +1538,14 @@ detect_trigger(id)
 
 	// 3. surfaces (floors, ledges, surf ramps): checked against the map's own
 	// surface polygons, not an engine trace, so narrow ledges and ramps work.
-	return detect_surface(id, amin, amax, bool:(flags & FL_ONGROUND));
+	new t = detect_surface(id, amin, amax, bool:(flags & FL_ONGROUND));
+	if (!t && (flags & FL_DUCKING))
+	{
+		// a few triggers have no crouch surfaces: try them as standing, feet at the same height
+		amax[2] = amin[2] + 72.0;
+		t = detect_surface(id, amin, amax, bool:(flags & FL_ONGROUND));
+	}
+	return t;
 }
 
 public fw_PostThink(id)
