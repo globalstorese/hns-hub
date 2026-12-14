@@ -40,7 +40,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "4.0"
+#define VERSION "4.1"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -252,6 +252,10 @@ new const g_hatName[][] = { "red", "yellow", "green", "blue", "purple", "white",
 new bool:g_hatReady, g_hatOwned[33], g_hatWear[33] = { -1, ... }, g_hatEnt[33];
 new g_cvHatOwner;
 new bool:g_third[33];            // third person camera (/3rd)
+new g_camEnt[33];
+#define CAM_MODEL     "models/w_usp.mdl"   // any model the game always has; the camera itself is invisible
+#define CAM_BACK      110.0
+#define CAM_UP        12.0
 
 // ------------------------------------------------------------- trick creator
 new bool:g_editing[33];
@@ -303,6 +307,7 @@ public plugin_precache()
 {
 	g_beam = precache_model("sprites/laserbeam.spr");
 	// only when the model is installed, so a missing file can't stop the server
+	precache_model(CAM_MODEL);
 	if (file_exists(HAT_MODEL))
 	{
 		precache_model(HAT_MODEL);
@@ -978,11 +983,74 @@ public cmd_Third(id)
 	return PLUGIN_HANDLED;
 }
 
+// our own camera entity (the engine module's set_view needs a model that this server doesn't load)
+cam_on(id)
+{
+	if (!is_user_alive(id))
+		return;
+	new ent = g_camEnt[id];
+	if (!ent || !pev_valid(ent))
+	{
+		ent = engfunc(EngFunc_CreateNamedEntity, engfunc(EngFunc_AllocString, "info_target"));
+		if (!pev_valid(ent))
+			return;
+		set_pev(ent, pev_classname, "tj_cam");
+		engfunc(EngFunc_SetModel, ent, CAM_MODEL);
+		engfunc(EngFunc_SetSize, ent, Float:{0.0, 0.0, 0.0}, Float:{0.0, 0.0, 0.0});
+		set_pev(ent, pev_movetype, MOVETYPE_NOCLIP);
+		set_pev(ent, pev_solid, SOLID_NOT);
+		set_pev(ent, pev_rendermode, kRenderTransAlpha);
+		set_pev(ent, pev_renderamt, 0.0);
+		set_pev(ent, pev_owner, id);
+		g_camEnt[id] = ent;
+	}
+	cam_update(id);
+	engfunc(EngFunc_SetView, id, ent);
+}
+
+cam_off(id)
+{
+	if (is_user_connected(id))
+		engfunc(EngFunc_SetView, id, id);
+	if (g_camEnt[id] && pev_valid(g_camEnt[id]))
+		engfunc(EngFunc_RemoveEntity, g_camEnt[id]);
+	g_camEnt[id] = 0;
+}
+
+// behind the player along the view, stopped by walls
+cam_update(id)
+{
+	new ent = g_camEnt[id];
+	if (!ent || !pev_valid(ent))
+		return;
+	new Float:eye[3], Float:ofs[3], Float:ang[3], Float:fwd[3], Float:dest[3], Float:end[3];
+	pev(id, pev_origin, eye);
+	pev(id, pev_view_ofs, ofs);
+	eye[0] += ofs[0]; eye[1] += ofs[1]; eye[2] += ofs[2] + CAM_UP;
+	pev(id, pev_v_angle, ang);
+	angle_vector(ang, ANGLEVECTOR_FORWARD, fwd);
+	for (new k = 0; k < 3; k++)
+		dest[k] = eye[k] - fwd[k] * CAM_BACK;
+	new tr = create_tr2();
+	engfunc(EngFunc_TraceLine, eye, dest, IGNORE_MONSTERS, id, tr);
+	new Float:frac;
+	get_tr2(tr, TR_flFraction, frac);
+	free_tr2(tr);
+	frac = floatmax(0.0, frac - 0.08);       // keep a little off the wall
+	for (new k = 0; k < 3; k++)
+		end[k] = eye[k] - fwd[k] * CAM_BACK * frac;
+	engfunc(EngFunc_SetOrigin, ent, end);
+	set_pev(ent, pev_angles, ang);
+	set_pev(ent, pev_v_angle, ang);
+}
+
 toggle_third(id)
 {
 	g_third[id] = !g_third[id];
-	if (is_user_alive(id))
-		set_view(id, g_third[id] ? CAMERA_3RDPERSON : CAMERA_NONE);
+	if (g_third[id] && is_user_alive(id))
+		cam_on(id);
+	else if (!g_third[id])
+		cam_off(id);
 	client_print_color(id, print_team_default, "^4[TJ]^1 Third person %s. ^4/3rd^1 to switch back (bind a key: ^4bind v tj_3rd^1).", g_third[id] ? "on" : "off");
 }
 
@@ -1746,6 +1814,8 @@ public fw_PostThink(id)
 		return FMRES_IGNORED;
 
 	record_frame(id);
+	if (g_third[id])
+		cam_update(id);
 	if (g_hub)
 		check_portal(id);
 
@@ -2219,6 +2289,7 @@ public client_putinserver(id)
 public client_disconnected(id)
 {
 	hat_remove(id);
+	cam_off(id);
 	g_third[id] = false;
 	g_hatOwned[id] = 0;
 	g_hatWear[id] = -1;
@@ -2347,7 +2418,7 @@ public fw_Spawn_Post(id)
 	if (g_hatWear[id] >= 0)
 		hat_apply(id);
 	if (g_third[id])
-		set_view(id, CAMERA_3RDPERSON);
+		cam_on(id);
 	if (g_hub && g_pZone[id] >= 0)
 		set_task(0.15, "task_ZoneSpawn", TASK_ZSPAWN + id);
 	return HAM_IGNORED;
@@ -2356,7 +2427,10 @@ public fw_Spawn_Post(id)
 public fw_Killed_Post(victim, attacker, shouldgib)
 {
 	if (victim >= 1 && victim <= 32)
+	{
 		hat_remove(victim);
+		cam_off(victim);
+	}
 }
 
 public task_ZoneSpawn(taskid)
@@ -4149,7 +4223,7 @@ public task_SpecBot(taskid)
 			set_task(0.2, "task_SpecBot", taskid);
 		return;
 	}
-	set_view(id, CAMERA_NONE);           // no third person while watching
+	cam_off(id);                         // no third person while watching
 	rg_set_observer_mode(id, g_playThird[id] ? OBS_CHASE_FREE : OBS_IN_EYE);
 	new name[32];
 	get_user_name(bot, name, charsmax(name));
@@ -5382,7 +5456,7 @@ go_spec(id)
 {
 	hat_remove(id);
 	if (g_third[id])
-		set_view(id, CAMERA_NONE);
+		cam_off(id);
 	if (g_inDuel[id] >= 0)
 	{
 		client_print_color(id, print_team_default, "^4[TJ]^1 You are in a duel - ^4/duel^1 to forfeit first.");
