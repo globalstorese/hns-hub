@@ -40,7 +40,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "4.2"
+#define VERSION "4.3"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -252,7 +252,7 @@ new const g_hatName[][] = { "red", "yellow", "green", "blue", "purple", "white",
 new bool:g_hatReady, g_hatOwned[33], g_hatWear[33] = { -1, ... }, g_hatEnt[33];
 new g_cvHatOwner;
 // Capes: same idea, worn on the back. Skin = colour * 3 + emblem.
-#define CAPE_MODEL    "models/kaytos_cape.mdl"
+#define CAPE_MODEL    "models/kaytos_cape2.mdl"
 #define CAPE_ALL      (1 << 9) - 1
 new const g_capeColor[][] = { "blue", "red", "green" };
 new const g_capeEmb[][] = { "knife", "nade", "jumper" };
