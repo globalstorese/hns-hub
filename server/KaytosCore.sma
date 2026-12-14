@@ -26,7 +26,7 @@
 #include "kaytos_schema.inc"
 
 #define PLUGIN  "KAYTOS Core"
-#define VERSION "1.3"
+#define VERSION "1.4"
 #define AUTHOR  "KAYTOS"
 
 #define TASK_CHECK    71000
@@ -48,6 +48,7 @@
 #define POLL_EVERY     3.0
 #define REFRESH_EVERY  60.0
 #define QPOLL_EVERY    3.0    // queue mix check
+#define QMIX_WINTIME 10.0      // minutes to survive in a queue mix (timer rules)
 #define COMMAND_MAX_AGE 120   // seconds; older panel commands are skipped (except reload)
 
 #define STEAM_LEN 35
@@ -952,6 +953,12 @@ public taskQStart() {
 	}
 	new iOld = get_user_flags(starter);
 	set_user_flags(starter, iOld | hns_get_flag_watcher());
+	// Queue mixes are always a timer mix: the team that survives QMIX_WINTIME minutes as T in total wins.
+	set_cvar_float("hns_wintime", QMIX_WINTIME);
+	if (hns_get_rules() != RULES_TIMER && callfunc_begin("cmdWintimeMode", "HnsMatchSystem.amxx") == 1) {
+		callfunc_push_int(starter);
+		callfunc_end();
+	}
 	if (callfunc_begin("cmdStartMatch", "HnsMatchSystem.amxx") == 1) {
 		callfunc_push_int(starter);
 		callfunc_end();
