@@ -166,6 +166,7 @@ async function pollQueue() {
     noticeChanges(d);
     renderQueueCard();
     renderLiveQueue();
+    renderChat(d.match);
     if (onPlayPage()) renderPlay();
   } catch (err) {
     if (/sign in/i.test(cleanError(err))) {
@@ -189,7 +190,7 @@ let audio = null;
 function beep(kind) {
   try {
     audio = audio || new AudioContext();
-    const notes = kind === 'found' ? [660, 880, 1100] : [880, 1100];
+    const notes = kind === 'found' ? [660, 880, 1100] : kind === 'msg' ? [990] : [880, 1100];
     notes.forEach((f, i) => {
       const o = audio.createOscillator();
       const g = audio.createGain();
@@ -330,14 +331,19 @@ function ring(count, size) {
 }
 
 function queueHero(q, active) {
+  // Names stay hidden until the mix starts: only filled spots and your own.
+  const filled = Math.min(q.count, q.size);
   const slots = [];
   for (let i = 0; i < q.size; i++) {
-    const p = q.players[i];
-    slots.push(p
-      ? `<li class="q-slot${p.me ? ' me' : ''}">${avatar(p.name, 'sm', p.avatar)}<span class="ellipsis">${esc(p.name)}</span></li>`
-      : '<li class="q-slot empty"><span class="q-empty-dot"></span><span>Open spot</span></li>');
+    if (i === 0 && q.inQueue) {
+      slots.push(`<li class="q-slot me">${avatar(play.account ? play.account.name : 'You', 'sm', play.account ? play.account.avatar : '')}<span class="ellipsis">You</span></li>`);
+    } else if (i < filled) {
+      slots.push('<li class="q-slot hidden"><span class="q-mystery" aria-hidden="true">?</span><span>Player waiting</span></li>');
+    } else {
+      slots.push('<li class="q-slot empty"><span class="q-empty-dot"></span><span>Open spot</span></li>');
+    }
   }
-  const extra = q.players.length > q.size ? `<div class="muted small">+${q.players.length - q.size} more waiting for the next mix</div>` : '';
+  const extra = q.count > q.size ? `<div class="muted small">+${q.count - q.size} more waiting for the next mix</div>` : '';
   const busy = active && !active.mine
     ? `<div class="q-note">${ICON_PLAY}A mix is ${active.state === 'playing' ? 'being played' : 'being set up'} on the server. The next 10 in the queue start right after it.</div>`
     : '';
@@ -357,7 +363,7 @@ function queueHero(q, active) {
         </div>
       </div>
       <div class="q-list">
-        <div class="overline">In the queue</div>
+        <div class="overline">In the queue · names stay hidden until the mix starts</div>
         <ul class="q-slots">${slots.join('')}</ul>
         ${extra}
       </div>
@@ -652,6 +658,146 @@ async function spectateMix(btn, id) {
   play.lastHtml = '';
   liveQueueLast = '';
   await pollQueue();
+}
+
+// ---------------------------------------------------------------------------
+// Lobby chat (the 10 players of your mix; Team messages reach your team only)
+// ---------------------------------------------------------------------------
+
+const chatUi = { el: null, matchId: 0, tab: 'all', lastKey: '', seenId: 0, sending: false, list: [], myTeam: 0, open: true };
+try { chatUi.open = localStorage.getItem('kt_chat_open') !== '0'; } catch { /* ignore */ }
+
+function chatTime(at) {
+  const d = new Date(Number(at) * 1000);
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+
+function buildChat() {
+  const el = document.createElement('aside');
+  el.className = 'qchat';
+  el.setAttribute('aria-label', 'Mix chat');
+  el.innerHTML = `
+    <div class="qc-head">
+      <button class="qc-title" type="button" data-qc-toggle aria-expanded="true">
+        <span>Mix chat</span><span class="qc-unread" hidden></span>
+      </button>
+      <div class="qc-tabs" role="tablist">
+        <button type="button" role="tab" data-qc-tab="all" aria-selected="true">All</button>
+        <button type="button" role="tab" data-qc-tab="team" aria-selected="false">Team</button>
+      </div>
+      <button class="qc-min" type="button" data-qc-toggle aria-label="Hide chat">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+    </div>
+    <div class="qc-body">
+      <div class="qc-list" role="log" aria-live="polite"></div>
+      <form class="qc-form" autocomplete="off">
+        <input class="qc-input" type="text" maxlength="200" placeholder="Message everyone in the mix" aria-label="Chat message">
+        <button class="btn primary qc-send" type="submit">Send</button>
+      </form>
+    </div>`;
+  el.querySelector('.qc-form').addEventListener('submit', (e) => { e.preventDefault(); sendChat(); });
+  el.addEventListener('click', (e) => {
+    if (e.target.closest('[data-qc-toggle]')) {
+      chatUi.open = !chatUi.open;
+      try { localStorage.setItem('kt_chat_open', chatUi.open ? '1' : '0'); } catch { /* ignore */ }
+      paintChat(true);
+      return;
+    }
+    const t = e.target.closest('[data-qc-tab]');
+    if (t && !t.disabled) { chatUi.tab = t.dataset.qcTab; paintChat(true); }
+  });
+  document.body.appendChild(el);
+  return el;
+}
+
+function renderChat(m) {
+  if (!m || !m.mine || !m.chat) {
+    if (chatUi.el) { chatUi.el.remove(); chatUi.el = null; }
+    document.body.classList.remove('qchat-on');
+    chatUi.matchId = 0;
+    return;
+  }
+  if (chatUi.matchId !== m.id) {
+    chatUi.matchId = m.id;
+    chatUi.tab = 'all';
+    chatUi.lastKey = '';
+    chatUi.seenId = 0;
+    chatUi.open = true;
+  }
+  chatUi.list = m.chat;
+  chatUi.myTeam = m.myTeam;
+  if (!chatUi.el) chatUi.el = buildChat();
+  document.body.classList.add('qchat-on');
+  paintChat(false);
+}
+
+function paintChat(force) {
+  const el = chatUi.el;
+  if (!el) return;
+  if (!chatUi.myTeam && chatUi.tab === 'team') chatUi.tab = 'all';
+  el.classList.toggle('closed', !chatUi.open);
+  document.body.classList.toggle('qchat-open', chatUi.open);
+  el.querySelectorAll('[data-qc-toggle]').forEach((b) => b.setAttribute('aria-expanded', String(chatUi.open)));
+  el.querySelectorAll('[data-qc-tab]').forEach((b) => {
+    const on = b.dataset.qcTab === chatUi.tab;
+    b.setAttribute('aria-selected', String(on));
+    b.classList.toggle('on', on);
+    if (b.dataset.qcTab === 'team') {
+      b.disabled = !chatUi.myTeam;
+      b.title = chatUi.myTeam ? `Only ${TEAM_NAME[chatUi.myTeam]} sees these` : 'You can use team chat once you are picked';
+    }
+  });
+  const input = el.querySelector('.qc-input');
+  input.placeholder = chatUi.tab === 'team' ? `Message ${TEAM_NAME[chatUi.myTeam]} only` : 'Message everyone in the mix';
+  el.classList.toggle('team-tab', chatUi.tab === 'team');
+
+  const shown = chatUi.list.filter((x) => chatUi.tab === 'all' || x.teamOnly);
+  const lastId = chatUi.list.length ? chatUi.list[chatUi.list.length - 1].id : 0;
+  if (chatUi.open) chatUi.seenId = Math.max(chatUi.seenId, lastId);
+  const unread = chatUi.list.filter((x) => x.id > chatUi.seenId && !x.me).length;
+  const badge = el.querySelector('.qc-unread');
+  badge.hidden = !unread;
+  badge.textContent = unread > 9 ? '9+' : String(unread);
+
+  const key = `${chatUi.tab}:${lastId}:${shown.length}`;
+  if (!force && key === chatUi.lastKey) return;
+  const newFromOthers = chatUi.lastKey && chatUi.list.some((x) => x.id > Number(chatUi.lastKey.split(':')[1] || 0) && !x.me);
+  chatUi.lastKey = key;
+  const box = el.querySelector('.qc-list');
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  box.innerHTML = shown.length
+    ? shown.map((x) => `
+      <div class="qc-msg${x.me ? ' me' : ''}">
+        <span class="qc-meta"><span class="qc-name t${esc(x.team)}">${esc(x.name)}</span>${x.teamOnly ? '<span class="qc-tag">Team</span>' : ''}<span class="qc-time">${esc(chatTime(x.at))}</span></span>
+        <span class="qc-text">${esc(x.text)}</span>
+      </div>`).join('')
+    : `<div class="qc-empty">${chatUi.tab === 'team' ? 'Plan picks and bans with your team here. The other team can’t read it.' : 'Say hi, or talk about which maps to ban.'}</div>`;
+  if (atBottom || force) box.scrollTop = box.scrollHeight;
+  if (newFromOthers && (!chatUi.open || document.hidden)) beep('msg');
+}
+
+async function sendChat() {
+  const el = chatUi.el;
+  if (!el || chatUi.sending || !chatUi.matchId) return;
+  const input = el.querySelector('.qc-input');
+  const text = input.value.trim();
+  if (!text) return;
+  chatUi.sending = true;
+  el.querySelector('.qc-send').disabled = true;
+  try {
+    const r = await hns.account.call('POST', `/qmatch/${chatUi.matchId}/chat`, { text, team: chatUi.tab === 'team' });
+    input.value = '';
+    if (r && r.chat) { chatUi.list = r.chat; paintChat(false); }
+    const box = el.querySelector('.qc-list');
+    box.scrollTop = box.scrollHeight;
+  } catch (err) {
+    toast(cleanError(err), 'bad');
+  } finally {
+    chatUi.sending = false;
+    el.querySelector('.qc-send').disabled = false;
+    input.focus();
+  }
 }
 
 // ---------------------------------------------------------------------------

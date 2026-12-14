@@ -268,6 +268,7 @@ async function matchView(db, m, me) {
         rated: Boolean(r && (r.t_matches || r.ct_matches))
       };
     }),
+    chat: mine && ACTIVE.includes(m.state) ? await chatFor(db, m.id, mine.team, me.steamid) : null,
     spectators: specs.map((x) => ({ name: x.name, online: online.has(x.steamid) })),
     specMax: await specMax(db),
     spectating: Boolean(me && specs.some((x) => x.steamid === me.steamid)),
@@ -278,20 +279,15 @@ async function matchView(db, m, me) {
   };
 }
 
+// Who is in the queue stays a secret (the mix is a surprise): only the count goes out.
 async function queueView(db, env, me) {
-  const [rows] = await db.query(
-    `SELECT q.steamid, q.joined, COALESCE(NULLIF(a.name, ''), p.name, 'Player') AS name, a.avatar
-       FROM kt_queue q
-       LEFT JOIN kt_accounts a ON a.steamid = q.steamid
-       LEFT JOIN kt_players p ON p.steamid = q.steamid
-      ORDER BY q.joined, q.steamid`);
-  const mine = rows.find((r) => r.steamid === me.steamid);
+  const [[c]] = await db.query('SELECT COUNT(*) AS n FROM kt_queue');
+  const [[mine]] = await db.query('SELECT joined FROM kt_queue WHERE steamid = ?', [me.steamid]);
   return {
     size: queueSize(env),
-    count: rows.length,
+    count: Number(c.n),
     inQueue: Boolean(mine),
-    joined: mine ? mine.joined : 0,
-    players: rows.map((r) => ({ name: r.name, avatar: r.avatar || '', me: r.steamid === me.steamid }))
+    joined: mine ? mine.joined : 0
   };
 }
 
@@ -373,6 +369,40 @@ export async function ban(db, env, me, id, body) {
 }
 
 // Admin: stop the running queue mix (frees the server and the players).
+// Lobby chat: the 10 players of the mix. Team messages only reach that team.
+const CHAT_KEEP = 80;
+
+async function chatFor(db, matchId, team, myId) {
+  const [rows] = await db.query(
+    `SELECT id, at, steamid, name, team, channel, text FROM kt_qmatch_chat
+      WHERE match_id = ? AND (channel = 0 OR channel = ?) ORDER BY id DESC LIMIT ${CHAT_KEEP}`, [matchId, team || -1]);
+  return rows.reverse().map((r) => ({
+    id: r.id, at: r.at, name: r.name, team: r.team, teamOnly: r.channel !== 0, text: r.text, me: r.steamid === myId
+  }));
+}
+
+function cleanChat(text) {
+  return String(text || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+}
+
+export async function chat(db, me, id, body) {
+  const m = await activeMatch(db);
+  if (!m || String(m.id) !== String(id)) throw new HttpError(409, 'This mix is no longer active.');
+  const mine = (await roster(db, m.id)).find((p) => p.steamid === me.steamid);
+  if (!mine) throw new HttpError(403, 'Only the players in this mix can chat here.');
+  const text = cleanChat(body && body.text);
+  if (!text) throw new HttpError(400, 'Write a message first.');
+  const teamOnly = Boolean(body && body.team);
+  if (teamOnly && !mine.team) throw new HttpError(409, 'You are not on a team yet - write to everyone.');
+  const t = now();
+  const [[last]] = await db.query(
+    'SELECT COUNT(*) AS n FROM kt_qmatch_chat WHERE match_id = ? AND steamid = ? AND at >= ?', [m.id, me.steamid, t - 5]);
+  if (Number(last.n) >= 5) throw new HttpError(429, 'Slow down a little.');
+  await db.query('INSERT INTO kt_qmatch_chat (match_id, at, steamid, name, team, channel, text) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [m.id, t, me.steamid, String(me.name || mine.name || 'Player').slice(0, 64), mine.team || 0, teamOnly ? mine.team : 0, text]);
+  return { ok: true, chat: await chatFor(db, m.id, mine.team, me.steamid) };
+}
+
 async function specMax(db) {
   const raw = await getSetting(db, 'queue_spectators');
   const v = Number(raw);

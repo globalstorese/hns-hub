@@ -472,4 +472,17 @@ CREATE TABLE IF NOT EXISTS kt_qmatch_spec (
   name      VARCHAR(64)  NOT NULL DEFAULT '',
   created   INT UNSIGNED NOT NULL DEFAULT 0,
   PRIMARY KEY (match_id, steamid)
+) DEFAULT CHARSET=utf8mb4;
+
+-- Lobby chat of a queue mix. channel 0: everyone in the mix, 1/2: that team only.
+CREATE TABLE IF NOT EXISTS kt_qmatch_chat (
+  id        INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  match_id  INT UNSIGNED NOT NULL,
+  at        INT UNSIGNED NOT NULL DEFAULT 0,
+  steamid   VARCHAR(32)  NOT NULL,
+  name      VARCHAR(64)  NOT NULL DEFAULT '',
+  team      TINYINT      NOT NULL DEFAULT 0,
+  channel   TINYINT      NOT NULL DEFAULT 0,
+  text      VARCHAR(200) NOT NULL DEFAULT '',
+  KEY idx_match (match_id, id)
 ) DEFAULT CHARSET=utf8mb4
