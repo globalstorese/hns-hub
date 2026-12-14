@@ -213,6 +213,8 @@ async function tick(db, env) {
 // What the client sees
 // ---------------------------------------------------------------------------
 
+const MIX_SERVER = '134.255.252.60:27017';
+
 async function matchView(db, m, me) {
   const players = await roster(db, m.id);
   const ids = players.map((p) => p.steamid);
@@ -244,7 +246,8 @@ async function matchView(db, m, me) {
     tTeam: m.t_team,
     ready: { 1: Boolean(m.ready_a), 2: Boolean(m.ready_b) },
     note: m.note,
-    server: (server && server.value) || '',
+    // The mix server (ZAP #4284) unless an admin set another address in Settings.
+    server: (server && server.value) || MIX_SERVER,
     players: players.map((p) => {
       const acc = accBy.get(p.steamid);
       const r = rateBy.get(p.steamid);
