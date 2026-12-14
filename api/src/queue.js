@@ -23,6 +23,7 @@ const SERVER_S = 20 * 60;
 const PLAYING_MAX_S = 4 * 3600;
 const STALE_S = 25;              // a queued client that stops asking drops out
 const RECENT_S = 15 * 60;        // a finished match stays on the Play page this long
+const SPEC_MAX = 5;               // spectator slots per mix (18 slots: 10 players, HLTV, admins)
 const ACTIVE = ['draw', 'picking', 'banning', 'side', 'server', 'playing'];
 
 function queueSize(env) {
@@ -233,6 +234,9 @@ async function matchView(db, m, me) {
   const amCaptain = Boolean(mine && mine.captain);
   const captainTeam = me && me.steamid === m.cap_a ? 1 : me && me.steamid === m.cap_b ? 2 : 0;
   const [[server]] = await db.query("SELECT value FROM kt_settings WHERE name = 'server_address'");
+  const [specs] = await db.query(
+    `SELECT s.steamid, COALESCE(NULLIF(a.name, ''), s.name) AS name FROM kt_qmatch_spec s
+       LEFT JOIN kt_accounts a ON a.steamid = s.steamid WHERE s.match_id = ? ORDER BY s.created`, [m.id]);
   return {
     id: m.id,
     state: m.state,
@@ -264,6 +268,9 @@ async function matchView(db, m, me) {
         rated: Boolean(r && (r.t_matches || r.ct_matches))
       };
     }),
+    spectators: specs.map((x) => ({ name: x.name, online: online.has(x.steamid) })),
+    specMax: await specMax(db),
+    spectating: Boolean(me && specs.some((x) => x.steamid === me.steamid)),
     mine: Boolean(mine),
     myTeam,
     amCaptain,
@@ -366,6 +373,38 @@ export async function ban(db, env, me, id, body) {
 }
 
 // Admin: stop the running queue mix (frees the server and the players).
+async function specMax(db) {
+  const raw = await getSetting(db, 'queue_spectators');
+  const v = Number(raw);
+  return raw !== null && raw !== undefined && raw !== '' && Number.isInteger(v) && v >= 0 ? Math.min(v, 8) : SPEC_MAX;
+}
+
+// Spectate a queue mix that is on the server: the player may join, spectator only.
+export async function spectate(db, env, me, id) {
+  return withLock(db, async () => {
+    await tick(db, env);
+    const m = await activeMatch(db);
+    if (!m || String(m.id) !== String(id)) throw new HttpError(409, 'This mix is no longer running.');
+    if (m.state !== 'server' && m.state !== 'playing') throw new HttpError(409, 'You can spectate once the players are joining the server.');
+    if ((await roster(db, m.id)).some((p) => p.steamid === me.steamid)) {
+      throw new HttpError(409, 'You play in this mix - join as a player.');
+    }
+    const [[ban]] = await db.query(
+      'SELECT reason FROM kt_bans WHERE steamid = ? AND active = 1 AND (expires = 0 OR expires > UNIX_TIMESTAMP()) LIMIT 1', [me.steamid]);
+    if (ban) throw new HttpError(403, 'You are banned' + (ban.reason ? ': ' + ban.reason : '.'));
+    const [[have]] = await db.query('SELECT 1 AS x FROM kt_qmatch_spec WHERE match_id = ? AND steamid = ?', [m.id, me.steamid]);
+    if (!have) {
+      const [[c]] = await db.query('SELECT COUNT(*) AS n FROM kt_qmatch_spec WHERE match_id = ?', [m.id]);
+      const max = await specMax(db);
+      if (Number(c.n) >= max) throw new HttpError(409, `All ${max} spectator slots are taken.`);
+      await db.query('INSERT INTO kt_qmatch_spec (match_id, steamid, name, created) VALUES (?, ?, ?, ?)',
+        [m.id, me.steamid, String(me.name || '').slice(0, 64), now()]);
+    }
+    const [[server]] = await db.query("SELECT value FROM kt_settings WHERE name = 'server_address'");
+    return { ok: true, server: (server && server.value) || MIX_SERVER };
+  });
+}
+
 export async function cancelActive(db, reason) {
   return withLock(db, async () => {
     const m = await activeMatch(db);

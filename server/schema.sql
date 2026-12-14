@@ -464,3 +464,12 @@ CREATE TABLE IF NOT EXISTS kt_qmatch_players (
   PRIMARY KEY (match_id, steamid),
   KEY idx_steam (steamid)
 ) DEFAULT CHARSET=utf8mb4;
+
+-- Players who pressed Spectate in the client for a queue mix: they may join, spectator only.
+CREATE TABLE IF NOT EXISTS kt_qmatch_spec (
+  match_id  INT UNSIGNED NOT NULL,
+  steamid   VARCHAR(32)  NOT NULL,
+  name      VARCHAR(64)  NOT NULL DEFAULT '',
+  created   INT UNSIGNED NOT NULL DEFAULT 0,
+  PRIMARY KEY (match_id, steamid)
+) DEFAULT CHARSET=utf8mb4

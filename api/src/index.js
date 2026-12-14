@@ -69,6 +69,7 @@ async function route(request, env, db) {
     if (method === 'POST' && a === 'queue' && b === 'join') return queue.join(db, env, me);
     if (method === 'POST' && a === 'queue' && b === 'leave') return queue.leave(db, me);
     if (method === 'POST' && a === 'qmatch' && b && c === 'pick') return queue.pick(db, env, me, b, await readBody(request));
+    if (method === 'POST' && a === 'qmatch' && b && c === 'spectate') return queue.spectate(db, env, me, b);
     if (method === 'POST' && a === 'qmatch' && b && c === 'ban') return queue.ban(db, env, me, b, await readBody(request));
     throw new HttpError(404, 'Not found.');
   }

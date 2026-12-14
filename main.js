@@ -176,7 +176,7 @@ function clearPlayer() {
   savePlayer();
 }
 
-const PLAYER_PATH = /^\/(me|queue|queue\/join|queue\/leave|qmatch\/\d{1,10}\/(pick|ban))$/;
+const PLAYER_PATH = /^\/(me|queue|queue\/join|queue\/leave|qmatch\/\d{1,10}\/(pick|ban|spectate))$/;
 
 async function playerCall(method, apiPath, body) {
   if (!playerToken) {

@@ -561,6 +561,7 @@ async function screenHome() {
         : `<a class="btn ghost" href="#/settings">Server settings</a>`}
     </div>
     <section class="card live" aria-label="Live server">${liveCard}</section>
+    <div id="live-qmix"></div>
     ${liveMix && liveMix.active ? '<section class="card livemix" id="livemix" aria-label="Live mix" aria-live="off"></section>' : l ? rosterCard(l.online) : ''}
     <div class="cols">
       <section class="card list wide" aria-label="Recent mixes">
@@ -573,6 +574,10 @@ async function screenHome() {
       </section>
     </div>`;
   if (liveMix && liveMix.active) startLiveMix(liveMix);
+  if (typeof renderLiveQueue === 'function') {
+    renderLiveQueue();
+    if (typeof pollQueue === 'function' && play.account) pollQueue();
+  }
 }
 
 async function screenMatches() {

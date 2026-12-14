@@ -144,10 +144,15 @@ function onPlayPage() {
   return (location.hash || '').startsWith('#/play');
 }
 
+function onLivePage() {
+  const h = location.hash || '';
+  return h === '' || h === '#' || h.startsWith('#/home');
+}
+
 function nextDelay() {
   const d = play.data;
   const busy = d && (d.queue.inQueue || (d.match && d.match.mine));
-  return busy ? 2000 : onPlayPage() ? 3000 : 10000;
+  return busy ? 2000 : onPlayPage() || (onLivePage() && d && d.match) ? 3000 : 10000;
 }
 
 async function pollQueue() {
@@ -160,6 +165,7 @@ async function pollQueue() {
     play.data = d;
     noticeChanges(d);
     renderQueueCard();
+    renderLiveQueue();
     if (onPlayPage()) renderPlay();
   } catch (err) {
     if (/sign in/i.test(cleanError(err))) {
@@ -544,7 +550,7 @@ function matchRoom(m, mine) {
     const online = m.players.filter((p) => p.online).length;
     const join = m.server && mine
       ? `<button class="btn primary big" type="button" data-join="${esc(m.server)}">${ICON_PLAY}${live ? 'Rejoin the server' : 'Join the server'}</button>`
-      : '';
+      : specButton(m);
     body = `
       <section class="card server-card" aria-label="Server">
         <span class="mc-art big" style="--h:${mapHue(m.map)}"><span class="mc-prefix">${esc(n.prefix)}</span></span>
@@ -556,13 +562,96 @@ function matchRoom(m, mine) {
             : `Only the 10 picked players can join. When everyone is in, <b>both captains type /ready</b> in chat to start.`}</div>
           <div class="sv-meta"><span><span class="dot${online === m.players.length ? '' : ' grey'}"></span>${online} / ${m.players.length} on the server</span>
             ${live ? '' : `<span>Start within <b data-deadline="${esc(m.deadline)}">0:00</b> or the mix is canceled</span>`}</div>
-          <div class="actions">${join}${live ? '<a class="btn ghost" href="#/home">Watch live</a>' : ''}</div>
+          <div class="actions">${join}${live && mine ? '<a class="btn ghost" href="#/home">Watch live</a>' : ''}</div>
+          ${specLine(m)}
           ${m.server ? `<div class="muted small">Server ${esc(m.server)}</div>` : ''}
         </div>
       </section>
       <div class="teams-row">${teamCol(m, 1, half)}${teamCol(m, 2, half)}</div>`;
   }
   return `<div class="room">${head}${body}</div>`;
+}
+
+// ---------------------------------------------------------------------------
+// Spectating a queue mix (spectator only on the server)
+// ---------------------------------------------------------------------------
+
+function specButton(m) {
+  if (m.mine || !(m.state === 'server' || m.state === 'playing')) return '';
+  const full = (m.spectators || []).length >= (m.specMax || 0);
+  if (m.spectating) {
+    return `<button class="btn primary big" type="button" data-qspec="${esc(m.id)}">${ICON_PLAY}Join as spectator</button>`;
+  }
+  return full
+    ? '<button class="btn ghost big" type="button" disabled>Spectator slots full</button>'
+    : `<button class="btn primary big" type="button" data-qspec="${esc(m.id)}">${ICON_PLAY}Spectate</button>`;
+}
+
+function specLine(m) {
+  if (!(m.state === 'server' || m.state === 'playing')) return '';
+  const list = m.spectators || [];
+  const names = list.map((x) => `<span class="chip${x.online ? '' : ' off'}">${esc(x.name)}</span>`).join('');
+  return `<div class="spec-line"><span class="overline">Spectators ${list.length} / ${esc(m.specMax || 0)}</span>${names}
+    ${m.spectating ? '<span class="muted small">You are on the list: on the server you stay in Spectator for this mix.</span>' : ''}</div>`;
+}
+
+// Live page: the queue mix on the server, with Spectate.
+function liveQueueHtml() {
+  const m = play.data && play.data.match;
+  if (!m) return '';
+  const onServer = m.state === 'server' || m.state === 'playing';
+  const n = mapName(m.map || '');
+  const a = m.players.filter((p) => p.team === 1).length;
+  const b = m.players.filter((p) => p.team === 2).length;
+  const what = onServer
+    ? (m.state === 'playing' ? 'Live now' : 'Players are joining')
+    : (STATE_LABEL[m.state] || m.state);
+  const action = m.mine
+    ? '<a class="btn primary" href="#/play">Go to your mix</a>'
+    : onServer ? specButton(m).replace(' big', '') : '<a class="btn ghost" href="#/play">Watch picks and bans</a>';
+  return `
+    <section class="card lq-card" aria-label="Queue mix">
+      ${m.map ? `<span class="mc-art" style="--h:${mapHue(m.map)}"><span class="mc-prefix">${esc(n.prefix)}</span></span>` : ''}
+      <div class="lq-text">
+        <div class="overline">Queue mix #${esc(m.id)} · ${esc(what)}</div>
+        <h2>${m.map ? esc(n.nice) : 'Map not picked yet'}</h2>
+        <div class="sub">${esc(capOf(m, 1).name)}'s team ${a} vs ${esc(capOf(m, 2).name)}'s team ${b}${onServer ? ` · ${(m.spectators || []).length} / ${esc(m.specMax || 0)} spectators` : ''}</div>
+        ${onServer && !m.mine ? '<div class="muted small">Only the picked players can play. Spectate to watch from the server; you stay in Spectator until the mix ends.</div>' : ''}
+      </div>
+      <div class="lq-actions">${action}</div>
+    </section>`;
+}
+
+let liveQueueLast = '';
+function renderLiveQueue() {
+  const box = document.getElementById('live-qmix');
+  if (!box) { liveQueueLast = ''; return; }
+  const html = liveQueueHtml();
+  // A fresh Live page has an empty box: always fill it once.
+  if (html !== liveQueueLast || !box.dataset.filled) {
+    liveQueueLast = html;
+    box.dataset.filled = '1';
+    box.innerHTML = html;
+  }
+}
+
+async function spectateMix(btn, id) {
+  if (play.pending) return;
+  play.pending = true;
+  btn.disabled = true;
+  try {
+    const r = await hns.account.call('POST', `/qmatch/${id}/spectate`);
+    toast('Opening the server - you join as a spectator.', 'ok');
+    if (r && r.server) hns.openExternal('steam://connect/' + r.server);
+  } catch (err) {
+    toast(cleanError(err), 'bad');
+  } finally {
+    play.pending = false;
+    btn.disabled = false;
+  }
+  play.lastHtml = '';
+  liveQueueLast = '';
+  await pollQueue();
 }
 
 // ---------------------------------------------------------------------------
@@ -610,6 +699,8 @@ async function act(btn, method, path, body, okText) {
 }
 
 document.addEventListener('click', (e) => {
+  const sp = e.target.closest('[data-qspec]');
+  if (sp) { spectateMix(sp, sp.dataset.qspec); return; }
   const j = e.target.closest('[data-qjoin]');
   if (j) { act(j, 'POST', '/queue/join'); return; }
   const l = e.target.closest('[data-qleave]');

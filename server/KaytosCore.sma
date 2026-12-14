@@ -26,7 +26,7 @@
 #include "kaytos_schema.inc"
 
 #define PLUGIN  "KAYTOS Core"
-#define VERSION "1.2"
+#define VERSION "1.3"
 #define AUTHOR  "KAYTOS"
 
 #define TASK_CHECK    71000
@@ -41,6 +41,7 @@
 #define TASK_QSTART   71108
 #define TASK_QPLACE   71300   // + player id
 #define TASK_QRESPAWN 71400   // + player id
+#define TASK_QGRACE   71500   // + player id
 
 #define LIVE_EVERY     10.0
 #define LIVEMIX_EVERY  2.0   // live mix view (players, round clock) while a mix runs
@@ -115,6 +116,8 @@ new g_szQMap[64];
 new g_iQTTeam;                  // queue team (1/2) that starts as T
 new g_szQCap[2][STEAM_LEN];     // captains of team 1 and team 2
 new Trie:g_tQTeam;              // SteamID -> queue team 1/2 (only picked players)
+new Trie:g_tQSpec;              // SteamIDs that pressed Spectate in the client: spectator only
+new bool:g_bQSpecPolling;
 new bool:g_bQLoaded;
 new bool:g_bQReady[2];
 new bool:g_bQStarted;
@@ -159,6 +162,7 @@ public plugin_init() {
 	g_aUploads = ArrayCreate(FILE_LEN);
 	g_tLiveStats = TrieCreate();
 	g_tQTeam = TrieCreate();
+	g_tQSpec = TrieCreate();
 
 	RegisterHookChain(RG_CBasePlayer_Killed, "OnPlayerKilledLive", true);
 
@@ -423,8 +427,15 @@ public taskCheckPlayer(taskid) {
 		if (TrieKeyExists(g_tQTeam, szSteam)) {
 			return;
 		}
+		if (TrieKeyExists(g_tQSpec, szSteam)) {
+			q_to_spec(id, true);
+			return;
+		}
 		if (!TrieKeyExists(g_tAdmins, szSteam) && !(get_user_flags(id) & KT_ADMIN_ANY)) {
-			kick_player(id, "A KAYTOS queue mix is being played. Only the picked players can join - queue in the KAYTOS client.");
+			// Someone who just pressed Spectate may not be on our list yet: look again in a few seconds.
+			q_to_spec(id, false);
+			remove_task(TASK_QGRACE + id);
+			set_task(QPOLL_EVERY + 2.5, "taskQGrace", TASK_QGRACE + id);
 			return;
 		}
 	}
@@ -509,6 +520,7 @@ public client_putinserver(id) {
 
 public client_disconnected(id) {
 	remove_task(TASK_CHECK + id);
+	remove_task(TASK_QGRACE + id);
 	remove_task(TASK_QPLACE + id);
 	remove_task(TASK_QRESPAWN + id);
 	if (!g_bDb || is_user_bot(id) || is_user_hltv(id)) {
@@ -699,6 +711,9 @@ public qhQMatch(failstate, Handle:query, error[], errnum, data[], size, Float:qu
 	new szState[12];
 	SQL_ReadResult(query, 1, szState, charsmax(szState));
 	if (iId == g_iQId) {
+		if (g_bQLoaded) {
+			q_load_spec();
+		}
 		return;
 	}
 
@@ -735,6 +750,7 @@ public qhQRoster(failstate, Handle:query, error[], errnum, data[], size, Float:q
 		SQL_NextRow(query);
 	}
 	g_bQLoaded = true;
+	q_load_spec();
 
 	new szMap[64];
 	get_mapname(szMap, charsmax(szMap));
@@ -763,8 +779,10 @@ q_enforce_all() {
 		get_user_authid(id, szSteam, charsmax(szSteam));
 		if (TrieKeyExists(g_tQTeam, szSteam)) {
 			q_place(id);
+		} else if (TrieKeyExists(g_tQSpec, szSteam)) {
+			q_to_spec(id, true);
 		} else if (!TrieKeyExists(g_tAdmins, szSteam) && !(get_user_flags(id) & KT_ADMIN_ANY)) {
-			kick_player(id, "A KAYTOS queue mix is starting. Only the picked players can stay - queue in the KAYTOS client.");
+			kick_player(id, "A KAYTOS queue mix is starting. Only the picked players can stay - to watch, press Spectate on the Live page of the KAYTOS client.");
 		} else if (TeamName:get_member(id, m_iTeam) == TEAM_TERRORIST || TeamName:get_member(id, m_iTeam) == TEAM_CT) {
 			rg_join_team(id, TEAM_SPECTATOR);
 			client_print_color(id, print_team_default, "^4[KAYTOS]^1 A queue mix is on - you watch as an admin.");
@@ -822,6 +840,11 @@ public taskQPlace(taskid) {
 }
 
 public cmdQTeamBlock(id) {
+	if (g_iQId && g_bQLoaded && q_is_spec(id)) {
+		client_print_color(id, print_team_default, "^4[KAYTOS]^1 You joined this mix as a spectator, so you stay in Spectator.");
+		q_to_spec(id, false);
+		return PLUGIN_HANDLED;
+	}
 	if (!g_iQId || !g_bQLoaded || g_bQStarted) {
 		return PLUGIN_CONTINUE;
 	}
@@ -960,12 +983,76 @@ q_set_state(const szState[], const szNote[]) {
 	SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
 }
 
+// Spectators: players who pressed Spectate in the client for this mix.
+q_load_spec() {
+	if (!g_bDb || g_bQSpecPolling || !g_iQId) {
+		return;
+	}
+	g_bQSpecPolling = true;
+	new szQ[128], d[1];
+	d[0] = g_iQId;
+	formatex(szQ, charsmax(szQ), "SELECT steamid FROM kt_qmatch_spec WHERE match_id = %d", g_iQId);
+	SQL_ThreadQuery(g_hTuple, "qhQSpec", szQ, d, sizeof(d));
+}
+
+public qhQSpec(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime) {
+	g_bQSpecPolling = false;
+	if (data[0] != g_iQId || failstate != TQUERY_SUCCESS) {
+		return;
+	}
+	TrieClear(g_tQSpec);
+	new szSteam[STEAM_LEN];
+	while (SQL_MoreResults(query)) {
+		SQL_ReadResult(query, 0, szSteam, charsmax(szSteam));
+		TrieSetCell(g_tQSpec, szSteam, 1);
+		SQL_NextRow(query);
+	}
+}
+
+bool:q_is_spec(id) {
+	new szSteam[STEAM_LEN];
+	get_user_authid(id, szSteam, charsmax(szSteam));
+	return TrieKeyExists(g_tQSpec, szSteam) && !TrieKeyExists(g_tQTeam, szSteam);
+}
+
+q_to_spec(id, bool:bTell) {
+	if (!is_user_connected(id)) {
+		return;
+	}
+	if (TeamName:get_member(id, m_iTeam) != TEAM_SPECTATOR) {
+		if (is_user_alive(id)) {
+			user_silentkill(id);
+		}
+		rg_join_team(id, TEAM_SPECTATOR);
+	}
+	if (bTell) {
+		client_print_color(id, print_team_default, "^4[KAYTOS]^1 You are watching queue mix ^3#%d^1 as a spectator.", g_iQId);
+	}
+}
+
+public taskQGrace(taskid) {
+	new id = taskid - TASK_QGRACE;
+	if (!is_user_connected(id) || !g_iQId) {
+		return;
+	}
+	new szSteam[STEAM_LEN];
+	get_user_authid(id, szSteam, charsmax(szSteam));
+	if (TrieKeyExists(g_tQTeam, szSteam)) {
+		q_place(id);
+	} else if (TrieKeyExists(g_tQSpec, szSteam)) {
+		q_to_spec(id, true);
+	} else if (!TrieKeyExists(g_tAdmins, szSteam) && !(get_user_flags(id) & KT_ADMIN_ANY)) {
+		kick_player(id, "A KAYTOS queue mix is being played. Only the picked players can join - to watch, press Spectate on the Live page of the KAYTOS client.");
+	}
+}
+
 q_clear(const szMsg[]) {
 	g_iQId = 0;
 	g_bQLoaded = false;
 	g_bQStarted = false;
 	g_bQReady[0] = g_bQReady[1] = false;
 	TrieClear(g_tQTeam);
+	TrieClear(g_tQSpec);
 	remove_task(TASK_QSTART);
 	chat_all("%s", szMsg);
 }
