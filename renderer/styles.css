@@ -1026,3 +1026,8 @@ body.web .nav[data-nav="settings"] { display: none !important; }
 .hat-dot { width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); }
 .hat-x { border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1; padding: 0 4px; cursor: pointer; border-radius: 50%; }
 .hat-x:hover { color: #ff8a8a; }
+
+/* Game icons inside the coloured tiles */
+.game-tile svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.game-tile svg .gi-fill { fill: currentColor; stroke: none; }
+.game-tile.big svg { width: 44px; height: 44px; stroke-width: 1.8; }

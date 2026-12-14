@@ -165,6 +165,19 @@ const GAMES = {
   tj: { key: 'tj', name: 'Trick Jump', group: 'CS 1.6', short: 'Trick Jump', tile: 'TJ', soon: false, home: '#/tj-home' },
   csgo: { key: 'csgo', name: 'Counter-Strike: Global Offensive', group: 'CS:GO', short: 'CS:GO', tile: 'GO', soon: true, home: '#/home' }
 };
+// Game icons (own drawings in the CS style; the tile colour says which game it is).
+const GAME_ICONS = {
+  // HNS: the seeker's knife.
+  cs16: '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="gi-fill" d="M9.6 13.2 18.9 3.9c.9-.9 2.1-.5 2.1.7 0 3.3-2.6 7-6.6 9.9l-2.3 1.6z"/><path d="M7.7 11.3l5 5M3 21l5.3-5.3"/></svg>',
+  // Trick Jump: a jump over a gap.
+  tj: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 17C6.5 10 11 6.5 17.5 6"/><path d="M14.5 3.5 18 6l-2.6 3.3"/><path d="M2.5 21h6M15.5 21h6"/><circle class="gi-fill" cx="4.5" cy="17" r="1.6"/></svg>',
+  // CS:GO: crosshair.
+  csgo: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/><circle class="gi-fill" cx="12" cy="12" r="1.4"/></svg>'
+};
+function gameIcon(key) {
+  return GAME_ICONS[key] || '';
+}
+
 // Pages that belong to one section; opening one switches to that section.
 const TJ_PAGES = ['tj-home', 'tj', 'trick', 'tj-leaders', 'tj-ranked'];
 const HNS_PAGES = ['play', 'home', 'matches', 'match', 'ranked', 'duel'];
@@ -186,7 +199,7 @@ function renderGameSwitch() {
   const g = GAMES[game];
   gameSwitch.innerHTML = `
     <a class="game-current" href="#/games" title="Switch game">
-      <span class="game-tile ${g.key}">${esc(g.tile)}</span>
+      <span class="game-tile ${g.key}" aria-hidden="true">${gameIcon(g.key)}</span>
       <span class="game-names"><span class="game-name">${esc(g.short)}</span><span class="game-hint">${g.soon ? 'Coming soon' : esc(g.group) + ' · switch'}</span></span>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></svg>
     </a>`;
@@ -204,7 +217,7 @@ async function screenGames() {
   const online = live ? `${esc(live.players)} / ${esc(live.maxPlayers)} online · ${esc(live.map)}` : 'Server status unavailable';
   const card = (g, body, status) => `
     <button class="card game-card ${g.key}${game === g.key ? ' current' : ''}" type="button" data-game="${g.key}">
-      <span class="game-art"><span class="game-tile big ${g.key}">${esc(g.tile)}</span></span>
+      <span class="game-art"><span class="game-tile big ${g.key}" aria-hidden="true">${gameIcon(g.key)}</span></span>
       <span class="game-body">
         <span class="game-group">${esc(g.group)}</span>
         <span class="game-row"><span class="game-title">${esc(g.name)}</span>${status}</span>
@@ -238,7 +251,7 @@ function screenComingSoon(page) {
   view.innerHTML = `
     <div class="page-head"><div class="titles"><h1>${esc(title)}</h1><div class="sub">CS:GO</div></div></div>
     <section class="card soon-card" aria-label="Coming soon">
-      <span class="game-tile big csgo">GO</span>
+      <span class="game-tile big csgo" aria-hidden="true">${gameIcon('csgo')}</span>
       <span class="pill soon">Coming soon</span>
       <h2>CS:GO is coming to KAYTOS</h2>
       <p class="muted">${esc(what)} We're setting up the CS:GO server now. Everything you know from CS 1.6 will be here too.</p>
