@@ -394,3 +394,21 @@ CREATE TABLE IF NOT EXISTS tj_admins (
   added_by  VARCHAR(64)  NOT NULL DEFAULT '',
   created   INT UNSIGNED NOT NULL DEFAULT 0
 ) DEFAULT CHARSET=utf8mb4;
+
+-- Trick Jump duels (/duel), written by trickjump.amxx 3.2+. winner: 0 = a, 1 = b, -1 = draw.
+CREATE TABLE IF NOT EXISTS tj_duels (
+  id         INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  map        VARCHAR(64)  NOT NULL DEFAULT '',
+  mode       TINYINT      NOT NULL DEFAULT 1,
+  a_steamid  VARCHAR(32)  NOT NULL DEFAULT '',
+  a_name     VARCHAR(64)  NOT NULL DEFAULT '',
+  b_steamid  VARCHAR(32)  NOT NULL DEFAULT '',
+  b_name     VARCHAR(64)  NOT NULL DEFAULT '',
+  winner     TINYINT      NOT NULL DEFAULT -1,
+  time_ms    INT UNSIGNED NOT NULL DEFAULT 0,
+  tricks     VARCHAR(255) NOT NULL DEFAULT '',
+  reason     VARCHAR(32)  NOT NULL DEFAULT '',
+  played_at  INT UNSIGNED NOT NULL DEFAULT 0,
+  KEY idx_a (a_steamid),
+  KEY idx_b (b_steamid)
+) DEFAULT CHARSET=utf8mb4;

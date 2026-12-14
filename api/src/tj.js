@@ -221,3 +221,49 @@ export async function playerTj(db, steamid) {
     }))
   };
 }
+
+// Ranked: duel wins / losses per player (W/L ratio), plus the latest duels.
+export async function ranked(db) {
+  const [rows] = await db.query(
+    `SELECT steamid, SUM(w) AS wins, SUM(l) AS losses, SUM(dr) AS draws, MAX(at) AS last_at FROM (
+       SELECT a_steamid AS steamid, winner = 0 AS w, winner = 1 AS l, winner = -1 AS dr, played_at AS at FROM tj_duels
+       UNION ALL
+       SELECT b_steamid AS steamid, winner = 1 AS w, winner = 0 AS l, winner = -1 AS dr, played_at AS at FROM tj_duels
+     ) x WHERE steamid <> '' GROUP BY steamid`
+  );
+  const [recent] = await db.query('SELECT * FROM tj_duels ORDER BY id DESC LIMIT 15');
+  const [nm] = await db.query(
+    `SELECT a_steamid AS s, a_name AS n, played_at AS t FROM tj_duels UNION ALL SELECT b_steamid, b_name, played_at FROM tj_duels ORDER BY t`
+  );
+  const duelName = new Map(nm.map((r) => [r.s, r.n]));
+  const [[cnt]] = await db.query('SELECT COUNT(*) AS n FROM tj_duels');
+  const people = [...rows.map((r) => r.steamid), ...recent.flatMap((r) => [r.a_steamid, r.b_steamid])];
+  const names = await namesFor(db, people);
+  const pics = await avatarsFor(db, people, 6);
+  const who = (steamid, fallback) => ({ id: steamid, name: names.get(steamid) || fallback || steamid, avatar: pics.get(steamid) || null });
+
+  const players = rows
+    .map((r) => {
+      const wins = Number(r.wins) || 0, losses = Number(r.losses) || 0;
+      return { ...who(r.steamid, duelName.get(r.steamid)), wins, losses, draws: Number(r.draws) || 0, ratio: losses ? wins / losses : wins, last: iso(r.last_at) };
+    })
+    .sort((a, b) => b.ratio - a.ratio || b.wins - a.wins || a.losses - b.losses)
+    .map((p, i) => ({ rank: i + 1, ...p, ratio: Math.round(p.ratio * 100) / 100 }));
+
+  return {
+    players,
+    duels: Number(cnt.n) || 0,
+    recent: recent.map((r) => ({
+      id: String(r.id),
+      map: r.map,
+      mode: Number(r.mode) === 2 ? 'tricks' : 'trick',
+      a: who(r.a_steamid, r.a_name),
+      b: who(r.b_steamid, r.b_name),
+      winner: Number(r.winner),
+      timeMs: Number(r.time_ms) || null,
+      tricks: r.tricks,
+      reason: r.reason,
+      date: iso(r.played_at)
+    }))
+  };
+}

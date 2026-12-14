@@ -202,6 +202,7 @@ ipcMain.handle('data:ranked', (_e, side) => dataSource().ranked(side === 'ct' ? 
 ipcMain.handle('data:live', () => dataSource().live());
 ipcMain.handle('data:duel', () => dataSource().duel());
 ipcMain.handle('data:tj', () => dataSource().tj());
+ipcMain.handle('data:tjRanked', () => (dataSource().tjRanked ? dataSource().tjRanked() : { players: [], duels: 0, recent: [] }));
 ipcMain.handle('data:tjTrick', (_e, id) => dataSource().tjTrick(String(id)));
 
 ipcMain.handle('server:query', async () => {

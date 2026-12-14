@@ -644,4 +644,8 @@ function ranked(side) {
   return rankedBoard(side);
 }
 
-module.exports = { home, matches, match, players: playersList, player, ranked, live, duel: duelBoard, tj, tjTrick };
+function tjRanked() {
+  return { players: [], duels: 0, recent: [] };
+}
+
+module.exports = { home, matches, match, players: playersList, player, ranked, live, duel: duelBoard, tj, tjTrick, tjRanked };

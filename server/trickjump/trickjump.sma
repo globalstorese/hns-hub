@@ -40,7 +40,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "3.1"
+#define VERSION "3.2"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -188,6 +188,8 @@ new g_dTr[MAX_DUELS][MAX_DT], g_dN[MAX_DUELS], g_dLimit[MAX_DUELS];
 new Float:g_dStart[MAX_DUELS], bool:g_dReady[MAX_DUELS][2];
 new g_dBest[MAX_DUELS][2], g_dStep[MAX_DUELS][2], g_dCount[MAX_DUELS];
 new g_inDuel[33] = { -1, ... };
+new g_dSteam[MAX_DUELS][2][32], g_dName[MAX_DUELS][2][32], Float:g_dReadyEnd[MAX_DUELS];
+#define READY_SECS    60.0
 // what a player is setting up before sending the challenge
 new g_sMode[33], g_sTr[33][MAX_DT], g_sN[33], g_sLimit[33], g_sTier[33];
 new g_hudDuel;
@@ -1369,6 +1371,7 @@ db_init()
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_maps (name VARCHAR(64) NOT NULL PRIMARY KEY, triggers TINYINT NOT NULL DEFAULT 0, updated INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_commands (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, action VARCHAR(16) NOT NULL, arg VARCHAR(128) NOT NULL DEFAULT '', admin VARCHAR(64) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0, status VARCHAR(12) NOT NULL DEFAULT 'pending', result VARCHAR(255) NOT NULL DEFAULT '', done_at INT UNSIGNED NOT NULL DEFAULT 0, KEY idx_status (status)) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_admins (steamid VARCHAR(32) NOT NULL PRIMARY KEY, name VARCHAR(64) NOT NULL DEFAULT '', role TINYINT NOT NULL DEFAULT 1, added_by VARCHAR(64) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_duels (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, map VARCHAR(64) NOT NULL DEFAULT '', mode TINYINT NOT NULL DEFAULT 1, a_steamid VARCHAR(32) NOT NULL DEFAULT '', a_name VARCHAR(64) NOT NULL DEFAULT '', b_steamid VARCHAR(32) NOT NULL DEFAULT '', b_name VARCHAR(64) NOT NULL DEFAULT '', winner TINYINT NOT NULL DEFAULT -1, time_ms INT UNSIGNED NOT NULL DEFAULT 0, tricks VARCHAR(255) NOT NULL DEFAULT '', reason VARCHAR(32) NOT NULL DEFAULT '', played_at INT UNSIGNED NOT NULL DEFAULT 0, KEY idx_a (a_steamid), KEY idx_b (b_steamid)) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_replays (trick_id INT UNSIGNED NOT NULL PRIMARY KEY, map VARCHAR(64) NOT NULL DEFAULT '', time_ms INT UNSIGNED NOT NULL DEFAULT 0, name VARCHAR(64) NOT NULL DEFAULT '', saved_at INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
 	}
 	else
@@ -1384,6 +1387,7 @@ db_init()
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_maps (name TEXT NOT NULL PRIMARY KEY, triggers INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL DEFAULT 0)");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_commands (id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, arg TEXT NOT NULL DEFAULT '', admin TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending', result TEXT NOT NULL DEFAULT '', done_at INTEGER NOT NULL DEFAULT 0)");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_admins (steamid TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL DEFAULT '', role INTEGER NOT NULL DEFAULT 1, added_by TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL DEFAULT 0)");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_duels (id INTEGER PRIMARY KEY AUTOINCREMENT, map TEXT NOT NULL DEFAULT '', mode INTEGER NOT NULL DEFAULT 1, a_steamid TEXT NOT NULL DEFAULT '', a_name TEXT NOT NULL DEFAULT '', b_steamid TEXT NOT NULL DEFAULT '', b_name TEXT NOT NULL DEFAULT '', winner INTEGER NOT NULL DEFAULT -1, time_ms INTEGER NOT NULL DEFAULT 0, tricks TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', played_at INTEGER NOT NULL DEFAULT 0)");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_replays (trick_id INTEGER NOT NULL PRIMARY KEY, map TEXT NOT NULL DEFAULT '', time_ms INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL DEFAULT '', saved_at INTEGER NOT NULL DEFAULT 0)");
 
 		// a SQLite file from TrickJump 2.0 (columns that already exist fail quietly)
@@ -2007,6 +2011,12 @@ public cmd_Say(id)
 		show_guns(id);
 	else if (equali(cmd, "duel") || equali(cmd, "1v1") || equali(cmd, "challenge"))
 		duel_menu(id);
+	else if (equali(cmd, "accept") || equali(cmd, "acc"))
+		duel_answer(id, true);
+	else if (equali(cmd, "decline") || equali(cmd, "deny"))
+		duel_answer(id, false);
+	else if ((equali(cmd, "ready") || equali(cmd, "rdy")) && g_inDuel[id] >= 0)
+		duel_set_ready(id);
 	else if ((equali(cmd, "r") || equali(cmd, "restart")) && g_inDuel[id] >= 0)
 		duel_restart(id);
 	else if (equali(cmd, "replay") || equali(cmd, "replays") || equali(cmd, "rp"))
@@ -3903,6 +3913,11 @@ public cmd_DuelRestart(id)
 
 duel_menu(id)
 {
+	if (g_inDuel[id] < 0 && duel_of_invite(id) >= 0)
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 You have a duel challenge - type ^4/accept^1 or ^4/decline^1.");
+		return;
+	}
 	new d = g_inDuel[id];
 	if (d >= 0)
 	{
@@ -4178,6 +4193,10 @@ duel_invite(id, opp)
 		g_dStep[d][s] = 0;
 	}
 	g_inDuel[id] = d;
+	get_user_authid(id, g_dSteam[d][0], 31);
+	get_user_authid(opp, g_dSteam[d][1], 31);
+	get_user_name(id, g_dName[d][0], 31);
+	get_user_name(opp, g_dName[d][1], 31);
 
 	new name[32], desc[256], menu[640], len;
 	get_user_name(id, name, charsmax(name));
@@ -4190,7 +4209,7 @@ duel_invite(id, opp)
 	new oname[32];
 	get_user_name(opp, oname, charsmax(oname));
 	client_print_color(id, print_team_default, "^4[TJ]^1 Challenge sent to ^4%s^1 - waiting for an answer (30 s).", oname);
-	client_print_color(opp, print_team_default, "^4[TJ]^3 %s^1 challenges you to a duel: ^4%s", name, desc);
+	client_print_color(opp, print_team_default, "^4[TJ]^3 %s^1 challenges you to a duel: ^4%s^1 - press ^41^1 or type ^4/accept^1 (^4/decline^1)", name, desc);
 	set_task(30.0, "task_DuelInviteExpire", TASK_DINV + d);
 }
 
@@ -4213,38 +4232,74 @@ public task_DuelInviteExpire(taskid)
 
 public mh_DuelInvite(id, key)
 {
+	duel_answer(id, key == 0);
+	return PLUGIN_HANDLED;
+}
+
+// the challenged player accepts (menu key 1 or /accept) or declines
+duel_answer(id, bool:yes)
+{
 	new d = duel_of_invite(id);
 	if (d < 0)
-		return PLUGIN_HANDLED;
+	{
+		if (yes)
+			client_print_color(id, print_team_default, "^4[TJ]^1 You have no duel challenge to answer.");
+		return;
+	}
 	remove_task(TASK_DINV + d);
 	new a = g_dP[d][0];
 	new name[32];
 	get_user_name(id, name, charsmax(name));
-	if (key != 0)
+	if (!yes)
 	{
 		client_print_color(a, print_team_default, "^4[TJ]^3 %s^1 declined your duel.", name);
+		client_print_color(id, print_team_default, "^4[TJ]^1 Duel declined.");
 		duel_free(d);
-		return PLUGIN_HANDLED;
+		return;
 	}
-	if (g_inDuel[id] >= 0 || !is_user_alive(id) || !is_user_alive(a))
+	if (g_inDuel[id] >= 0 || !is_user_connected(a))
 	{
-		client_print_color(id, print_team_default, "^4[TJ]^1 The duel can't start - both players must be alive and free.");
-		client_print_color(a, print_team_default, "^4[TJ]^1 The duel can't start - both players must be alive and free.");
+		client_print_color(id, print_team_default, "^4[TJ]^1 The duel can't start right now.");
+		if (is_user_connected(a))
+			client_print_color(a, print_team_default, "^4[TJ]^1 The duel can't start right now.");
 		duel_free(d);
-		return PLUGIN_HANDLED;
+		return;
 	}
 	g_inDuel[id] = d;
 	g_dState[d] = DS_READY;
+	g_dReadyEnd[d] = get_gametime() + READY_SECS;
 	for (new s = 0; s < 2; s++)
 	{
 		new p = g_dP[d][s];
-		if (g_playTrick[p] >= 0) stop_replay(p, false);
-		if (g_noclip[p]) { g_noclip[p] = false; set_user_noclip(p, 0); }
-		duel_tp(p, g_dTr[d][0]);
-		set_pev(p, pev_flags, pev(p, pev_flags) | FL_FROZEN);
+		g_dReady[d][s] = false;
+		duel_bring_in(p);
+		client_print_color(p, print_team_default, "^4[TJ]^1 Duel accepted! Press ^41^1 or type ^4/ready^1 when you are ready.");
+		client_cmd(p, "spk buttons/blip1");
 		show_duel_ready(p);
 	}
-	return PLUGIN_HANDLED;
+	remove_task(TASK_DUEL + d);
+	set_task(1.0, "task_Duel", TASK_DUEL + d);
+}
+
+// make sure a duel player is alive and playing (not watching a replay / spectating)
+duel_bring_in(p)
+{
+	if (!is_user_connected(p))
+		return;
+	if (g_playTrick[p] >= 0)
+		stop_replay(p, false);
+	if (get_member(p, m_iTeam) == TEAM_SPECTATOR)
+	{
+		g_specSaved[p] = false;
+		go_back(p);
+	}
+	else if (!is_user_alive(p))
+		rg_round_respawn(p);
+	if (g_noclip[p] && is_user_alive(p))
+	{
+		g_noclip[p] = false;
+		set_user_noclip(p, 0);
+	}
 }
 
 show_duel_ready(id)
@@ -4257,14 +4312,16 @@ show_duel_ready(id)
 	new oname[32], desc[256], menu[640], len;
 	get_user_name(other, oname, charsmax(oname));
 	duel_desc(d, desc, charsmax(desc));
-	len = formatex(menu, charsmax(menu), "\yDuel vs %s^n\w%s^n\d%d min - %s^n^n", oname, desc, g_dLimit[d] / 60,
+	new left = floatround(g_dReadyEnd[d] - get_gametime(), floatround_ceil);
+	if (left < 0) left = 0;
+	len = formatex(menu, charsmax(menu), "\yREADY CHECK^n\wDuel vs %s^n^n\w%s^n\d%d min - %s^n^n", oname, desc, g_dLimit[d] / 60,
 		g_dMode[d] == DM_ONE ? "best time wins" : "first to finish all wins");
-	len += formatex(menu[len], charsmax(menu) - len, "\dYou: %s   %s: %s^n^n", g_dReady[d][s] ? "\yREADY\d" : "not ready", oname, g_dReady[d][1 - s] ? "\yREADY\d" : "not ready");
+	len += formatex(menu[len], charsmax(menu) - len, "\wYou: %s   \w%s: %s^n^n", g_dReady[d][s] ? "\yREADY" : "\rnot ready", oname, g_dReady[d][1 - s] ? "\yREADY" : "\rnot ready");
 	if (g_dReady[d][s])
-		len += formatex(menu[len], charsmax(menu) - len, "\dWaiting for %s...^n", oname);
+		len += formatex(menu[len], charsmax(menu) - len, "\dWaiting for %s... (%d s)^n", oname, left);
 	else
-		len += formatex(menu[len], charsmax(menu) - len, "\r1. \yReady!^n");
-	len += formatex(menu[len], charsmax(menu) - len, "\r0. \wCancel the duel");
+		len += formatex(menu[len], charsmax(menu) - len, "\r1. \yI'm ready! \d(%d s)^n", left);
+	len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \wCancel the duel");
 	show_menu(id, MENU_KEY_1 | MENU_KEY_0, menu, -1, "TJ DuelReady");
 }
 
@@ -4279,33 +4336,85 @@ public mh_DuelReady(id, key)
 		return PLUGIN_HANDLED;
 	}
 	if (key == 0)
+		duel_set_ready(id);
+	else
+		show_duel_ready(id);
+	return PLUGIN_HANDLED;
+}
+
+duel_set_ready(id)
+{
+	new d = g_inDuel[id];
+	if (d < 0 || g_dState[d] != DS_READY)
+		return;
+	new s = g_dP[d][0] == id ? 0 : 1;
+	if (!g_dReady[d][s])
 	{
-		new s = g_dP[d][0] == id ? 0 : 1;
 		g_dReady[d][s] = true;
+		new name[32];
+		get_user_name(id, name, charsmax(name));
+		client_print_color(g_dP[d][1 - s], print_team_default, "^4[TJ]^3 %s^1 is ready.", name);
+		client_cmd(id, "spk buttons/blip1");
 	}
 	if (g_dReady[d][0] && g_dReady[d][1])
-	{
-		g_dState[d] = DS_COUNT;
-		g_dCount[d] = 3;
-		for (new s = 0; s < 2; s++)
-		{
-			duel_tp(g_dP[d][s], g_dTr[d][0]);
-			show_menu(g_dP[d][s], 0, " ", 1);
-		}
-		set_task(0.1, "task_Duel", TASK_DUEL + d);
-	}
+		duel_go(d);
 	else
 	{
 		show_duel_ready(g_dP[d][0]);
 		show_duel_ready(g_dP[d][1]);
 	}
-	return PLUGIN_HANDLED;
+}
+
+// both ready: announce, teleport to the first trick, freeze, count down
+duel_go(d)
+{
+	g_dState[d] = DS_COUNT;
+	g_dCount[d] = 3;
+	new desc[256];
+	duel_desc(d, desc, charsmax(desc));
+	client_print_color(0, print_team_default, "^4[TJ]^1 Duel started: ^3%s^1 vs ^3%s^1 - ^4%s^1 (%d min, %s)",
+		g_dName[d][0], g_dName[d][1], desc, g_dLimit[d] / 60, g_dMode[d] == DM_ONE ? "best time wins" : "first to finish all wins");
+	for (new s = 0; s < 2; s++)
+	{
+		new p = g_dP[d][s];
+		show_menu(p, 0, " ", 1);
+		duel_bring_in(p);
+		duel_tp(p, g_dTr[d][0]);
+		set_pev(p, pev_flags, pev(p, pev_flags) | FL_FROZEN);
+		set_hudmessage(255, 200, 60, -1.0, 0.25, 0, 0.0, 3.0, 0.1, 0.3, -1);
+		ShowSyncHudMsg(p, g_hudDuel, "DUEL STARTS^n%s vs %s^n%s", g_dName[d][0], g_dName[d][1], g_trickName[g_dTr[d][0]]);
+	}
+	remove_task(TASK_DUEL + d);
+	set_task(1.0, "task_Duel", TASK_DUEL + d);
 }
 
 // countdown, then once a second: time left, HUD, end of time
 public task_Duel(taskid)
 {
 	new d = taskid - TASK_DUEL;
+	if (g_dState[d] == DS_READY)
+	{
+		if (get_gametime() >= g_dReadyEnd[d])
+		{
+			for (new s = 0; s < 2; s++)
+				if (is_user_connected(g_dP[d][s]))
+					client_print_color(g_dP[d][s], print_team_default, "^4[TJ]^1 Duel cancelled - not everyone was ready in time.");
+			duel_free(d);
+			return;
+		}
+		for (new s = 0; s < 2; s++)
+		{
+			new p = g_dP[d][s];
+			if (!g_dReady[d][s])
+			{
+				show_duel_ready(p);
+				set_hudmessage(255, 200, 60, -1.0, 0.25, 0, 0.0, 1.1, 0.0, 0.0, -1);
+				ShowSyncHudMsg(p, g_hudDuel, "READY CHECK - press 1 or type /ready");
+			}
+		}
+		set_task(1.0, "task_Duel", TASK_DUEL + d);
+		return;
+	}
 	if (g_dState[d] == DS_COUNT)
 	{
 		if (g_dCount[d] > 0)
@@ -4324,6 +4433,7 @@ public task_Duel(taskid)
 		for (new s = 0; s < 2; s++)
 		{
 			new p = g_dP[d][s];
+			duel_tp(p, g_dTr[d][0]);
 			set_pev(p, pev_flags, pev(p, pev_flags) & ~FL_FROZEN);
 			clear_history(p);
 			client_print(p, print_center, "GO!");
@@ -4476,9 +4586,29 @@ duel_timeup(d)
 	}
 }
 
+// save a finished duel (for the Ranked W/L list)
+duel_save(d, winner, ms, const reason[])
+{
+	if (g_tuple == Empty_Handle)
+		return;
+	new ea[64], eb[64], na[96], nb[96], tr[256], etr[512], q[1200], len;
+	sql_escape(g_dSteam[d][0], ea, charsmax(ea));
+	sql_escape(g_dSteam[d][1], eb, charsmax(eb));
+	sql_escape(g_dName[d][0], na, charsmax(na));
+	sql_escape(g_dName[d][1], nb, charsmax(nb));
+	for (new k = 0; k < g_dN[d]; k++)
+		len += formatex(tr[len], charsmax(tr) - len, "%s%s", k ? ", " : "", g_trickName[g_dTr[d][k]]);
+	sql_escape(tr, etr, charsmax(etr));
+	formatex(q, charsmax(q), "INSERT INTO tj_duels (map, mode, a_steamid, a_name, b_steamid, b_name, winner, time_ms, tricks, reason, played_at) VALUES ('%s', %d, '%s', '%s', '%s', '%s', %d, %d, '%s', '%s', %d)",
+		g_map, g_dMode[d], ea, na, eb, nb, winner, ms, etr, reason, get_systime());
+	SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
+}
+
 // winner: 0/1 = slot, -1 = draw. ms: winning time.
 duel_end(d, winner, ms)
 {
+	duel_save(d, winner, ms, winner < 0 ? "draw" : (ms ? "finished" : "time"));
+
 	new na[32], nb[32], desc[256], timestr[16], other[24];
 	get_user_name(g_dP[d][0], na, charsmax(na));
 	get_user_name(g_dP[d][1], nb, charsmax(nb));
@@ -4551,6 +4681,7 @@ duel_leave(id, const why[])
 		get_user_name(id, name, charsmax(name));
 		get_user_name(g_dP[d][1 - s], oname, charsmax(oname));
 		client_print_color(0, print_team_default, "^4[TJ]^3 %s^1 won the duel vs ^3%s^1 - %s %s.", oname, name, name, why);
+		duel_save(d, 1 - s, 0, "forfeit");
 		for (new k = 0; k < 2; k++)
 			if (is_user_connected(g_dP[d][k])) ClearSyncHud(g_dP[d][k], g_hudDuel);
 		duel_free(d);

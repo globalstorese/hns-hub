@@ -363,102 +363,183 @@ async function tabPlayers(body, ov) {
 }
 
 // --- Trick Jump server ---------------------------------------------------------
+// Three parts: Tricks (organized by map: delete tricks, records, replays),
+// Server (map change, who is on) and Admins (TAdmins / admins).
+let tjAdm = { view: 'tricks', map: '', q: '' };
 
 async function tabTj(body) {
   const d = await call('GET', '/tj');
   const live = d.live;
-  const opt = (m) => {
-    const note = m.tricks ? `${m.tricks} ${m.tricks === 1 ? 'trick' : 'tricks'}` : m.triggers ? 'triggers ready, no tricks yet' : 'no triggers yet';
-    return `<option value="${esc(m.name)}"${live && live.map === m.name ? ' selected' : ''}>${esc(m.name)} · ${esc(note)}</option>`;
-  };
-  const mapCard = perm('map') ? (d.maps.length ? `
-    <section class="card form inline" aria-label="Change Trick Jump map">
-      <div class="field grow"><label for="tj-map-pick">Change map on the Trick Jump server</label>
-        <span class="hint">Rounds never end on the Trick Jump server, so the map only changes from here or in game with amx_map. Maps without triggers have no tricks yet.</span>
-        <select id="tj-map-pick">${d.maps.map(opt).join('')}</select></div>
-      <button class="btn primary" type="button" id="tj-map-go">Change map</button>
-    </section>` : `
-    <section class="card form" aria-label="Change Trick Jump map">
-      <div class="field"><label>Change map on the Trick Jump server</label>
-        <span class="hint">No maps reported yet. The list fills in once the Trick Jump server has started with the Trick Jump plugin.</span></div>
-    </section>`) : '';
-
-  const rows = live && live.online.length ? live.online.map((p) => `
-    <div class="row arow arow-tj">
-      <span class="who-sm"><a class="ellipsis" href="#/player/${encodeURIComponent(p.id)}" style="font-weight:600">${esc(p.name)}</a>
-        <span class="steam">${esc(p.id)}</span></span>
-      <span class="muted">${p.spot ? 'On ' + esc(p.spot) : ''}</span>
-    </div>`).join('') : emptyRow(live ? 'Nobody is on the Trick Jump server right now.' : 'The Trick Jump server is not reporting right now. It may be offline, or the Trick Jump plugin is not running yet.');
-
-  const TJ_ROLE = { tadmin: 'TAdmin', admin: 'Admin' };
-  const adminForm = perm('admins') ? `
-    <form class="card form inline" id="tjadm-form" autocomplete="off">
-      <div class="field grow"><label for="tjadm-steam">SteamID or Steam profile link</label><input id="tjadm-steam" name="steamid" required placeholder="STEAM_0:1:12345678" spellcheck="false"></div>
-      <div class="field"><label for="tjadm-name">Name</label><input id="tjadm-name" name="name" maxlength="64"></div>
-      <div class="field"><label for="tjadm-role">Role</label><select id="tjadm-role" name="role"><option value="tadmin">TAdmin · makes tricks</option><option value="admin">Admin · TAdmin + kick, ban, map</option></select></div>
-      <button class="btn primary" type="submit">Add</button>
-    </form>` : '';
-  const adminRows = d.admins.map((a) => `
-    <div class="row arow arow-admins">
-      <span class="who-sm"><span class="ellipsis" style="font-weight:600">${esc(a.name || 'No name')}</span><span class="steam">${esc(a.steamid)}</span></span>
-      <span><span class="pill${a.role === 'admin' ? ' on' : ''}">${esc(TJ_ROLE[a.role] || a.role)}</span></span>
-      <span class="muted">${esc(a.addedBy)} · ${esc(unixWhen(a.created))}</span>
-      <span class="btns">${perm('admins') ? `<button class="btn sm ghost" data-tjadmrm="${esc(a.steamid)}" data-name="${esc(a.name || a.steamid)}">Remove</button>` : ''}</span>
-    </div>`).join('') || emptyRow('No Trick Jump admins from the panel yet. Admins in the server\'s users.ini still work too.');
-
-  // tricks: records, times and replays
   const canTricks = perm('tricks');
-  const trickRows = (d.tricks || []).map((t) => `
-    <div class="row arow arow-tjtrick" data-tjtrick-row="${esc(t.id)}">
-      <span class="who-sm"><span class="ellipsis" style="font-weight:600">${tjTier(t.tier)} ${esc(t.name)}</span>
-        <span class="steam ellipsis">${esc(t.map)} · ${esc(t.route)}</span></span>
+  const TJ_ROLE = { tadmin: 'TAdmin', admin: 'Admin' };
+
+  // every map that has triggers or tricks, current map first
+  const mapNames = [...new Set([...(d.maps || []).map((m) => m.name), ...(d.tricks || []).map((t) => t.map)])];
+  const tricksOn = (m) => (d.tricks || []).filter((t) => t.map === m);
+  mapNames.sort((a, b) => (live && a === live.map ? -1 : live && b === live.map ? 1 : tricksOn(b).length - tricksOn(a).length || a.localeCompare(b)));
+  if (!mapNames.includes(tjAdm.map)) tjAdm.map = mapNames.find((m) => tricksOn(m).length) || mapNames[0] || '';
+
+  const views = [['tricks', 'Tricks by map', (d.tricks || []).length], ['server', 'Server & map', live ? `${live.players}/${live.maxPlayers}` : ''], ['admins', 'Admins', d.admins.length]];
+
+  const trickRow = (t) => `
+    <div class="row arow arow-tjtrick2" data-tjtrick-row="${esc(t.id)}" data-find="${esc((t.name + ' ' + t.route).toLowerCase())}" style="--tc:${tjColor(t.tier)}">
+      <span class="tj-tno">${esc(t.tier)}</span>
+      <span class="who-sm"><span class="ellipsis" style="font-weight:600">${esc(t.name)}</span><span class="steam ellipsis">${esc(t.route)}</span></span>
       <span class="muted">${t.runs ? `${esc(t.runs)} ${t.runs === 1 ? 'run' : 'runs'} · ${esc(t.players)} ${t.players === 1 ? 'player' : 'players'}` : 'No runs yet'}</span>
       <span>${t.best != null ? `#1 <b>${esc(tjTime(t.best))}</b>` : '<span class="muted">No record</span>'}
-        ${t.replay ? '<span class="pill on" title="Replay of the #1 run">Replay</span>' : ''}</span>
+        ${t.replay ? ' <span class="pill on" title="Replay of the #1 run">Replay</span>' : ''}</span>
       <span class="btns">
-        <button class="btn sm ghost" data-tjtimes="${esc(t.id)}">${t.runs ? 'Times' : 'Open'}</button>
+        <button class="btn sm ghost" data-tjtimes="${esc(t.id)}">Records</button>
         ${canTricks ? `<button class="btn sm danger" data-tjtrickrm="${esc(t.id)}" data-name="${esc(t.name)}">Delete</button>` : ''}
       </span>
     </div>
-    <div class="tj-times" id="tj-times-${esc(t.id)}" hidden></div>`).join('') || emptyRow('No tricks yet. TAdmins make them in game with /tadmin.');
+    <div class="tj-times" id="tj-times-${esc(t.id)}" hidden></div>`;
 
-  body.innerHTML = `
-    ${mapCard}
-    <section class="card list" aria-label="Tricks">
-      <div class="card-head"><h2>Tricks</h2><span class="small">${canTricks ? 'Delete a trick, remove a player\'s times or the #1 replay' : 'Your role can look, not change'}</span></div>
-      ${trickRows}
-    </section>
-    ${adminForm}
-    <section class="card list" aria-label="Trick Jump admins">
-      <div class="card-head"><h2>Trick Jump admins</h2><span class="small">Applied on the Trick Jump server within a minute</span></div>
-      ${adminRows}
-    </section>
-    <section class="card list" aria-label="Trick Jump players online">
-      <div class="card-head"><h2>Trick Jump server${live ? ` · ${esc(live.players)} / ${esc(live.maxPlayers)}` : ''}</h2>
-        <span class="small">${live ? 'Map ' + esc(live.map) : ''}</span></div>
-      ${rows}
-    </section>`;
+  const viewTricks = () => {
+    const side = mapNames.map((m) => {
+      const n = tricksOn(m).length;
+      const info = (d.maps || []).find((x) => x.name === m);
+      return `<button type="button" class="tj-mapbtn${m === tjAdm.map ? ' on' : ''}" data-tjmap="${esc(m)}">
+        <span class="ellipsis">${esc(m)}</span>
+        <span class="tj-mapmeta">${live && live.map === m ? '<span class="dot"></span>' : ''}${n ? `${n}` : info && !info.triggers ? 'no triggers' : '0'}</span>
+      </button>`;
+    }).join('');
+    const list = tricksOn(tjAdm.map);
+    const runs = list.reduce((a, t) => a + (t.runs || 0), 0);
+    const reps = list.filter((t) => t.replay).length;
+    const groups = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((tier) => {
+      const g = list.filter((t) => t.tier === tier);
+      return g.length ? `<div class="tj-sub" data-group style="--tc:${tjColor(tier)}">${tjTier(tier)}<span>${g.length} ${g.length === 1 ? 'trick' : 'tricks'}</span></div>${g.map(trickRow).join('')}` : '';
+    }).join('');
+    return `
+      <div class="tj-org">
+        <aside class="card tj-mapside" aria-label="Maps">
+          <div class="overline" style="padding:4px 8px 8px">Maps</div>
+          ${side || '<div class="empty">No maps yet.</div>'}
+        </aside>
+        <section class="card list tj-orglist" aria-label="Tricks on ${esc(tjAdm.map)}">
+          <div class="card-head">
+            <div style="display:flex;flex-direction:column;gap:2px;min-width:0"><h2 class="ellipsis">${esc(tjAdm.map || 'No map')}</h2>
+              <span class="small">${list.length} ${list.length === 1 ? 'trick' : 'tricks'} · ${runs} runs · ${reps} ${reps === 1 ? 'replay' : 'replays'}${live && live.map === tjAdm.map ? ' · playing now' : ''}</span></div>
+            <div style="display:flex;gap:8px;align-items:center">
+              <label class="tj-search sm">${ICON_SEARCH}<input id="tjadm-q" type="search" placeholder="Search" value="${esc(tjAdm.q)}" autocomplete="off" spellcheck="false"></label>
+              ${perm('map') && tjAdm.map && !(live && live.map === tjAdm.map) ? `<button class="btn sm ghost" type="button" data-tjgomap="${esc(tjAdm.map)}">Play this map</button>` : ''}
+            </div>
+          </div>
+          ${groups || emptyRow('No tricks on this map yet. TAdmins make them in game with /tadmin.')}
+          <div class="tj-note">${canTricks ? '<b>Records</b> opens the times for a trick: remove a player\'s times or the #1 replay. <b>Delete</b> removes the trick with all its times and its replay.' : 'Your role can look, not change.'}</div>
+        </section>
+      </div>`;
+  };
 
-  const go = document.getElementById('tj-map-go');
-  if (go) {
-    go.addEventListener('click', async () => {
-      const map = document.getElementById('tj-map-pick').value;
-      const ok = await ask({ title: 'Change the Trick Jump map?', text: `Everyone on the Trick Jump server moves to ${map} in 3 seconds.`, submit: 'Change map' });
+  const viewServer = () => {
+    const opt = (m) => {
+      const note = m.tricks ? `${m.tricks} ${m.tricks === 1 ? 'trick' : 'tricks'}` : m.triggers ? 'triggers ready, no tricks yet' : 'no triggers yet';
+      return `<option value="${esc(m.name)}"${live && live.map === m.name ? ' selected' : ''}>${esc(m.name)} · ${esc(note)}</option>`;
+    };
+    const mapCard = perm('map') ? (d.maps.length ? `
+      <section class="card form inline" aria-label="Change Trick Jump map">
+        <div class="field grow"><label for="tj-map-pick">Change map on the Trick Jump server</label>
+          <span class="hint">Rounds never end on the Trick Jump server, so the map only changes from here or in game with amx_map.</span>
+          <select id="tj-map-pick">${d.maps.map(opt).join('')}</select></div>
+        <button class="btn primary" type="button" id="tj-map-go">Change map</button>
+      </section>` : emptyRow('No maps reported yet. The list fills in once the Trick Jump server has started with the plugin.')) : '';
+    const rows = live && live.online.length ? live.online.map((p) => `
+      <div class="row arow arow-tj">
+        <span class="who-sm"><a class="ellipsis" href="#/player/${encodeURIComponent(p.id)}" style="font-weight:600">${esc(p.name)}</a><span class="steam">${esc(p.id)}</span></span>
+        <span class="muted">${p.spot ? 'On ' + esc(p.spot) : ''}</span>
+      </div>`).join('') : emptyRow(live ? 'Nobody is on the Trick Jump server right now.' : 'The Trick Jump server is not reporting right now.');
+    return `${mapCard}
+      <section class="card list" aria-label="Trick Jump players online">
+        <div class="card-head"><h2>On the server${live ? ` · ${esc(live.players)} / ${esc(live.maxPlayers)}` : ''}</h2><span class="small">${live ? 'Map ' + esc(live.map) : ''}</span></div>
+        ${rows}
+      </section>`;
+  };
+
+  const viewAdmins = () => {
+    const adminForm = perm('admins') ? `
+      <form class="card form inline" id="tjadm-form" autocomplete="off">
+        <div class="field grow"><label for="tjadm-steam">SteamID or Steam profile link</label><input id="tjadm-steam" name="steamid" required placeholder="STEAM_0:1:12345678" spellcheck="false"></div>
+        <div class="field"><label for="tjadm-name">Name</label><input id="tjadm-name" name="name" maxlength="64"></div>
+        <div class="field"><label for="tjadm-role">Role</label><select id="tjadm-role" name="role"><option value="tadmin">TAdmin · makes tricks</option><option value="admin">Admin · TAdmin + kick, ban, map</option></select></div>
+        <button class="btn primary" type="submit">Add</button>
+      </form>` : '';
+    const adminRows = d.admins.map((a) => `
+      <div class="row arow arow-admins">
+        <span class="who-sm"><span class="ellipsis" style="font-weight:600">${esc(a.name || 'No name')}</span><span class="steam">${esc(a.steamid)}</span></span>
+        <span><span class="pill${a.role === 'admin' ? ' on' : ''}">${esc(TJ_ROLE[a.role] || a.role)}</span></span>
+        <span class="muted">${esc(a.addedBy)} · ${esc(unixWhen(a.created))}</span>
+        <span class="btns">${perm('admins') ? `<button class="btn sm ghost" data-tjadmrm="${esc(a.steamid)}" data-name="${esc(a.name || a.steamid)}">Remove</button>` : ''}</span>
+      </div>`).join('') || emptyRow('No Trick Jump admins from the panel yet. Admins in the server\'s users.ini still work too.');
+    return `${adminForm}
+      <section class="card list" aria-label="Trick Jump admins">
+        <div class="card-head"><h2>Trick Jump admins</h2><span class="small">Applied on the Trick Jump server within a minute</span></div>
+        ${adminRows}
+      </section>`;
+  };
+
+  const paint = () => {
+    const seg = views.map(([k, label, n]) => `<button type="button" class="${tjAdm.view === k ? 'on' : ''}" data-tjview="${k}">${esc(label)}${n !== '' ? ` <span class="tj-count">${esc(n)}</span>` : ''}</button>`).join('');
+    body.innerHTML = `<nav class="seg tj-adm-seg" aria-label="Trick Jump admin">${seg}</nav>
+      <div class="stack" id="tjadm-view">${tjAdm.view === 'server' ? viewServer() : tjAdm.view === 'admins' ? viewAdmins() : viewTricks()}</div>`;
+    wire();
+  };
+
+  const filter = () => {
+    const q = document.getElementById('tjadm-q');
+    if (!q) return;
+    const v = q.value.trim().toLowerCase();
+    tjAdm.q = q.value;
+    let group = null, has = false;
+    const flush = () => { if (group) group.hidden = !has; };
+    body.querySelectorAll('.tj-orglist > [data-group], .tj-orglist > .arow-tjtrick2').forEach((el) => {
+      if (el.hasAttribute('data-group')) { flush(); group = el; has = false; return; }
+      const hit = !v || el.dataset.find.includes(v);
+      el.hidden = !hit;
+      const box = el.nextElementSibling;
+      if (!hit && box && box.classList.contains('tj-times')) box.hidden = true;
+      if (hit) has = true;
+    });
+    flush();
+  };
+
+  function wire() {
+    const q = document.getElementById('tjadm-q');
+    if (q) { q.addEventListener('input', filter); if (tjAdm.q) filter(); }
+    const go = document.getElementById('tj-map-go');
+    if (go) {
+      go.addEventListener('click', async () => {
+        const map = document.getElementById('tj-map-pick').value;
+        const ok = await ask({ title: 'Change the Trick Jump map?', text: `Everyone on the Trick Jump server moves to ${map} in 3 seconds.`, submit: 'Change map' });
+        if (!ok) return;
+        const res = await act(() => call('POST', '/tj/map', { map }));
+        if (res) track(res.commandId, 'Trick Jump map change', '/tj/commands/');
+      });
+    }
+    const f = document.getElementById('tjadm-form');
+    if (f) {
+      f.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const res = await act(() => call('POST', '/tj/admins', Object.fromEntries(new FormData(f).entries())), 'Added. Applies on the Trick Jump server within a minute.');
+        if (res) route();
+      });
+    }
+  }
+
+  body.addEventListener('click', async (e) => {
+    const v = e.target.closest('[data-tjview]');
+    if (v) { tjAdm.view = v.dataset.tjview; paint(); return; }
+    const m = e.target.closest('[data-tjmap]');
+    if (m) { tjAdm.map = m.dataset.tjmap; tjAdm.q = ''; paint(); return; }
+    const gm = e.target.closest('[data-tjgomap]');
+    if (gm) {
+      const map = gm.dataset.tjgomap;
+      const ok = await ask({ title: `Play ${map}?`, text: `Everyone on the Trick Jump server moves to ${map} in 3 seconds.`, submit: 'Change map' });
       if (!ok) return;
       const res = await act(() => call('POST', '/tj/map', { map }));
       if (res) track(res.commandId, 'Trick Jump map change', '/tj/commands/');
-    });
-  }
-
-  const f = document.getElementById('tjadm-form');
-  if (f) {
-    f.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const res = await act(() => call('POST', '/tj/admins', Object.fromEntries(new FormData(f).entries())), 'Added. Applies on the Trick Jump server within a minute.');
-      if (res) route();
-    });
-  }
-  body.addEventListener('click', async (e) => {
+      return;
+    }
     if (await tjTrickClick(e)) return;
     const b = e.target.closest('[data-tjadmrm]');
     if (!b) return;
@@ -467,6 +548,8 @@ async function tabTj(body) {
     const res = await act(() => call('DELETE', '/tj/admins/' + encodeURIComponent(b.dataset.tjadmrm)), 'Removed.');
     if (res) route();
   });
+
+  paint();
 }
 
 // Opens the times of one trick under its row.
