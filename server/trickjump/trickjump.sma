@@ -40,7 +40,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "4.6"
+#define VERSION "4.7"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -302,6 +302,7 @@ new bool:g_zonePortal[MAX_ZONES], Float:g_portalMin[MAX_ZONES][3], Float:g_porta
 new bool:g_hub, Float:g_hubSpawn[4], Float:g_hubMin[3], Float:g_hubMax[3];
 new g_mapList[600];                 // 'a','b','c' for SQL
 new g_trickZone[MAX_TRICKS];
+new g_tmZone[33] = { -1, ... };     // map picked in the /tricks menu (-1 = all)
 new g_pZone[33] = { -1, ... };      // zone a player was last sent to (respawn there)
 new Float:g_portalWait[33];
 new g_trgFile[192];
@@ -2891,8 +2892,10 @@ public cmd_Say(id)
 	new cmd[32], rest[32];
 	strtok(msg[1], cmd, charsmax(cmd), rest, charsmax(rest), ' ');
 
-	if (equali(cmd, "tj") || equali(cmd, "tricks") || equali(cmd, "menu") || equali(cmd, "trick"))
+	if (equali(cmd, "tj") || equali(cmd, "menu"))
 		show_main(id);
+	else if (equali(cmd, "tricks") || equali(cmd, "trick"))
+		open_tricks(id);
 	else if (equali(cmd, "spec") || equali(cmd, "spectate") || equali(cmd, "afk"))
 		go_spec(id);
 	else if (equali(cmd, "back") || equali(cmd, "unspec") || equali(cmd, "join"))
@@ -3089,7 +3092,7 @@ public mh_Main(id, key)
 	{
 		case 0: save_cp(id);
 		case 1: go_cp(id);
-		case 2: { show_tiers(id); return PLUGIN_HANDLED; }
+		case 2: { open_tricks(id); return PLUGIN_HANDLED; }
 		case 3: toggle_noclip(id);
 		case 4: toggle_god(id);
 		case 5: toggle_knife(id);
@@ -3114,21 +3117,68 @@ count_active()
 	return c;
 }
 
-count_tier(tier)
+count_tier(tier, z = -1)
 {
 	new c;
 	for (new t = 0; t < g_trickCount; t++)
-		if (g_trickActive[t] && g_trickTier[t] == tier) c++;
+		if (g_trickActive[t] && g_trickTier[t] == tier && (z < 0 || g_trickZone[t] == z)) c++;
 	return c;
+}
+
+// /tricks: on the hub map, pick a map first, then a tier, then the trick
+open_tricks(id)
+{
+	if (g_hub) show_trick_maps(id);
+	else { g_tmZone[id] = -1; show_tiers(id); }
+}
+
+show_trick_maps(id)
+{
+	new m = menu_create("\yTricks - choose a map", "mh_TrickMaps");
+	new item[96], title[64], info[8];
+	for (new z = 0; z < g_zoneCount; z++)
+	{
+		new c = zone_tricks(z);
+		if (!c) continue;
+		zone_title(z, title, charsmax(title));
+		formatex(item, charsmax(item), "%s \d(%d tricks)%s", title, c, g_pZone[id] == z ? " \y- you are here" : "");
+		num_to_str(z, info, charsmax(info));
+		menu_additem(m, item, info);
+	}
+	menu_setprop(m, MPROP_EXITNAME, "Back");
+	menu_display(id, m, 0);
+}
+
+public mh_TrickMaps(id, menu, item)
+{
+	if (item == MENU_EXIT)
+	{
+		menu_destroy(menu);
+		show_main(id);
+		return PLUGIN_HANDLED;
+	}
+	new info[8], name[64], access, cb;
+	menu_item_getinfo(menu, item, access, info, charsmax(info), name, charsmax(name), cb);
+	menu_destroy(menu);
+	g_tmZone[id] = str_to_num(info);
+	show_tiers(id);
+	return PLUGIN_HANDLED;
 }
 
 show_tiers(id)
 {
-	new menu[512], len;
-	len = formatex(menu, charsmax(menu), "\yTricks - choose a tier^n^n");
+	new menu[512], len, z = g_hub ? g_tmZone[id] : -1;
+	if (z >= 0)
+	{
+		new title[64];
+		zone_title(z, title, charsmax(title));
+		len = formatex(menu, charsmax(menu), "\y%s - choose a tier^n^n", title);
+	}
+	else
+		len = formatex(menu, charsmax(menu), "\yTricks - choose a tier^n^n");
 	for (new tier = 1; tier <= MAX_TIERS; tier++)
 	{
-		new c = count_tier(tier);
+		new c = count_tier(tier, z);
 		if (c)
 			len += formatex(menu[len], charsmax(menu) - len, "\r%d. \wTier %d \d(%d)^n", tier, tier, c);
 		else
@@ -3142,11 +3192,11 @@ public mh_Tiers(id, key)
 {
 	if (key == 9)
 	{
-		show_main(id);
+		if (g_hub) show_trick_maps(id); else show_main(id);
 		return PLUGIN_HANDLED;
 	}
 	new tier = key + 1;
-	if (!count_tier(tier))
+	if (!count_tier(tier, g_hub ? g_tmZone[id] : -1))
 	{
 		show_tiers(id);
 		return PLUGIN_HANDLED;
@@ -3157,14 +3207,21 @@ public mh_Tiers(id, key)
 
 show_trick_list(id, tier)
 {
-	new title[64];
-	formatex(title, charsmax(title), "\yTier %d tricks", tier);
+	new title[96], z = g_hub ? g_tmZone[id] : -1;
+	if (z >= 0)
+	{
+		new zt[64];
+		zone_title(z, zt, charsmax(zt));
+		formatex(title, charsmax(title), "\y%s - Tier %d", zt, tier);
+	}
+	else
+		formatex(title, charsmax(title), "\yTier %d tricks", tier);
 	new m = menu_create(title, "mh_TrickList");
 
 	new item[96], info[8];
 	for (new t = 0; t < g_trickCount; t++)
 	{
-		if (!g_trickActive[t] || g_trickTier[t] != tier)
+		if (!g_trickActive[t] || g_trickTier[t] != tier || (z >= 0 && g_trickZone[t] != z))
 			continue;
 		if (g_pbMs[id][t])
 		{
@@ -3174,7 +3231,7 @@ show_trick_list(id, tier)
 		}
 		else
 			formatex(item, charsmax(item), "%s", g_trickName[t]);
-		if (g_hub)
+		if (g_hub && z < 0)
 		{
 			new zt[48];
 			zone_title(g_trickZone[t], zt, charsmax(zt));
