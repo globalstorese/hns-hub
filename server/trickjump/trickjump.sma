@@ -40,7 +40,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "3.9"
+#define VERSION "4.0"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -251,6 +251,7 @@ new g_steam[33][35];
 new const g_hatName[][] = { "red", "yellow", "green", "blue", "purple", "white", "black", "rainbow", "gold" };
 new bool:g_hatReady, g_hatOwned[33], g_hatWear[33] = { -1, ... }, g_hatEnt[33];
 new g_cvHatOwner;
+new bool:g_third[33];            // third person camera (/3rd)
 
 // ------------------------------------------------------------- trick creator
 new bool:g_editing[33];
@@ -334,6 +335,7 @@ public plugin_init()
 	register_clcmd("say_team", "cmd_Say");
 	register_clcmd("tj_menu", "cmd_Menu");
 	register_clcmd("tj_cp", "cmd_Cp");      // bind a key: bind f "tj_cp"
+	register_clcmd("tj_3rd", "cmd_Third");
 	register_clcmd("tj_gc", "cmd_Gc");      // bind a key: bind g "tj_gc"
 	register_clcmd("tj_replay", "cmd_Replay");
 	register_clcmd("tj_duel", "cmd_Duel");
@@ -970,6 +972,20 @@ load_trigger_file(const file[], z)
 // ---------------------------------------------------------------------
 // Party hats
 // ---------------------------------------------------------------------
+public cmd_Third(id)
+{
+	toggle_third(id);
+	return PLUGIN_HANDLED;
+}
+
+toggle_third(id)
+{
+	g_third[id] = !g_third[id];
+	if (is_user_alive(id))
+		set_view(id, g_third[id] ? CAMERA_3RDPERSON : CAMERA_NONE);
+	client_print_color(id, print_team_default, "^4[TJ]^1 Third person %s. ^4/3rd^1 to switch back (bind a key: ^4bind v tj_3rd^1).", g_third[id] ? "on" : "off");
+}
+
 hat_index(const name[])
 {
 	for (new c = 0; c < sizeof(g_hatName); c++)
@@ -2203,6 +2219,7 @@ public client_putinserver(id)
 public client_disconnected(id)
 {
 	hat_remove(id);
+	g_third[id] = false;
 	g_hatOwned[id] = 0;
 	g_hatWear[id] = -1;
 	if (g_saveTrick[id] >= 0)
@@ -2329,6 +2346,8 @@ public fw_Spawn_Post(id)
 	set_task(0.1, "task_Equip", TASK_EQUIP + id);
 	if (g_hatWear[id] >= 0)
 		hat_apply(id);
+	if (g_third[id])
+		set_view(id, CAMERA_3RDPERSON);
 	if (g_hub && g_pZone[id] >= 0)
 		set_task(0.15, "task_ZoneSpawn", TASK_ZSPAWN + id);
 	return HAM_IGNORED;
@@ -2565,6 +2584,8 @@ public cmd_Say(id)
 		show_guns(id);
 	else if (equali(cmd, "duel") || equali(cmd, "1v1") || equali(cmd, "challenge"))
 		duel_menu(id);
+	else if (equali(cmd, "3rd") || equali(cmd, "thirdperson") || equali(cmd, "3rdperson") || equali(cmd, "cam"))
+		toggle_third(id);
 	else if (equali(cmd, "hat") || equali(cmd, "hats") || equali(cmd, "partyhat"))
 		show_hats(id);
 	else if (equali(cmd, "hub") || equali(cmd, "lobby"))
@@ -4128,6 +4149,7 @@ public task_SpecBot(taskid)
 			set_task(0.2, "task_SpecBot", taskid);
 		return;
 	}
+	set_view(id, CAMERA_NONE);           // no third person while watching
 	rg_set_observer_mode(id, g_playThird[id] ? OBS_CHASE_FREE : OBS_IN_EYE);
 	new name[32];
 	get_user_name(bot, name, charsmax(name));
@@ -5359,6 +5381,8 @@ public cmd_Back(id) { go_back(id); return PLUGIN_HANDLED; }
 go_spec(id)
 {
 	hat_remove(id);
+	if (g_third[id])
+		set_view(id, CAMERA_NONE);
 	if (g_inDuel[id] >= 0)
 	{
 		client_print_color(id, print_team_default, "^4[TJ]^1 You are in a duel - ^4/duel^1 to forfeit first.");
