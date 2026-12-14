@@ -40,7 +40,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "4.5"
+#define VERSION "4.6"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -263,6 +263,9 @@ new const g_capeEmb[][] = { "knife", "nade", "jumper" };
 new const g_capeEmbTitle[][] = { "Knife", "Grenade", "Jumper" };
 new bool:g_capeReady, g_capeOwned[33], g_capeWear[33] = { -1, ... }, g_capeEnt[33];
 new bool:g_third[33];            // third person camera (/3rd)
+// speed meter (/speed): horizontal speed now, and the "pre" (speed when the last jump started)
+new bool:g_speedOn[33], Float:g_pre[33], bool:g_wasGround[33], g_hudSpeed;
+#define TASK_SPEED    59100
 new g_camEnt[33];
 #define CAM_MODEL     "models/w_usp.mdl"   // any model the game always has; the camera itself is invisible
 #define CAM_BACK      110.0
@@ -363,6 +366,7 @@ public plugin_init()
 	register_clcmd("tj_menu", "cmd_Menu");
 	register_clcmd("tj_cp", "cmd_Cp");      // bind a key: bind f "tj_cp"
 	register_clcmd("tj_3rd", "cmd_Third");
+	register_clcmd("tj_speed", "cmd_Speed");
 	register_clcmd("tj_gc", "cmd_Gc");      // bind a key: bind g "tj_gc"
 	register_clcmd("tj_replay", "cmd_Replay");
 	register_clcmd("tj_duel", "cmd_Duel");
@@ -412,6 +416,11 @@ public plugin_init()
 
 public plugin_cfg()
 {
+	if (!g_hudSpeed)
+	{
+		g_hudSpeed = CreateHudSyncObj();
+		set_task(0.1, "task_Speed", TASK_SPEED, _, _, "b");
+	}
 	if (!g_cvHatOwner)
 		g_cvHatOwner = register_cvar("tj_hat_owner", "STEAM_0:0:18819991");     // gets every colour
 	new cfgdir[128], cfg[160];
@@ -1000,6 +1009,45 @@ load_trigger_file(const file[], z)
 // ---------------------------------------------------------------------
 // Party hats
 // ---------------------------------------------------------------------
+public cmd_Speed(id)
+{
+	toggle_speed(id);
+	return PLUGIN_HANDLED;
+}
+
+toggle_speed(id)
+{
+	g_speedOn[id] = !g_speedOn[id];
+	if (!g_speedOn[id])
+		ClearSyncHud(id, g_hudSpeed);
+	client_print_color(id, print_team_default, "^4[TJ]^1 Speed meter %s. ^4/speed^1 to toggle (bind a key: ^4bind n tj_speed^1).", g_speedOn[id] ? "^4ON^1" : "^3OFF^1");
+}
+
+public task_Speed()
+{
+	for (new id = 1; id <= 32; id++)
+	{
+		if (!g_speedOn[id] || !is_user_connected(id))
+			continue;
+		// spectators see the player they watch
+		new who = id;
+		if (!is_user_alive(id))
+		{
+			who = pev(id, pev_iuser2);
+			if (who < 1 || who > 32 || !is_user_alive(who))
+				continue;
+		}
+		new Float:v[3];
+		pev(who, pev_velocity, v);
+		new speed = floatround(floatsqroot(v[0] * v[0] + v[1] * v[1]));
+		set_hudmessage(90, 230, 250, -1.0, 0.72, 0, 0.0, 0.2, 0.0, 0.05, -1);
+		if (g_pre[who] > 0.0)
+			ShowSyncHudMsg(id, g_hudSpeed, "%d u/s^nPre: %d", speed, floatround(g_pre[who]));
+		else
+			ShowSyncHudMsg(id, g_hudSpeed, "%d u/s", speed);
+	}
+}
+
 public cmd_Third(id)
 {
 	toggle_third(id);
@@ -1976,6 +2024,17 @@ public fw_PostThink(id)
 		return FMRES_IGNORED;
 
 	record_frame(id);
+	{
+		new bool:ground = bool:(pev(id, pev_flags) & FL_ONGROUND);
+		if (g_wasGround[id] && !ground)
+		{
+			new Float:v[3];
+			pev(id, pev_velocity, v);
+			if (v[2] > 0.0)                      // a jump, not walking off an edge
+				g_pre[id] = floatsqroot(v[0] * v[0] + v[1] * v[1]);
+		}
+		g_wasGround[id] = ground;
+	}
 	if (g_third[id])
 		cam_update(id);
 	if (g_hub)
@@ -2454,6 +2513,8 @@ public client_disconnected(id)
 {
 	hat_remove(id);
 	cape_remove(id);
+	g_speedOn[id] = false;
+	g_pre[id] = 0.0;
 	g_capeOwned[id] = 0;
 	g_capeWear[id] = -1;
 	cam_off(id);
@@ -2840,6 +2901,8 @@ public cmd_Say(id)
 		show_guns(id);
 	else if (equali(cmd, "duel") || equali(cmd, "1v1") || equali(cmd, "challenge"))
 		duel_menu(id);
+	else if (equali(cmd, "speed") || equali(cmd, "speedometer") || equali(cmd, "pre"))
+		toggle_speed(id);
 	else if (equali(cmd, "3rd") || equali(cmd, "thirdperson") || equali(cmd, "3rdperson") || equali(cmd, "cam"))
 		toggle_third(id);
 	else if (equali(cmd, "cape") || equali(cmd, "capes"))
