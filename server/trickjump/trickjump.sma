@@ -40,14 +40,14 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "3.2"
+#define VERSION "3.3"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
 
-#define MAX_TRG       512
-#define MAX_POLY      6144
-#define MAX_VERT      49152
+#define MAX_TRG       1024
+#define MAX_POLY      10240
+#define MAX_VERT      90112
 #define MAX_BOX       256
 #define MAX_TRICKS    512
 #define MAX_ROUTE     32
@@ -87,6 +87,8 @@
 #define TASK_DUEL     58600         // + duel slot
 #define TASK_DINV     58700         // + duel slot
 #define TASK_DTP      58800         // + player
+#define TASK_ZSPAWN   58900         // + player
+#define TASK_HUBHUD   59000
 
 // duels
 #define MAX_DUELS     16
@@ -261,6 +263,18 @@ new Handle:g_tuple = Empty_Handle;
 new Handle:g_db = Empty_Handle;
 new bool:g_mysql;
 new g_map[64];
+// Hub maps: several maps merged into one (data/trickjump/<map>.hub). Each merged map is a "zone":
+// its tricks, times and replays keep the zone's own map name and coordinates in the database,
+// and are moved by the zone's offset here. A normal map is one zone with no offset.
+#define MAX_ZONES     8
+#define ZONE_BASE     256           // trigger ids of zone k are k*256 + id
+new g_zoneCount, g_zoneName[MAX_ZONES][64], Float:g_zoneOff[MAX_ZONES][3], Float:g_zoneSpawn[MAX_ZONES][4];
+new bool:g_zonePortal[MAX_ZONES], Float:g_portalMin[MAX_ZONES][3], Float:g_portalMax[MAX_ZONES][3];
+new bool:g_hub, Float:g_hubSpawn[4], Float:g_hubMin[3], Float:g_hubMax[3];
+new g_mapList[600];                 // 'a','b','c' for SQL
+new g_trickZone[MAX_TRICKS];
+new g_pZone[33] = { -1, ... };      // zone a player was last sent to (respawn there)
+new Float:g_portalWait[33];
 new g_trgFile[192];
 new g_beam;
 new g_hudName, g_hudInfo;
@@ -370,6 +384,7 @@ public plugin_cfg()
 	get_datadir(dir, charsmax(dir));
 	formatex(g_trgFile, charsmax(g_trgFile), "%s/trickjump/%s.triggers", dir, g_map);
 
+	load_zones(dir);
 	load_triggers();
 	db_init();
 	load_tricks();
@@ -387,6 +402,8 @@ public plugin_cfg()
 	}
 	report_maps();
 	task_LoadAdmins();
+	if (g_hub)
+		set_task(1.0, "task_HubHud", TASK_HUBHUD, _, _, "b");
 	set_task(3.0, "task_Live");
 }
 
@@ -584,7 +601,10 @@ report_maps()
 			if (safe_map_name(name) && strlen(name) < 60)
 			{
 				formatex(trg, charsmax(trg), "%s/trickjump/%s.triggers", datadir, name);
-				len += formatex(query[len], charsmax(query) - len, "%s('%s', %d, %d)", n ? ", " : "", name, file_exists(trg) ? 1 : 0, t);
+				new has = file_exists(trg);
+				formatex(trg, charsmax(trg), "%s/trickjump/%s.hub", datadir, name);
+				if (file_exists(trg)) has = 1;
+				len += formatex(query[len], charsmax(query) - len, "%s('%s', %d, %d)", n ? ", " : "", name, has ? 1 : 0, t);
 				if (++n >= 15)
 				{
 					SQL_ThreadQuery(g_tuple, "sql_Ignore", query);
@@ -610,7 +630,7 @@ public task_Poll()
 	g_polling = true;
 	// trick changes for another map wait until that map is played
 	new q[512];
-	formatex(q, charsmax(q), "SELECT id, action, arg, created FROM tj_commands WHERE status = 'pending' AND (action NOT IN ('trick_del', 'replay_del', 'times') OR arg IN (SELECT CAST(id AS CHAR) FROM tj_tricks WHERE map = '%s')) ORDER BY id LIMIT 5", g_map);
+	formatex(q, charsmax(q), "SELECT id, action, arg, created FROM tj_commands WHERE status = 'pending' AND (action NOT IN ('trick_del', 'replay_del', 'times') OR arg IN (SELECT CAST(id AS CHAR) FROM tj_tricks WHERE map IN (%s))) ORDER BY id LIMIT 5", g_mapList);
 	SQL_ThreadQuery(g_tuple, "sql_Poll", q);
 }
 
@@ -826,15 +846,38 @@ load_triggers()
 		g_trgHull[i] = false;
 	}
 
-	if (!file_exists(g_trgFile))
+	new dir[128];
+	get_datadir(dir, charsmax(dir));
+	for (new z = 0; z < g_zoneCount; z++)
 	{
-		log_amx("[TJ] No trigger file for %s (%s). Only box triggers made in game will work.", g_map, g_trgFile);
-		return;
+		new file[192];
+		if (g_hub)
+			formatex(file, charsmax(file), "%s/trickjump/%s.triggers", dir, g_zoneName[z]);
+		else
+			copy(file, charsmax(file), g_trgFile);
+		load_trigger_file(file, z);
 	}
 
-	new f = fopen(g_trgFile, "rt");
+	new n;
+	for (new i = 1; i <= g_trgMax; i++)
+		if (g_trgUsed[i]) n++;
+	build_grid();
+	log_amx("[TJ] Loaded %d triggers (%d surfaces, %d boxes) for %s", n, g_polyCount, g_boxCount, g_map);
+}
+
+load_trigger_file(const file[], z)
+{
+	if (!file_exists(file))
+	{
+		log_amx("[TJ] No trigger file for %s (%s). Only box triggers made in game will work.", g_zoneName[z], file);
+		return;
+	}
+	new f = fopen(file, "rt");
 	if (!f)
 		return;
+	new base = g_hub ? z * ZONE_BASE : 0;
+	new Float:o[3];
+	o[0] = g_zoneOff[z][0]; o[1] = g_zoneOff[z][1]; o[2] = g_zoneOff[z][2];
 
 	new line[2048], tok[64], pos;
 	while (!feof(f))
@@ -852,7 +895,10 @@ load_triggers()
 		{
 			new id = next_int(line, pos);
 			new kind = next_int(line, pos);
-			if (id < 1 || id >= MAX_TRG)
+			if (id < 1 || id >= ZONE_BASE && g_hub)
+				continue;
+			id += base;
+			if (id >= MAX_TRG)
 				continue;
 			next_tok(line, pos, g_trgName[id], charsmax(g_trgName[]));
 			g_trgKind[id] = clamp(kind, 0, 3);
@@ -863,13 +909,13 @@ load_triggers()
 		else if (equal(tok, "P") || equal(tok, "H") || equal(tok, "K"))
 		{
 			new ptype = equal(tok, "H") ? POLY_STAND : (equal(tok, "K") ? POLY_CROUCH : POLY_FACE);
-			new id = next_int(line, pos);
+			new id = next_int(line, pos) + base;
 			if (id < 1 || id >= MAX_TRG || g_polyCount >= MAX_POLY)
 				continue;
 			new p = g_polyCount;
 			for (new k = 0; k < 3; k++)
 				g_polyN[p][k] = next_float(line, pos);
-			g_polyD[p] = next_float(line, pos);
+			g_polyD[p] = next_float(line, pos) + g_polyN[p][0] * o[0] + g_polyN[p][1] * o[1] + g_polyN[p][2] * o[2];
 			new nv = next_int(line, pos);
 			if (nv < 3 || g_vertCount + nv > MAX_VERT)
 				continue;
@@ -877,7 +923,7 @@ load_triggers()
 			g_polyNum[p] = nv;
 			for (new v = 0; v < nv; v++)
 				for (new k = 0; k < 3; k++)
-					g_vert[g_vertCount + v][k] = next_float(line, pos);
+					g_vert[g_vertCount + v][k] = next_float(line, pos) + o[k];
 			g_vertCount += nv;
 			g_polyTrg[p] = id;
 			g_polyType[p] = ptype;
@@ -888,24 +934,264 @@ load_triggers()
 		}
 		else if (equal(tok, "B"))
 		{
-			new id = next_int(line, pos);
+			new id = next_int(line, pos) + base;
 			if (id < 1 || id >= MAX_TRG || g_boxCount >= MAX_BOX)
 				continue;
 			new b = g_boxCount++;
 			g_boxTrg[b] = id;
 			for (new k = 0; k < 3; k++)
-				g_boxMin[b][k] = next_float(line, pos);
+				g_boxMin[b][k] = next_float(line, pos) + o[k];
 			for (new k = 0; k < 3; k++)
-				g_boxMax[b][k] = next_float(line, pos);
+				g_boxMax[b][k] = next_float(line, pos) + o[k];
 		}
 	}
 	fclose(f);
+}
 
-	new n;
-	for (new i = 1; i <= g_trgMax; i++)
-		if (g_trgUsed[i]) n++;
-	build_grid();
-	log_amx("[TJ] Loaded %d triggers (%d surfaces, %d boxes) for %s", n, g_polyCount, g_boxCount, g_map);
+// ---------------------------------------------------------------------
+// Zones (hub maps)
+// ---------------------------------------------------------------------
+load_zones(const dir[])
+{
+	g_hub = false;
+	g_zoneCount = 1;
+	copy(g_zoneName[0], charsmax(g_zoneName[]), g_map);
+	g_zoneOff[0][0] = g_zoneOff[0][1] = g_zoneOff[0][2] = 0.0;
+	g_zonePortal[0] = false;
+
+	new file[192];
+	formatex(file, charsmax(file), "%s/trickjump/%s.hub", dir, g_map);
+	new f = file_exists(file) ? fopen(file, "rt") : 0;
+	if (f)
+	{
+		new line[512], tok[64], pos, n;
+		while (!feof(f))
+		{
+			line[0] = 0;
+			fgets(f, line, charsmax(line));
+			trim(line);
+			if (!line[0] || line[0] == ';')
+				continue;
+			pos = 0;
+			next_tok(line, pos, tok, charsmax(tok));
+			if (equal(tok, "zone") && n < MAX_ZONES)
+			{
+				next_tok(line, pos, g_zoneName[n], charsmax(g_zoneName[]));
+				strtolower(g_zoneName[n]);
+				if (!safe_map_name(g_zoneName[n]))
+					continue;
+				for (new k = 0; k < 3; k++) g_zoneOff[n][k] = next_float(line, pos);
+				for (new k = 0; k < 4; k++) g_zoneSpawn[n][k] = next_float(line, pos);
+				g_zonePortal[n] = false;
+				n++;
+			}
+			else if (equal(tok, "portal"))
+			{
+				new name[64];
+				next_tok(line, pos, name, charsmax(name));
+				new z = zone_by_name(name, n);
+				if (z < 0)
+					continue;
+				for (new k = 0; k < 3; k++) g_portalMin[z][k] = next_float(line, pos);
+				for (new k = 0; k < 3; k++) g_portalMax[z][k] = next_float(line, pos);
+				g_zonePortal[z] = true;
+			}
+			else if (equal(tok, "hub"))
+			{
+				for (new k = 0; k < 4; k++) g_hubSpawn[k] = next_float(line, pos);
+				for (new k = 0; k < 3; k++) g_hubMin[k] = next_float(line, pos);
+				for (new k = 0; k < 3; k++) g_hubMax[k] = next_float(line, pos);
+			}
+		}
+		fclose(f);
+		if (n)
+		{
+			g_hub = true;
+			g_zoneCount = n;
+		}
+	}
+	new len;
+	g_mapList[0] = 0;
+	for (new z = 0; z < g_zoneCount; z++)
+		len += formatex(g_mapList[len], charsmax(g_mapList) - len, "%s'%s'", z ? "," : "", g_zoneName[z]);
+	if (g_hub)
+		log_amx("[TJ] Hub map with %d maps inside: %s", g_zoneCount, g_mapList);
+}
+
+zone_by_name(const name[], count = -1)
+{
+	if (count < 0) count = g_zoneCount;
+	for (new z = 0; z < count; z++)
+		if (equali(g_zoneName[z], name))
+			return z;
+	return -1;
+}
+
+zone_of_trg(id)
+{
+	if (!g_hub) return 0;
+	new z = id / ZONE_BASE;
+	return z < g_zoneCount ? z : 0;
+}
+
+bool:in_box(const Float:p[3], const Float:mn[3], const Float:mx[3])
+{
+	return p[0] >= mn[0] && p[0] <= mx[0] && p[1] >= mn[1] && p[1] <= mx[1] && p[2] >= mn[2] && p[2] <= mx[2];
+}
+
+public task_HubHud()
+{
+	for (new id = 1; id <= 32; id++)
+	{
+		if (!is_user_alive(id) || g_isReplayBot[id] || !in_hub(id))
+			continue;
+		set_hudmessage(90, 230, 250, -1.0, 0.82, 0, 0.0, 1.1, 0.0, 0.0, -1);
+		show_hudmessage(id, "KAYTOS Trick Jump - walk into a portal or type /maps");
+	}
+}
+
+bool:in_hub(id)
+{
+	if (!g_hub) return false;
+	new Float:p[3];
+	pev(id, pev_origin, p);
+	return in_box(p, g_hubMin, g_hubMax);
+}
+
+tp_to(id, const Float:spot[4])
+{
+	if (!is_user_alive(id))
+		return;
+	if (g_noclip[id])
+	{
+		g_noclip[id] = false;
+		set_user_noclip(id, 0);
+	}
+	clear_history(id);
+	new Float:origin[3], Float:angles[3], Float:zero[3];
+	origin[0] = spot[0]; origin[1] = spot[1]; origin[2] = spot[2];
+	angles[1] = spot[3];
+	set_pev(id, pev_velocity, zero);
+	engfunc(EngFunc_SetOrigin, id, origin);
+	set_pev(id, pev_angles, angles);
+	set_pev(id, pev_v_angle, angles);
+	set_pev(id, pev_fixangle, 1);
+}
+
+// nice name: hns_floppytown -> Floppytown, rayish_brick-world -> Brick World
+zone_title(z, out[], len)
+{
+	new src[64], i = 0;
+	copy(src, charsmax(src), g_zoneName[z]);
+	new u = contain(src, "_");
+	if (u >= 0) i = u + 1;
+	new n = 0, bool:up = true;
+	for (; src[i] && n < len; i++)
+	{
+		new c = src[i];
+		if (c == '-' || c == '_') { out[n++] = ' '; up = true; continue; }
+		out[n++] = up ? toupper(c) : c;
+		up = false;
+	}
+	out[n] = 0;
+}
+
+zone_tricks(z)
+{
+	new c;
+	for (new t = 0; t < g_trickCount; t++)
+		if (g_trickActive[t] && g_trickZone[t] == z) c++;
+	return c;
+}
+
+go_zone(id, z)
+{
+	if (!g_hub || z < 0 || z >= g_zoneCount)
+		return;
+	if (duel_blocks(id, "/maps"))
+		return;
+	if (!is_user_alive(id))
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 You must be alive - ^4/back^1 to play.");
+		return;
+	}
+	g_pZone[id] = z;
+	tp_to(id, g_zoneSpawn[z]);
+	g_portalWait[id] = get_gametime() + 1.0;
+	new title[64];
+	zone_title(z, title, charsmax(title));
+	set_hudmessage(90, 230, 250, -1.0, 0.3, 0, 0.0, 2.5, 0.1, 0.6, -1);
+	show_hudmessage(id, "%s^n%d tricks - /hub to go back", title, zone_tricks(z));
+	client_cmd(id, "spk buttons/blip2");
+}
+
+go_hub(id)
+{
+	if (!g_hub)
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 This map has no hub. Play ^4kaytos_tj^1 for all maps in one.");
+		return;
+	}
+	if (duel_blocks(id, "/hub"))
+		return;
+	if (!is_user_alive(id))
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 You must be alive - ^4/back^1 to play.");
+		return;
+	}
+	g_pZone[id] = -1;
+	tp_to(id, g_hubSpawn);
+	g_portalWait[id] = get_gametime() + 1.0;
+}
+
+show_maps(id)
+{
+	if (!g_hub)
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 This map has no hub. Play ^4kaytos_tj^1 for all maps in one.");
+		return;
+	}
+	new m = menu_create("\yMaps^n\dPick a map to go there", "mh_Maps");
+	new item[96], title[64], info[8];
+	for (new z = 0; z < g_zoneCount; z++)
+	{
+		zone_title(z, title, charsmax(title));
+		formatex(item, charsmax(item), "%s \d(%d tricks)%s", title, zone_tricks(z), g_pZone[id] == z ? " \y- you are here" : "");
+		num_to_str(z, info, charsmax(info));
+		menu_additem(m, item, info);
+	}
+	menu_additem(m, "Hub \d(spawn)", "-1");
+	menu_display(id, m, 0);
+}
+
+public mh_Maps(id, menu, item)
+{
+	if (item == MENU_EXIT)
+	{
+		menu_destroy(menu);
+		return PLUGIN_HANDLED;
+	}
+	new info[8], name[64], access, cb;
+	menu_item_getinfo(menu, item, access, info, charsmax(info), name, charsmax(name), cb);
+	menu_destroy(menu);
+	new z = str_to_num(info);
+	if (z < 0) go_hub(id); else go_zone(id, z);
+	return PLUGIN_HANDLED;
+}
+
+// walking into a portal in the hub
+check_portal(id)
+{
+	if (!g_hub || g_portalWait[id] > get_gametime() || g_inDuel[id] >= 0)
+		return;
+	new Float:p[3];
+	pev(id, pev_origin, p);
+	for (new z = 0; z < g_zoneCount; z++)
+		if (g_zonePortal[z] && in_box(p, g_portalMin[z], g_portalMax[z]))
+		{
+			go_zone(id, z);
+			return;
+		}
 }
 
 finish_poly(p)
@@ -939,6 +1225,11 @@ finish_poly(p)
 
 save_triggers()
 {
+	if (g_hub)
+	{
+		log_amx("[TJ] Trigger edits on the hub map are not saved - edit triggers on the map itself (%s).", g_mapList);
+		return;
+	}
 	new dir[128];
 	get_datadir(dir, charsmax(dir));
 	add(dir, charsmax(dir), "/trickjump");
@@ -1060,7 +1351,7 @@ bool:box_overlap(const Float:amin[3], const Float:amax[3], const Float:bmin[3], 
 #define GRID_ORIGIN   -8192.0
 #define GRID_SIZE     256.0
 #define GRID_N        64
-#define MAX_CELLREF   49152
+#define MAX_CELLREF   98304
 
 new g_cellStart[GRID_N * GRID_N + 1];
 new g_cellList[MAX_CELLREF];
@@ -1250,6 +1541,8 @@ public fw_PostThink(id)
 		return FMRES_IGNORED;
 
 	record_frame(id);
+	if (g_hub)
+		check_portal(id);
 
 	if (g_noclip[id] || pev(id, pev_movetype) == MOVETYPE_NOCLIP)
 	{
@@ -1475,7 +1768,7 @@ load_tricks()
 	if (g_db == Empty_Handle)
 		return;
 
-	new Handle:q = SQL_PrepareQuery(g_db, "SELECT id, name, tier, route, start_x, start_y, start_z, start_yaw FROM tj_tricks WHERE map='%s' AND deleted=0 ORDER BY tier, id", g_map);
+	new Handle:q = SQL_PrepareQuery(g_db, "SELECT id, name, tier, route, start_x, start_y, start_z, start_yaw, map FROM tj_tricks WHERE map IN (%s) AND deleted=0 ORDER BY tier, id", g_mapList);
 	if (!SQL_Execute(q))
 	{
 		new err[256];
@@ -1498,6 +1791,14 @@ load_tricks()
 			SQL_ReadResult(q, 4 + k, f);
 			g_trickStart[t][k] = f;
 		}
+		new zname[64];
+		SQL_ReadResult(q, 8, zname, charsmax(zname));
+		new z = zone_by_name(zname);
+		if (z < 0) z = 0;
+		g_trickZone[t] = z;
+		for (new k = 0; k < 3; k++)
+			g_trickStart[t][k] += g_zoneOff[z][k];
+		new base = g_hub ? z * ZONE_BASE : 0;
 
 		// parse "3,17,42"
 		g_trickLen[t] = 0;
@@ -1508,7 +1809,7 @@ load_tricks()
 			{
 				num[j] = 0;
 				if (j && g_trickLen[t] < MAX_ROUTE)
-					g_trickRoute[t][g_trickLen[t]++] = str_to_num(num);
+					g_trickRoute[t][g_trickLen[t]++] = str_to_num(num) + base;
 				j = 0;
 				if (!route[i])
 					break;
@@ -1530,7 +1831,7 @@ load_tricks()
 	// #1 time per trick, so we know when a run is a new record
 	for (new t = 0; t < g_trickCount; t++)
 		g_recMs[t] = 0;
-	q = SQL_PrepareQuery(g_db, "SELECT trick_id, MIN(time_ms) FROM tj_times WHERE map='%s' GROUP BY trick_id", g_map);
+	q = SQL_PrepareQuery(g_db, "SELECT trick_id, MIN(time_ms) FROM tj_times WHERE map IN (%s) GROUP BY trick_id", g_mapList);
 	if (SQL_Execute(q))
 	{
 		while (SQL_MoreResults(q))
@@ -1608,7 +1909,7 @@ finish_trick(id, t, ms)
 	sql_escape(name, ename, charsmax(ename));
 
 	formatex(query, charsmax(query), "INSERT INTO tj_times (trick_id, map, steamid, name, time_ms, finished_at) VALUES (%d, '%s', '%s', '%s', %d, %d)",
-		g_trickDbId[t], g_map, g_steam[id], ename, ms, get_systime());
+		g_trickDbId[t], g_zoneName[g_trickZone[t]], g_steam[id], ename, ms, get_systime());
 	SQL_ThreadQuery(g_tuple, "sql_Ignore", query);
 
 	save_player(id);
@@ -1750,7 +2051,7 @@ public task_LoadPB(taskid)
 	new data[2];
 	data[0] = id;
 	data[1] = get_user_userid(id);
-	formatex(query, charsmax(query), "SELECT trick_id, MIN(time_ms) FROM tj_times WHERE steamid='%s' AND map='%s' GROUP BY trick_id", g_steam[id], g_map);
+	formatex(query, charsmax(query), "SELECT trick_id, MIN(time_ms) FROM tj_times WHERE steamid='%s' AND map IN (%s) GROUP BY trick_id", g_steam[id], g_mapList);
 	SQL_ThreadQuery(g_tuple, "sql_LoadPB", query, data, sizeof(data));
 }
 
@@ -1795,7 +2096,16 @@ public fw_Spawn_Post(id)
 	g_noclip[id] = false;
 	set_user_noclip(id, 0);
 	set_task(0.1, "task_Equip", TASK_EQUIP + id);
+	if (g_hub && g_pZone[id] >= 0)
+		set_task(0.15, "task_ZoneSpawn", TASK_ZSPAWN + id);
 	return HAM_IGNORED;
+}
+
+public task_ZoneSpawn(taskid)
+{
+	new id = taskid - TASK_ZSPAWN;
+	if (is_user_alive(id) && g_pZone[id] >= 0 && g_inDuel[id] < 0 && g_playTrick[id] < 0)
+		tp_to(id, g_zoneSpawn[g_pZone[id]]);
 }
 
 public task_Equip(taskid)
@@ -1956,6 +2266,7 @@ goto_trick(id, t)
 	}
 
 	g_selTrick[id] = t;
+	if (g_hub) g_pZone[id] = g_trickZone[t];
 	if (g_noclip[id])
 	{
 		g_noclip[id] = false;
@@ -2011,6 +2322,10 @@ public cmd_Say(id)
 		show_guns(id);
 	else if (equali(cmd, "duel") || equali(cmd, "1v1") || equali(cmd, "challenge"))
 		duel_menu(id);
+	else if (equali(cmd, "hub") || equali(cmd, "lobby"))
+		go_hub(id);
+	else if (equali(cmd, "maps") || equali(cmd, "world") || equali(cmd, "zones"))
+		show_maps(id);
 	else if (equali(cmd, "accept") || equali(cmd, "acc"))
 		duel_answer(id, true);
 	else if (equali(cmd, "decline") || equali(cmd, "deny"))
@@ -2154,7 +2469,10 @@ public cmd_TrgName(id)
 show_main(id)
 {
 	new menu[768], len;
-	len = formatex(menu, charsmax(menu), "\yTrickJump^n\d%s - %d tricks^n^n", g_map, count_active());
+	if (g_hub)
+		len = formatex(menu, charsmax(menu), "\yTrickJump^n\d%d maps, %d tricks - /maps /hub^n^n", g_zoneCount, count_active());
+	else
+		len = formatex(menu, charsmax(menu), "\yTrickJump^n\d%s - %d tricks^n^n", g_map, count_active());
 	len += formatex(menu[len], charsmax(menu) - len, "\r1. \wSave checkpoint \d(CP)^n");
 	if (g_cpHave[id])
 		len += formatex(menu[len], charsmax(menu) - len, "\r2. \wGo to checkpoint \d(GCP)^n^n");
@@ -2171,6 +2489,8 @@ show_main(id)
 		len += formatex(menu[len], charsmax(menu) - len, "\d8. Go to trick start^n");
 	if (is_tadmin(id))
 		len += formatex(menu[len], charsmax(menu) - len, "^n\r9. \yTAdmin^n");
+	else if (g_hub)
+		len += formatex(menu[len], charsmax(menu) - len, "^n\r9. \wMaps \d(/maps)^n");
 	len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \wExit");
 
 	show_menu(id, MENU_KEY_1 | MENU_KEY_2 | MENU_KEY_3 | MENU_KEY_4 | MENU_KEY_5 | MENU_KEY_6 | MENU_KEY_7 | MENU_KEY_8 | MENU_KEY_9 | MENU_KEY_0, menu, -1, "TJ Main");
@@ -2191,6 +2511,7 @@ public mh_Main(id, key)
 		case 8:
 		{
 			if (is_tadmin(id)) { show_admin(id); return PLUGIN_HANDLED; }
+			if (g_hub) { show_maps(id); return PLUGIN_HANDLED; }
 		}
 		case 9: return PLUGIN_HANDLED;
 	}
@@ -2266,6 +2587,12 @@ show_trick_list(id, tier)
 		}
 		else
 			formatex(item, charsmax(item), "%s", g_trickName[t]);
+		if (g_hub)
+		{
+			new zt[48];
+			zone_title(g_trickZone[t], zt, charsmax(zt));
+			format(item, charsmax(item), "%s \r%s", item, zt);
+		}
 		num_to_str(t, info, charsmax(info));
 		menu_additem(m, item, info);
 	}
@@ -2686,16 +3013,30 @@ admin_finish(id)
 		}
 	}
 
+	// on a hub map a trick stays on one of the maps inside it
+	new zone = zone_of_trg(g_editRoute[id][0]);
+	for (new k = 1; k < g_editLen[id]; k++)
+		if (zone_of_trg(g_editRoute[id][k]) != zone)
+		{
+			g_editLen[id]--;
+			client_print_color(id, print_team_red, "^4[TJ]^1 A trick has to stay on one map.");
+			show_admin(id);
+			return;
+		}
+	new local[MAX_ROUTE], base = g_hub ? zone * ZONE_BASE : 0;
+	for (new k = 0; k < g_editLen[id]; k++)
+		local[k] = g_editRoute[id][k] - base;
+
 	new name[32], ename[72], etrick[72], route[256], names[1024], enames[1100];
 	get_user_name(id, name, charsmax(name));
 	sql_escape(name, ename, charsmax(ename));
 	sql_escape(g_editName[id], etrick, charsmax(etrick));
-	route_to_string(g_editRoute[id], g_editLen[id], route, charsmax(route));
+	route_to_string(local, g_editLen[id], route, charsmax(route));
 	route_names(g_editRoute[id], g_editLen[id], names, charsmax(names));
 	sql_escape(names, enames, charsmax(enames));
 
 	new Handle:q = SQL_PrepareQuery(g_db, "INSERT INTO tj_tricks (map, name, tier, route, route_names, start_x, start_y, start_z, start_yaw, creator_steamid, creator_name, created_at, deleted) VALUES ('%s', '%s', %d, '%s', '%s', %.2f, %.2f, %.2f, %.2f, '%s', '%s', %d, 0)",
-		g_map, etrick, g_editTier[id], route, enames, g_editStart[id][0], g_editStart[id][1], g_editStart[id][2], g_editStart[id][3], g_steam[id], ename, get_systime());
+		g_zoneName[zone], etrick, g_editTier[id], route, enames, g_editStart[id][0] - g_zoneOff[zone][0], g_editStart[id][1] - g_zoneOff[zone][1], g_editStart[id][2] - g_zoneOff[zone][2], g_editStart[id][3], g_steam[id], ename, get_systime());
 	if (!SQL_Execute(q))
 	{
 		new err[256];
@@ -2712,6 +3053,7 @@ admin_finish(id)
 
 	new t = g_trickCount++;
 	g_trickDbId[t] = dbid;
+	g_trickZone[t] = zone;
 	copy(g_trickName[t], charsmax(g_trickName[]), g_editName[id]);
 	g_trickTier[t] = g_editTier[id];
 	g_trickLen[t] = g_editLen[id];
@@ -3198,7 +3540,7 @@ public task_SaveReplay(taskid)
 
 replay_file(t, out[], len)
 {
-	formatex(out, len, "%s/%s_%d.rpl", g_repDir, g_map, g_trickDbId[t]);
+	formatex(out, len, "%s/%s_%d.rpl", g_repDir, g_zoneName[g_trickZone[t]], g_trickDbId[t]);
 }
 
 save_replay(id)
@@ -3253,6 +3595,8 @@ save_replay(id)
 		ArrayGetArray(g_rec[id], (first + start + k) % REC_MAX, fr);
 		if (!k) t0 = fr[0];
 		fr[0] -= t0;
+		for (new c = 0; c < 3; c++)              // saved in the map's own coordinates
+			fr[1 + c] -= g_zoneOff[g_trickZone[t]][c];
 		fwrite_blocks(f, fr, REC_CELLS, BLOCK_INT);
 	}
 	fclose(f);
@@ -3310,7 +3654,7 @@ load_replays()
 	if (g_tuple != Empty_Handle)
 	{
 		new q[256];
-		formatex(q, charsmax(q), "DELETE FROM tj_replays WHERE map='%s'", g_map);
+		formatex(q, charsmax(q), "DELETE FROM tj_replays WHERE map IN (%s)", g_mapList);
 		SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
 		for (new t = 0; t < g_trickCount; t++)
 			if (g_repMs[t])
@@ -3425,6 +3769,8 @@ start_replay(id, t)
 	{
 		if (fread_blocks(f, fr, REC_CELLS, BLOCK_INT) != REC_CELLS)
 			break;
+		for (new c = 0; c < 3; c++)
+			fr[1 + c] += g_zoneOff[g_trickZone[t]][c];
 		ArrayPushArray(frs, fr);
 	}
 	fclose(f);
@@ -3795,7 +4141,7 @@ replay_row(t)
 	new ename[72], q[512];
 	sql_escape(g_repName[t], ename, charsmax(ename));
 	formatex(q, charsmax(q), "REPLACE INTO tj_replays (trick_id, map, time_ms, name, saved_at) VALUES (%d, '%s', %d, '%s', %d)",
-		g_trickDbId[t], g_map, g_repMs[t], ename, get_systime());
+		g_trickDbId[t], g_zoneName[g_trickZone[t]], g_repMs[t], ename, get_systime());
 	SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
 }
 
@@ -4550,6 +4896,7 @@ duel_tp(id, t)
 		set_user_noclip(id, 0);
 	}
 	clear_history(id);
+	if (g_hub) g_pZone[id] = g_trickZone[t];
 	new Float:origin[3], Float:angles[3], Float:zero[3];
 	origin[0] = g_trickStart[t][0];
 	origin[1] = g_trickStart[t][1];
@@ -4600,7 +4947,7 @@ duel_save(d, winner, ms, const reason[])
 		len += formatex(tr[len], charsmax(tr) - len, "%s%s", k ? ", " : "", g_trickName[g_dTr[d][k]]);
 	sql_escape(tr, etr, charsmax(etr));
 	formatex(q, charsmax(q), "INSERT INTO tj_duels (map, mode, a_steamid, a_name, b_steamid, b_name, winner, time_ms, tricks, reason, played_at) VALUES ('%s', %d, '%s', '%s', '%s', '%s', %d, %d, '%s', '%s', %d)",
-		g_map, g_dMode[d], ea, na, eb, nb, winner, ms, etr, reason, get_systime());
+		g_zoneName[g_trickZone[g_dTr[d][0]]], g_dMode[d], ea, na, eb, nb, winner, ms, etr, reason, get_systime());
 	SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
 }
 

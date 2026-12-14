@@ -1,0 +1,9 @@
+; KAYTOS Trick Jump hub: the maps inside kaytos_tj (offset = where each map was moved to)
+; zone <map> <offset x y z> <spawn x y z yaw>   portal <map> <min x y z> <max x y z>   hub <spawn x y z yaw> <min x y z> <max x y z>
+zone hns_floppytown 528 -2160 -2384 96 -3856 -1532 0
+zone rayish_brick-world -2336 1696 -2208 -3224 2472 -2488 0
+zone rayish_ruins 2240 3072 -1440 2468 948 -2040 0
+portal hns_floppytown -2784 -2776 -2656 -2592 -2624 -2360
+portal rayish_brick-world -2104 -3456 -2656 -1952 -3264 -2360
+portal rayish_ruins -3424 -3456 -2656 -3272 -3264 -2360
+hub -2688 -3744 -2620 90 -3264 -3936 -2688 -2112 -2784 -2144
