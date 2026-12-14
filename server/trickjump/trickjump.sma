@@ -40,7 +40,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "4.3"
+#define VERSION "4.4"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -253,6 +253,10 @@ new bool:g_hatReady, g_hatOwned[33], g_hatWear[33] = { -1, ... }, g_hatEnt[33];
 new g_cvHatOwner;
 // Capes: same idea, worn on the back. Skin = colour * 3 + emblem.
 #define CAPE_MODEL    "models/kaytos_cape2.mdl"
+// KAYTOS USP: the normal USP with KAYTOS textures, for everyone on the server
+#define USP_V_MODEL   "models/kaytos_v_usp.mdl"
+#define USP_P_MODEL   "models/kaytos_p_usp.mdl"
+new bool:g_uspReady;
 #define CAPE_ALL      (1 << 9) - 1
 new const g_capeColor[][] = { "blue", "red", "green" };
 new const g_capeEmb[][] = { "knife", "nade", "jumper" };
@@ -315,6 +319,12 @@ public plugin_precache()
 	g_beam = precache_model("sprites/laserbeam.spr");
 	// only when the model is installed, so a missing file can't stop the server
 	precache_model(CAM_MODEL);
+	if (file_exists(USP_V_MODEL) && file_exists(USP_P_MODEL))
+	{
+		precache_model(USP_V_MODEL);
+		precache_model(USP_P_MODEL);
+		g_uspReady = true;
+	}
 	if (file_exists(CAPE_MODEL))
 	{
 		precache_model(CAPE_MODEL);
@@ -384,6 +394,7 @@ public plugin_init()
 	register_forward(FM_StartFrame, "fw_StartFrame", 1);
 	RegisterHam(Ham_Spawn, "player", "fw_Spawn_Post", 1);
 	RegisterHam(Ham_Killed, "player", "fw_Killed_Post", 1);
+	RegisterHam(Ham_Item_Deploy, "weapon_usp", "fw_UspDeploy", 1);
 	RegisterHam(Ham_Item_Deploy, "weapon_knife", "fw_KnifeDeploy_Post", 1);
 
 	g_hudName = CreateHudSyncObj();
@@ -2579,6 +2590,18 @@ public fw_Spawn_Post(id)
 		cam_on(id);
 	if (g_hub && g_pZone[id] >= 0)
 		set_task(0.15, "task_ZoneSpawn", TASK_ZSPAWN + id);
+	return HAM_IGNORED;
+}
+
+public fw_UspDeploy(weapon)
+{
+	if (!g_uspReady || !pev_valid(weapon))
+		return HAM_IGNORED;
+	new id = get_member(weapon, m_pPlayer);
+	if (id < 1 || id > 32 || !is_user_alive(id))
+		return HAM_IGNORED;
+	set_pev(id, pev_viewmodel2, USP_V_MODEL);
+	set_pev(id, pev_weaponmodel2, USP_P_MODEL);
 	return HAM_IGNORED;
 }
 
