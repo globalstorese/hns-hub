@@ -40,7 +40,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "4.4"
+#define VERSION "4.5"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -5601,13 +5601,14 @@ show_duel_in(id)
 			len += formatex(menu[len], charsmax(menu) - len, "\r2. \wGo to checkpoint \d(GCP)^n^n");
 		else
 			len += formatex(menu[len], charsmax(menu) - len, "\d2. Go to checkpoint (GCP)^n^n");
-		len += formatex(menu[len], charsmax(menu) - len, "\r3. \wBack to the trick start \d(/r)^n");
+		len += formatex(menu[len], charsmax(menu) - len, "\r3. \wGodmode %s^n", g_god[id] ? "\y[ON]" : "\d[OFF]");
+		len += formatex(menu[len], charsmax(menu) - len, "\r4. \wBack to the trick start \d(/r)^n");
 	}
 	else
-		len += formatex(menu[len], charsmax(menu) - len, "\d1. Save checkpoint (CP)^n2. Go to checkpoint (GCP)^n^n3. Back to the trick start^n");
-	len += formatex(menu[len], charsmax(menu) - len, "\r4. \w%s^n", g_dState[d] == DS_RUN ? "Forfeit" : "Cancel");
+		len += formatex(menu[len], charsmax(menu) - len, "\d1. Save checkpoint (CP)^n2. Go to checkpoint (GCP)^n3. Godmode^n4. Back to the trick start^n");
+	len += formatex(menu[len], charsmax(menu) - len, "\r5. \w%s^n", g_dState[d] == DS_RUN ? "Forfeit" : "Cancel");
 	len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \wClose");
-	show_menu(id, MENU_KEY_1 | MENU_KEY_2 | MENU_KEY_3 | MENU_KEY_4 | MENU_KEY_0, menu, -1, "TJ DuelMenu");
+	show_menu(id, MENU_KEY_1 | MENU_KEY_2 | MENU_KEY_3 | MENU_KEY_4 | MENU_KEY_5 | MENU_KEY_0, menu, -1, "TJ DuelMenu");
 }
 
 public mh_DuelIn(id, key)
@@ -5620,8 +5621,9 @@ public mh_DuelIn(id, key)
 	{
 		case 0: if (run) save_cp(id);
 		case 1: if (run) go_cp(id);
-		case 2: if (run) duel_restart(id);
-		case 3: { duel_leave(id, "gave up"); return PLUGIN_HANDLED; }
+		case 2: if (run) toggle_god(id);
+		case 3: if (run) duel_restart(id);
+		case 4: { duel_leave(id, "gave up"); return PLUGIN_HANDLED; }
 		default: return PLUGIN_HANDLED;
 	}
 	if (g_inDuel[id] >= 0)
