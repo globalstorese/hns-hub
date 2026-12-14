@@ -8,6 +8,11 @@
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
   "workers_dev": true,
+  // Own domain (bought through Cloudflare): kaytos.xyz and www.kaytos.xyz open the site.
+  "routes": [
+    { "pattern": "kaytos.xyz", "custom_domain": true },
+    { "pattern": "www.kaytos.xyz", "custom_domain": true }
+  ],
   "rules": [{ "type": "Text", "globs": ["**/*.sql"], "fallthrough": true }],
   "assets": {
     "directory": "../web-dist",
