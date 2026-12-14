@@ -40,7 +40,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "3.8"
+#define VERSION "3.9"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -245,6 +245,12 @@ new bool:g_hideKnife[33];
 new bool:g_showName[33];
 new bool:g_showAll[33];
 new g_steam[33][35];
+// Party hats: given out from the client admin (tj_hats), worn with /hat. One model, one skin per colour.
+#define HAT_MODEL     "models/kaytos/partyhat.mdl"
+#define HAT_ALL       (1 << 9) - 1
+new const g_hatName[][] = { "red", "yellow", "green", "blue", "purple", "white", "black", "rainbow", "gold" };
+new bool:g_hatReady, g_hatOwned[33], g_hatWear[33] = { -1, ... }, g_hatEnt[33];
+new g_cvHatOwner;
 
 // ------------------------------------------------------------- trick creator
 new bool:g_editing[33];
@@ -295,6 +301,12 @@ new Trie:g_tAdmins;   // [0] fps_max too high, [1] fps_override on: checks in a 
 public plugin_precache()
 {
 	g_beam = precache_model("sprites/laserbeam.spr");
+	// only when the model is installed, so a missing file can't stop the server
+	if (file_exists(HAT_MODEL))
+	{
+		precache_model(HAT_MODEL);
+		g_hatReady = true;
+	}
 }
 
 public plugin_init()
@@ -352,6 +364,7 @@ public plugin_init()
 	register_forward(FM_PlayerPostThink, "fw_PostThink", 1);
 	register_forward(FM_StartFrame, "fw_StartFrame", 1);
 	RegisterHam(Ham_Spawn, "player", "fw_Spawn_Post", 1);
+	RegisterHam(Ham_Killed, "player", "fw_Killed_Post", 1);
 	RegisterHam(Ham_Item_Deploy, "weapon_knife", "fw_KnifeDeploy_Post", 1);
 
 	g_hudName = CreateHudSyncObj();
@@ -369,6 +382,8 @@ public plugin_init()
 
 public plugin_cfg()
 {
+	if (!g_cvHatOwner)
+		g_cvHatOwner = register_cvar("tj_hat_owner", "STEAM_0:0:18819991");     // gets every colour
 	new cfgdir[128], cfg[160];
 	get_configsdir(cfgdir, charsmax(cfgdir));
 	formatex(cfg, charsmax(cfg), "%s/kaytos.cfg", cfgdir);
@@ -950,6 +965,167 @@ load_trigger_file(const file[], z)
 		}
 	}
 	fclose(f);
+}
+
+// ---------------------------------------------------------------------
+// Party hats
+// ---------------------------------------------------------------------
+hat_index(const name[])
+{
+	for (new c = 0; c < sizeof(g_hatName); c++)
+		if (equali(g_hatName[c], name))
+			return c;
+	return -1;
+}
+
+hat_load(id)
+{
+	g_hatOwned[id] = 0;
+	g_hatWear[id] = -1;
+	new owner[35];
+	get_pcvar_string(g_cvHatOwner, owner, charsmax(owner));
+	if (owner[0] && equal(owner, g_steam[id]))
+		g_hatOwned[id] = HAT_ALL;
+	if (g_tuple == Empty_Handle)
+		return;
+	new q[400], data[2];
+	data[0] = id;
+	data[1] = get_user_userid(id);
+	formatex(q, charsmax(q), "SELECT color, 0 FROM tj_hats WHERE steamid='%s' UNION ALL SELECT color, 1 FROM tj_hat_worn WHERE steamid='%s'", g_steam[id], g_steam[id]);
+	SQL_ThreadQuery(g_tuple, "sql_LoadHats", q, data, sizeof(data));
+}
+
+public sql_LoadHats(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	new id = data[0];
+	if (failstate != TQUERY_SUCCESS)
+	{
+		log_amx("[TJ] Loading hats failed: %s", error);
+		return;
+	}
+	if (!is_user_connected(id) || get_user_userid(id) != data[1])
+		return;
+	new color[16], worn = -1;
+	while (SQL_MoreResults(query))
+	{
+		SQL_ReadResult(query, 0, color, charsmax(color));
+		if (SQL_ReadResult(query, 1))
+			worn = hat_index(color);
+		else if (equali(color, "all"))
+			g_hatOwned[id] = HAT_ALL;
+		else
+		{
+			new c = hat_index(color);
+			if (c >= 0)
+				g_hatOwned[id] |= (1 << c);
+		}
+		SQL_NextRow(query);
+	}
+	if (worn >= 0 && (g_hatOwned[id] & (1 << worn)))
+	{
+		g_hatWear[id] = worn;
+		if (is_user_alive(id))
+			hat_apply(id);
+	}
+}
+
+hat_remove(id)
+{
+	if (g_hatEnt[id] && pev_valid(g_hatEnt[id]))
+		engfunc(EngFunc_RemoveEntity, g_hatEnt[id]);
+	g_hatEnt[id] = 0;
+}
+
+// puts the hat on (follows the player, sits on the head bone of the player model)
+hat_apply(id)
+{
+	if (!g_hatReady || g_hatWear[id] < 0 || !is_user_alive(id))
+	{
+		hat_remove(id);
+		return;
+	}
+	new ent = g_hatEnt[id];
+	if (!ent || !pev_valid(ent))
+	{
+		ent = engfunc(EngFunc_CreateNamedEntity, engfunc(EngFunc_AllocString, "info_target"));
+		if (!pev_valid(ent))
+			return;
+		set_pev(ent, pev_classname, "tj_hat");
+		engfunc(EngFunc_SetModel, ent, HAT_MODEL);
+		set_pev(ent, pev_movetype, MOVETYPE_FOLLOW);
+		set_pev(ent, pev_solid, SOLID_NOT);
+		set_pev(ent, pev_owner, id);
+		g_hatEnt[id] = ent;
+	}
+	set_pev(ent, pev_aiment, id);
+	set_pev(ent, pev_skin, g_hatWear[id]);
+	set_pev(ent, pev_effects, pev(ent, pev_effects) & ~EF_NODRAW);
+}
+
+hat_title(c, out[], len)
+{
+	copy(out, len, g_hatName[c]);
+	out[0] = toupper(out[0]);
+}
+
+show_hats(id)
+{
+	if (!g_hatOwned[id])
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 Party hats are given out for doing something sick on this server.");
+		return;
+	}
+	if (!g_hatReady)
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 You have a party hat, but the hat model isn't installed on the server yet.");
+		return;
+	}
+	new m = menu_create("\yParty hat^n\dPick a colour", "mh_Hats");
+	new item[64], title[16], info[4];
+	for (new c = 0; c < sizeof(g_hatName); c++)
+	{
+		if (!(g_hatOwned[id] & (1 << c)))
+			continue;
+		hat_title(c, title, charsmax(title));
+		formatex(item, charsmax(item), "%s%s", title, g_hatWear[id] == c ? " \y(wearing)" : "");
+		num_to_str(c, info, charsmax(info));
+		menu_additem(m, item, info);
+	}
+	menu_additem(m, g_hatWear[id] >= 0 ? "Take it off" : "\dTake it off", "-1");
+	menu_display(id, m, 0);
+}
+
+public mh_Hats(id, menu, item)
+{
+	if (item == MENU_EXIT)
+	{
+		menu_destroy(menu);
+		return PLUGIN_HANDLED;
+	}
+	new info[4], name[64], access, cb;
+	menu_item_getinfo(menu, item, access, info, charsmax(info), name, charsmax(name), cb);
+	menu_destroy(menu);
+	new c = str_to_num(info);
+	if (c >= 0 && !(g_hatOwned[id] & (1 << c)))
+		return PLUGIN_HANDLED;
+	g_hatWear[id] = c;
+	hat_apply(id);
+	if (g_tuple != Empty_Handle && g_steam[id][0])
+	{
+		new q[200];
+		formatex(q, charsmax(q), "REPLACE INTO tj_hat_worn (steamid, color) VALUES ('%s', '%s')", g_steam[id], c >= 0 ? g_hatName[c] : "");
+		SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
+	}
+	if (c >= 0)
+	{
+		new title[16];
+		hat_title(c, title, charsmax(title));
+		client_print_color(id, print_team_default, "^4[TJ]^1 You put on your ^4%s^1 party hat.", title);
+	}
+	else
+		client_print_color(id, print_team_default, "^4[TJ]^1 Hat off.");
+	show_hats(id);
+	return PLUGIN_HANDLED;
 }
 
 // ---------------------------------------------------------------------
@@ -1710,6 +1886,8 @@ db_init()
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_live_players (steamid VARCHAR(32) NOT NULL PRIMARY KEY, name VARCHAR(64) NOT NULL DEFAULT '', spot VARCHAR(32) NOT NULL DEFAULT '', updated INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_maps (name VARCHAR(64) NOT NULL PRIMARY KEY, triggers TINYINT NOT NULL DEFAULT 0, updated INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_commands (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, action VARCHAR(16) NOT NULL, arg VARCHAR(128) NOT NULL DEFAULT '', admin VARCHAR(64) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0, status VARCHAR(12) NOT NULL DEFAULT 'pending', result VARCHAR(255) NOT NULL DEFAULT '', done_at INT UNSIGNED NOT NULL DEFAULT 0, KEY idx_status (status)) DEFAULT CHARSET=utf8mb4");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_hats (steamid VARCHAR(32) NOT NULL, color VARCHAR(16) NOT NULL, name VARCHAR(64) NOT NULL DEFAULT '', reason VARCHAR(160) NOT NULL DEFAULT '', added_by VARCHAR(64) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (steamid, color)) DEFAULT CHARSET=utf8mb4");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_hat_worn (steamid VARCHAR(32) NOT NULL PRIMARY KEY, color VARCHAR(16) NOT NULL DEFAULT '') DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_admins (steamid VARCHAR(32) NOT NULL PRIMARY KEY, name VARCHAR(64) NOT NULL DEFAULT '', role TINYINT NOT NULL DEFAULT 1, added_by VARCHAR(64) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_duels (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, map VARCHAR(64) NOT NULL DEFAULT '', mode TINYINT NOT NULL DEFAULT 1, a_steamid VARCHAR(32) NOT NULL DEFAULT '', a_name VARCHAR(64) NOT NULL DEFAULT '', b_steamid VARCHAR(32) NOT NULL DEFAULT '', b_name VARCHAR(64) NOT NULL DEFAULT '', winner TINYINT NOT NULL DEFAULT -1, time_ms INT UNSIGNED NOT NULL DEFAULT 0, tricks VARCHAR(255) NOT NULL DEFAULT '', reason VARCHAR(32) NOT NULL DEFAULT '', played_at INT UNSIGNED NOT NULL DEFAULT 0, KEY idx_a (a_steamid), KEY idx_b (b_steamid)) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_replays (trick_id INT UNSIGNED NOT NULL PRIMARY KEY, map VARCHAR(64) NOT NULL DEFAULT '', time_ms INT UNSIGNED NOT NULL DEFAULT 0, name VARCHAR(64) NOT NULL DEFAULT '', saved_at INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
@@ -1726,6 +1904,8 @@ db_init()
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_live_players (steamid TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL DEFAULT '', spot TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL DEFAULT 0)");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_maps (name TEXT NOT NULL PRIMARY KEY, triggers INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL DEFAULT 0)");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_commands (id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, arg TEXT NOT NULL DEFAULT '', admin TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending', result TEXT NOT NULL DEFAULT '', done_at INTEGER NOT NULL DEFAULT 0)");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_hats (steamid TEXT NOT NULL, color TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', added_by TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (steamid, color))");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_hat_worn (steamid TEXT NOT NULL PRIMARY KEY, color TEXT NOT NULL DEFAULT '')");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_admins (steamid TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL DEFAULT '', role INTEGER NOT NULL DEFAULT 1, added_by TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL DEFAULT 0)");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_duels (id INTEGER PRIMARY KEY AUTOINCREMENT, map TEXT NOT NULL DEFAULT '', mode INTEGER NOT NULL DEFAULT 1, a_steamid TEXT NOT NULL DEFAULT '', a_name TEXT NOT NULL DEFAULT '', b_steamid TEXT NOT NULL DEFAULT '', b_name TEXT NOT NULL DEFAULT '', winner INTEGER NOT NULL DEFAULT -1, time_ms INTEGER NOT NULL DEFAULT 0, tricks TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', played_at INTEGER NOT NULL DEFAULT 0)");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_replays (trick_id INTEGER NOT NULL PRIMARY KEY, map TEXT NOT NULL DEFAULT '', time_ms INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL DEFAULT '', saved_at INTEGER NOT NULL DEFAULT 0)");
@@ -2022,6 +2202,9 @@ public client_putinserver(id)
 
 public client_disconnected(id)
 {
+	hat_remove(id);
+	g_hatOwned[id] = 0;
+	g_hatWear[id] = -1;
 	if (g_saveTrick[id] >= 0)
 		save_replay(id);         // don't lose a #1 run if they leave right away
 	remove_task(TASK_REPSAVE + id);
@@ -2100,6 +2283,7 @@ public task_LoadPB(taskid)
 	data[1] = get_user_userid(id);
 	formatex(query, charsmax(query), "SELECT trick_id, MIN(time_ms) FROM tj_times WHERE steamid='%s' AND map IN (%s) GROUP BY trick_id", g_steam[id], g_mapList);
 	SQL_ThreadQuery(g_tuple, "sql_LoadPB", query, data, sizeof(data));
+	hat_load(id);
 }
 
 public sql_LoadPB(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
@@ -2143,9 +2327,17 @@ public fw_Spawn_Post(id)
 	g_noclip[id] = false;
 	set_user_noclip(id, 0);
 	set_task(0.1, "task_Equip", TASK_EQUIP + id);
+	if (g_hatWear[id] >= 0)
+		hat_apply(id);
 	if (g_hub && g_pZone[id] >= 0)
 		set_task(0.15, "task_ZoneSpawn", TASK_ZSPAWN + id);
 	return HAM_IGNORED;
+}
+
+public fw_Killed_Post(victim, attacker, shouldgib)
+{
+	if (victim >= 1 && victim <= 32)
+		hat_remove(victim);
 }
 
 public task_ZoneSpawn(taskid)
@@ -2373,6 +2565,8 @@ public cmd_Say(id)
 		show_guns(id);
 	else if (equali(cmd, "duel") || equali(cmd, "1v1") || equali(cmd, "challenge"))
 		duel_menu(id);
+	else if (equali(cmd, "hat") || equali(cmd, "hats") || equali(cmd, "partyhat"))
+		show_hats(id);
 	else if (equali(cmd, "hub") || equali(cmd, "lobby"))
 		go_hub(id);
 	else if (equali(cmd, "maps") || equali(cmd, "world") || equali(cmd, "zones"))
@@ -5164,6 +5358,7 @@ public cmd_Back(id) { go_back(id); return PLUGIN_HANDLED; }
 
 go_spec(id)
 {
+	hat_remove(id);
 	if (g_inDuel[id] >= 0)
 	{
 		client_print_color(id, print_team_default, "^4[TJ]^1 You are in a duel - ^4/duel^1 to forfeit first.");

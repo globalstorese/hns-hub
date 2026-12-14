@@ -103,6 +103,8 @@ async function route(request, env, db) {
     if (method === 'GET' && c === 'commands' && d) return adm.tjCommandStatus(db, user, d);
     if (method === 'POST' && c === 'admins' && !d) return adm.tjAdminAdd(db, user, await readBody(request));
     if (method === 'DELETE' && c === 'admins' && d) return adm.tjAdminRemove(db, user, d);
+    if (method === 'POST' && c === 'hats' && !d) return adm.tjHatAdd(db, user, await readBody(request));
+    if (method === 'DELETE' && c === 'hats' && d && e) return adm.tjHatRemove(db, user, d, e);
     if (method === 'GET' && c === 'tricks' && d && !e) return adm.tjTrick(db, user, d);
     if (method === 'DELETE' && c === 'tricks' && d && !e) return adm.tjTrickDelete(db, user, d);
     if (method === 'DELETE' && c === 'tricks' && d && e === 'replay' && !f) return adm.tjReplayDelete(db, user, d);

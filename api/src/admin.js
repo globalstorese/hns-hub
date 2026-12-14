@@ -249,6 +249,7 @@ export async function tjOverview(db, user) {
      ORDER BY (COALESCE(t.n, 0) > 0) DESC, m.triggers DESC, m.name`
   );
   const [admins] = await db.query('SELECT steamid, name, role, added_by, created FROM tj_admins ORDER BY role DESC, name');
+  const [hats] = await db.query('SELECT steamid, color, name, reason, added_by, created FROM tj_hats ORDER BY created DESC');
   const [tricks] = await db.query(
     `SELECT t.id, t.map, t.name, t.tier, t.route_names, t.creator_name, t.created_at,
             COALESCE(s.runs, 0) AS runs, COALESCE(s.players, 0) AS players, s.best,
@@ -267,7 +268,9 @@ export async function tjOverview(db, user) {
       replay: t.replay_ms ? { timeMs: Number(t.replay_ms), name: t.replay_name } : null
     })),
     maps: maps.map((m) => ({ name: m.name, triggers: Boolean(m.triggers), tricks: Number(m.tricks) })),
-    admins: admins.map((a) => ({ steamid: a.steamid, name: a.name, role: a.role === 2 ? 'admin' : 'tadmin', addedBy: a.added_by, created: a.created }))
+    admins: admins.map((a) => ({ steamid: a.steamid, name: a.name, role: a.role === 2 ? 'admin' : 'tadmin', addedBy: a.added_by, created: a.created })),
+    hats: hats.map((h) => ({ steamid: h.steamid, color: h.color, name: h.name, reason: h.reason, addedBy: h.added_by, created: h.created })),
+    hatColors: HAT_COLORS
   };
 }
 
@@ -291,6 +294,34 @@ export async function tjAdminRemove(db, user, steamid) {
   const [[a]] = await db.query('SELECT name FROM tj_admins WHERE steamid = ?', [steam]);
   await db.query('DELETE FROM tj_admins WHERE steamid = ?', [steam]);
   await log(db, user, 'tj_admin-remove', steam, a ? a.name : '', '');
+  return { ok: true };
+}
+
+// Party hats: one row per colour a player may wear; 'all' = every colour.
+export const HAT_COLORS = ['red', 'yellow', 'green', 'blue', 'purple', 'white', 'black', 'rainbow', 'gold'];
+
+export async function tjHatAdd(db, user, body) {
+  need(user, 'admins');
+  const steam = requireSteam(body.steamid);
+  const color = String(body.color || '').toLowerCase();
+  if (color !== 'all' && !HAT_COLORS.includes(color)) throw new HttpError(400, 'Pick a hat colour.');
+  const name = cleanText(body.name, 64) || (await onlineName(db, steam));
+  const reason = cleanText(body.reason, 160);
+  await db.query(
+    'INSERT INTO tj_hats (steamid, color, name, reason, added_by, created) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE name = VALUES(name), reason = VALUES(reason)',
+    [steam, color, name, reason, user.username, now()]
+  );
+  await log(db, user, 'tj_hat-add', steam, name, color);
+  return { ok: true };
+}
+
+export async function tjHatRemove(db, user, steamid, color) {
+  need(user, 'admins');
+  const steam = requireSteam(decodeURIComponent(String(steamid)));
+  const c = String(decodeURIComponent(color || '')).toLowerCase();
+  const [[h]] = await db.query('SELECT name FROM tj_hats WHERE steamid = ? AND color = ?', [steam, c]);
+  await db.query('DELETE FROM tj_hats WHERE steamid = ? AND color = ?', [steam, c]);
+  await log(db, user, 'tj_hat-remove', steam, h ? h.name : '', c);
   return { ok: true };
 }
 

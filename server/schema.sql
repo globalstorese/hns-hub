@@ -485,4 +485,21 @@ CREATE TABLE IF NOT EXISTS kt_qmatch_chat (
   channel   TINYINT      NOT NULL DEFAULT 0,
   text      VARCHAR(200) NOT NULL DEFAULT '',
   KEY idx_match (match_id, id)
-) DEFAULT CHARSET=utf8mb4
+) DEFAULT CHARSET=utf8mb4;
+
+-- Trick Jump party hats: given out from the client admin. color 'all' = every colour (the owner).
+CREATE TABLE IF NOT EXISTS tj_hats (
+  steamid   VARCHAR(32)  NOT NULL,
+  color     VARCHAR(16)  NOT NULL,
+  name      VARCHAR(64)  NOT NULL DEFAULT '',
+  reason    VARCHAR(160) NOT NULL DEFAULT '',
+  added_by  VARCHAR(64)  NOT NULL DEFAULT '',
+  created   INT UNSIGNED NOT NULL DEFAULT 0,
+  PRIMARY KEY (steamid, color)
+) DEFAULT CHARSET=utf8mb4;
+
+-- which hat a player has on (written by the plugin when they pick one with /hat)
+CREATE TABLE IF NOT EXISTS tj_hat_worn (
+  steamid   VARCHAR(32)  NOT NULL PRIMARY KEY,
+  color     VARCHAR(16)  NOT NULL DEFAULT ''
+) DEFAULT CHARSET=utf8mb4;

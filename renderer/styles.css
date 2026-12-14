@@ -1018,3 +1018,11 @@ body.web #nav-admin,
 body.web #admin-link,
 body.web #update-card,
 body.web .nav[data-nav="settings"] { display: none !important; }
+
+/* party hats (admin) */
+.arow-hats { grid-template-columns: minmax(160px, 1fr) minmax(200px, 2fr) minmax(120px, 1.2fr); }
+.hat-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.hat-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 4px 0 8px; border-radius: 99px; background: #1b1f26; border: 1px solid #2a303a; font-size: 12.5px; font-weight: 600; text-transform: capitalize; }
+.hat-dot { width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); }
+.hat-x { border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1; padding: 0 4px; cursor: pointer; border-radius: 50%; }
+.hat-x:hover { color: #ff8a8a; }
