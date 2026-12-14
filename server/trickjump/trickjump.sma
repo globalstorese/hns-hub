@@ -40,7 +40,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "3.3"
+#define VERSION "3.4"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -2184,8 +2184,12 @@ save_cp(id)
 // Back to the checkpoint exactly as it was saved, standing still.
 go_cp(id)
 {
-	if (duel_blocks(id, "Checkpoints"))
+	// in a duel: fine while it runs (it starts the trick over), not during the ready check / countdown
+	if (g_inDuel[id] >= 0 && (g_dState[g_inDuel[id]] == DS_READY || g_dState[g_inDuel[id]] == DS_COUNT))
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 Wait for the duel to start.");
 		return;
+	}
 	if (!is_user_alive(id))
 	{
 		client_print_color(id, print_team_default, "^4[TJ]^1 You must be alive.");
@@ -4782,6 +4786,8 @@ public task_Duel(taskid)
 			duel_tp(p, g_dTr[d][0]);
 			set_pev(p, pev_flags, pev(p, pev_flags) & ~FL_FROZEN);
 			clear_history(p);
+			g_cpHave[p] = false;
+			show_duel_in(p);
 			client_print(p, print_center, "GO!");
 			client_cmd(p, "spk buttons/blip2");
 		}
@@ -5065,25 +5071,40 @@ show_duel_in(id)
 		show_duel_ready(id);
 		return;
 	}
-	new menu[256], len;
-	len = formatex(menu, charsmax(menu), "\yYou are in a duel^n^n");
+	new menu[512], len;
+	len = formatex(menu, charsmax(menu), "\yDuel^n\d%s^n^n", g_dState[d] == DS_RUN ? "Going to a checkpoint starts the trick over" : "Waiting for the duel to start");
 	if (g_dState[d] == DS_RUN)
-		len += formatex(menu[len], charsmax(menu) - len, "\r1. \wBack to the trick start \d(/r)^n");
+	{
+		len += formatex(menu[len], charsmax(menu) - len, "\r1. \wSave checkpoint \d(CP)^n");
+		if (g_cpHave[id])
+			len += formatex(menu[len], charsmax(menu) - len, "\r2. \wGo to checkpoint \d(GCP)^n^n");
+		else
+			len += formatex(menu[len], charsmax(menu) - len, "\d2. Go to checkpoint (GCP)^n^n");
+		len += formatex(menu[len], charsmax(menu) - len, "\r3. \wBack to the trick start \d(/r)^n");
+	}
 	else
-		len += formatex(menu[len], charsmax(menu) - len, "\d1. Back to the trick start^n");
-	len += formatex(menu[len], charsmax(menu) - len, "\r2. \w%s^n", g_dState[d] == DS_RUN ? "Forfeit" : "Cancel");
+		len += formatex(menu[len], charsmax(menu) - len, "\d1. Save checkpoint (CP)^n2. Go to checkpoint (GCP)^n^n3. Back to the trick start^n");
+	len += formatex(menu[len], charsmax(menu) - len, "\r4. \w%s^n", g_dState[d] == DS_RUN ? "Forfeit" : "Cancel");
 	len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \wClose");
-	show_menu(id, MENU_KEY_1 | MENU_KEY_2 | MENU_KEY_0, menu, -1, "TJ DuelIn");
+	show_menu(id, MENU_KEY_1 | MENU_KEY_2 | MENU_KEY_3 | MENU_KEY_4 | MENU_KEY_0, menu, -1, "TJ DuelIn");
 }
 
 public mh_DuelIn(id, key)
 {
-	if (g_inDuel[id] < 0)
+	new d = g_inDuel[id];
+	if (d < 0)
 		return PLUGIN_HANDLED;
-	if (key == 0)
-		duel_restart(id);
-	else if (key == 1)
-		duel_leave(id, "gave up");
+	new bool:run = g_dState[d] == DS_RUN;
+	switch (key)
+	{
+		case 0: if (run) save_cp(id);
+		case 1: if (run) go_cp(id);
+		case 2: if (run) duel_restart(id);
+		case 3: { duel_leave(id, "gave up"); return PLUGIN_HANDLED; }
+		default: return PLUGIN_HANDLED;
+	}
+	if (g_inDuel[id] >= 0)
+		show_duel_in(id);       // keep the menu open, like the main menu
 	return PLUGIN_HANDLED;
 }
 
