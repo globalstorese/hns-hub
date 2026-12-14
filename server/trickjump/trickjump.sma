@@ -40,7 +40,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "3.6"
+#define VERSION "3.7"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -224,6 +224,7 @@ new g_hTrg[33][HIST];
 #define NO_TRG        -1            // history entry: stood on ground that has no trigger
 #define NO_TRG_TIME   0.03          // that long on untriggered ground breaks the route (seams flicker shorter)
 new Float:g_noTrgSince[33];
+new bool:g_landChecked[33];      // already checked tricks for standing on the current floor trigger
 new Float:g_hEnter[33][HIST];
 new Float:g_hSeen[33][HIST];
 new g_hHead[33];
@@ -1583,12 +1584,21 @@ public fw_PostThink(id)
 		return FMRES_IGNORED;
 	}
 	g_noTrgSince[id] = 0.0;
+	new bool:onGround = bool:(pev(id, pev_flags) & FL_ONGROUND);
 	new last = (g_hHead[id] + HIST - 1) % HIST;
 	if (g_hCount[id] > 0 && g_hTrg[id][last] == t)
 	{
 		g_hSeen[id][last] = now;
+		// touched a floor trigger in the air first (skimmed its edge): it only finishes a trick
+		// once the player actually stands on it
+		if (!g_landChecked[id] && onGround && g_trgKind[t] == KIND_FLOOR)
+		{
+			g_landChecked[id] = true;
+			check_tricks(id, t, now);
+		}
 		return FMRES_IGNORED;
 	}
+	g_landChecked[id] = onGround;
 
 	// entered a new trigger
 	new h = g_hHead[id];
@@ -1617,6 +1627,9 @@ check_tricks(id, t, Float:now)
 			continue;
 		new len = g_trickLen[i];
 		if (g_trickRoute[i][len - 1] != t || len > g_hCount[id])
+			continue;
+		// the landing spot of a trick counts only when standing on it, not when skimming its edge
+		if (g_trgKind[t] == KIND_FLOOR && !(pev(id, pev_flags) & FL_ONGROUND))
 			continue;
 
 		new bool:ok = true;
