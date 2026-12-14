@@ -40,7 +40,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "4.1"
+#define VERSION "4.2"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -251,6 +251,13 @@ new g_steam[33][35];
 new const g_hatName[][] = { "red", "yellow", "green", "blue", "purple", "white", "black", "rainbow", "gold" };
 new bool:g_hatReady, g_hatOwned[33], g_hatWear[33] = { -1, ... }, g_hatEnt[33];
 new g_cvHatOwner;
+// Capes: same idea, worn on the back. Skin = colour * 3 + emblem.
+#define CAPE_MODEL    "models/kaytos_cape.mdl"
+#define CAPE_ALL      (1 << 9) - 1
+new const g_capeColor[][] = { "blue", "red", "green" };
+new const g_capeEmb[][] = { "knife", "nade", "jumper" };
+new const g_capeEmbTitle[][] = { "Knife", "Grenade", "Jumper" };
+new bool:g_capeReady, g_capeOwned[33], g_capeWear[33] = { -1, ... }, g_capeEnt[33];
 new bool:g_third[33];            // third person camera (/3rd)
 new g_camEnt[33];
 #define CAM_MODEL     "models/w_usp.mdl"   // any model the game always has; the camera itself is invisible
@@ -308,6 +315,11 @@ public plugin_precache()
 	g_beam = precache_model("sprites/laserbeam.spr");
 	// only when the model is installed, so a missing file can't stop the server
 	precache_model(CAM_MODEL);
+	if (file_exists(CAPE_MODEL))
+	{
+		precache_model(CAPE_MODEL);
+		g_capeReady = true;
+	}
 	if (file_exists(HAT_MODEL))
 	{
 		precache_model(HAT_MODEL);
@@ -1068,14 +1080,19 @@ hat_load(id)
 	g_hatWear[id] = -1;
 	new owner[35];
 	get_pcvar_string(g_cvHatOwner, owner, charsmax(owner));
+	g_capeOwned[id] = 0;
+	g_capeWear[id] = -1;
 	if (owner[0] && equal(owner, g_steam[id]))
+	{
 		g_hatOwned[id] = HAT_ALL;
+		g_capeOwned[id] = CAPE_ALL;
+	}
 	if (g_tuple == Empty_Handle)
 		return;
 	new q[400], data[2];
 	data[0] = id;
 	data[1] = get_user_userid(id);
-	formatex(q, charsmax(q), "SELECT color, 0 FROM tj_hats WHERE steamid='%s' UNION ALL SELECT color, 1 FROM tj_hat_worn WHERE steamid='%s'", g_steam[id], g_steam[id]);
+	formatex(q, charsmax(q), "SELECT color, 0 FROM tj_hats WHERE steamid='%s' UNION ALL SELECT color, 1 FROM tj_hat_worn WHERE steamid='%s' UNION ALL SELECT cape, 2 FROM tj_cape_worn WHERE steamid='%s'", g_steam[id], g_steam[id], g_steam[id]);
 	SQL_ThreadQuery(g_tuple, "sql_LoadHats", q, data, sizeof(data));
 }
 
@@ -1089,14 +1106,26 @@ public sql_LoadHats(failstate, Handle:query, error[], errnum, data[], size, Floa
 	}
 	if (!is_user_connected(id) || get_user_userid(id) != data[1])
 		return;
-	new color[16], worn = -1;
+	new color[32], worn = -1, capeWorn = -1;
 	while (SQL_MoreResults(query))
 	{
 		SQL_ReadResult(query, 0, color, charsmax(color));
-		if (SQL_ReadResult(query, 1))
+		new kind = SQL_ReadResult(query, 1);
+		if (kind == 1)
 			worn = hat_index(color);
+		else if (kind == 2)
+			capeWorn = cape_index(color);
 		else if (equali(color, "all"))
+		{
 			g_hatOwned[id] = HAT_ALL;
+			g_capeOwned[id] = CAPE_ALL;
+		}
+		else if (equali(color, "cape-", 5))
+		{
+			new c = cape_index(color);
+			if (c >= 0)
+				g_capeOwned[id] |= (1 << c);
+		}
 		else
 		{
 			new c = hat_index(color);
@@ -1105,12 +1134,134 @@ public sql_LoadHats(failstate, Handle:query, error[], errnum, data[], size, Floa
 		}
 		SQL_NextRow(query);
 	}
+	if (capeWorn >= 0 && (g_capeOwned[id] & (1 << capeWorn)))
+	{
+		g_capeWear[id] = capeWorn;
+		if (is_user_alive(id))
+			cape_apply(id);
+	}
 	if (worn >= 0 && (g_hatOwned[id] & (1 << worn)))
 	{
 		g_hatWear[id] = worn;
 		if (is_user_alive(id))
 			hat_apply(id);
 	}
+}
+
+// "cape-blue-knife" -> 0..8
+cape_index(const name[])
+{
+	for (new c = 0; c < sizeof(g_capeColor); c++)
+		for (new e = 0; e < sizeof(g_capeEmb); e++)
+		{
+			new n[32];
+			formatex(n, charsmax(n), "cape-%s-%s", g_capeColor[c], g_capeEmb[e]);
+			if (equali(n, name))
+				return c * 3 + e;
+		}
+	return -1;
+}
+
+cape_remove(id)
+{
+	if (g_capeEnt[id] && pev_valid(g_capeEnt[id]))
+		engfunc(EngFunc_RemoveEntity, g_capeEnt[id]);
+	g_capeEnt[id] = 0;
+}
+
+cape_apply(id)
+{
+	if (!g_capeReady || g_capeWear[id] < 0 || !is_user_alive(id))
+	{
+		cape_remove(id);
+		return;
+	}
+	new ent = g_capeEnt[id];
+	if (!ent || !pev_valid(ent))
+	{
+		ent = engfunc(EngFunc_CreateNamedEntity, engfunc(EngFunc_AllocString, "info_target"));
+		if (!pev_valid(ent))
+			return;
+		set_pev(ent, pev_classname, "tj_cape");
+		engfunc(EngFunc_SetModel, ent, CAPE_MODEL);
+		set_pev(ent, pev_movetype, MOVETYPE_FOLLOW);
+		set_pev(ent, pev_solid, SOLID_NOT);
+		set_pev(ent, pev_owner, id);
+		g_capeEnt[id] = ent;
+	}
+	set_pev(ent, pev_aiment, id);
+	set_pev(ent, pev_skin, g_capeWear[id]);
+	set_pev(ent, pev_effects, pev(ent, pev_effects) & ~EF_NODRAW);
+}
+
+cape_title(c, out[], len)
+{
+	new col[16];
+	copy(col, charsmax(col), g_capeColor[c / 3]);
+	col[0] = toupper(col[0]);
+	formatex(out, len, "%s cape - %s", col, g_capeEmbTitle[c % 3]);
+}
+
+show_capes(id)
+{
+	if (!g_capeOwned[id])
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 Capes are given out for doing something sick on this server.");
+		return;
+	}
+	if (!g_capeReady)
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 You have a cape, but the cape model isn't installed on the server yet.");
+		return;
+	}
+	new m = menu_create("\yCape^n\dPick one", "mh_Capes");
+	new item[64], title[48], info[4];
+	for (new c = 0; c < 9; c++)
+	{
+		if (!(g_capeOwned[id] & (1 << c)))
+			continue;
+		cape_title(c, title, charsmax(title));
+		formatex(item, charsmax(item), "%s%s", title, g_capeWear[id] == c ? " \y(wearing)" : "");
+		num_to_str(c, info, charsmax(info));
+		menu_additem(m, item, info);
+	}
+	menu_additem(m, g_capeWear[id] >= 0 ? "Take it off" : "\dTake it off", "-1");
+	menu_display(id, m, 0);
+}
+
+public mh_Capes(id, menu, item)
+{
+	if (item == MENU_EXIT)
+	{
+		menu_destroy(menu);
+		return PLUGIN_HANDLED;
+	}
+	new info[4], name[64], access, cb;
+	menu_item_getinfo(menu, item, access, info, charsmax(info), name, charsmax(name), cb);
+	menu_destroy(menu);
+	new c = str_to_num(info);
+	if (c >= 0 && !(g_capeOwned[id] & (1 << c)))
+		return PLUGIN_HANDLED;
+	g_capeWear[id] = c;
+	cape_apply(id);
+	if (g_tuple != Empty_Handle && g_steam[id][0])
+	{
+		new q[200], key[32];
+		if (c >= 0)
+			formatex(key, charsmax(key), "cape-%s-%s", g_capeColor[c / 3], g_capeEmb[c % 3]);
+		formatex(q, charsmax(q), "REPLACE INTO tj_cape_worn (steamid, cape) VALUES ('%s', '%s')", g_steam[id], key);
+		SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
+	}
+	if (c >= 0)
+	{
+		new title[48];
+		cape_title(c, title, charsmax(title));
+		client_print_color(id, print_team_default, "^4[TJ]^1 You put on the ^4%s^1.", title);
+	}
+	else
+		client_print_color(id, print_team_default, "^4[TJ]^1 Cape off.");
+	show_capes(id);
+	return PLUGIN_HANDLED;
 }
 
 hat_remove(id)
@@ -1972,8 +2123,9 @@ db_init()
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_live_players (steamid VARCHAR(32) NOT NULL PRIMARY KEY, name VARCHAR(64) NOT NULL DEFAULT '', spot VARCHAR(32) NOT NULL DEFAULT '', updated INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_maps (name VARCHAR(64) NOT NULL PRIMARY KEY, triggers TINYINT NOT NULL DEFAULT 0, updated INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_commands (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, action VARCHAR(16) NOT NULL, arg VARCHAR(128) NOT NULL DEFAULT '', admin VARCHAR(64) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0, status VARCHAR(12) NOT NULL DEFAULT 'pending', result VARCHAR(255) NOT NULL DEFAULT '', done_at INT UNSIGNED NOT NULL DEFAULT 0, KEY idx_status (status)) DEFAULT CHARSET=utf8mb4");
-		sql_exec("CREATE TABLE IF NOT EXISTS tj_hats (steamid VARCHAR(32) NOT NULL, color VARCHAR(16) NOT NULL, name VARCHAR(64) NOT NULL DEFAULT '', reason VARCHAR(160) NOT NULL DEFAULT '', added_by VARCHAR(64) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (steamid, color)) DEFAULT CHARSET=utf8mb4");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_hats (steamid VARCHAR(32) NOT NULL, color VARCHAR(24) NOT NULL, name VARCHAR(64) NOT NULL DEFAULT '', reason VARCHAR(160) NOT NULL DEFAULT '', added_by VARCHAR(64) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (steamid, color)) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_hat_worn (steamid VARCHAR(32) NOT NULL PRIMARY KEY, color VARCHAR(16) NOT NULL DEFAULT '') DEFAULT CHARSET=utf8mb4");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_cape_worn (steamid VARCHAR(32) NOT NULL PRIMARY KEY, cape VARCHAR(24) NOT NULL DEFAULT '') DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_admins (steamid VARCHAR(32) NOT NULL PRIMARY KEY, name VARCHAR(64) NOT NULL DEFAULT '', role TINYINT NOT NULL DEFAULT 1, added_by VARCHAR(64) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_duels (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, map VARCHAR(64) NOT NULL DEFAULT '', mode TINYINT NOT NULL DEFAULT 1, a_steamid VARCHAR(32) NOT NULL DEFAULT '', a_name VARCHAR(64) NOT NULL DEFAULT '', b_steamid VARCHAR(32) NOT NULL DEFAULT '', b_name VARCHAR(64) NOT NULL DEFAULT '', winner TINYINT NOT NULL DEFAULT -1, time_ms INT UNSIGNED NOT NULL DEFAULT 0, tricks VARCHAR(255) NOT NULL DEFAULT '', reason VARCHAR(32) NOT NULL DEFAULT '', played_at INT UNSIGNED NOT NULL DEFAULT 0, KEY idx_a (a_steamid), KEY idx_b (b_steamid)) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_replays (trick_id INT UNSIGNED NOT NULL PRIMARY KEY, map VARCHAR(64) NOT NULL DEFAULT '', time_ms INT UNSIGNED NOT NULL DEFAULT 0, name VARCHAR(64) NOT NULL DEFAULT '', saved_at INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
@@ -1992,6 +2144,7 @@ db_init()
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_commands (id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, arg TEXT NOT NULL DEFAULT '', admin TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending', result TEXT NOT NULL DEFAULT '', done_at INTEGER NOT NULL DEFAULT 0)");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_hats (steamid TEXT NOT NULL, color TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', added_by TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (steamid, color))");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_hat_worn (steamid TEXT NOT NULL PRIMARY KEY, color TEXT NOT NULL DEFAULT '')");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_cape_worn (steamid TEXT NOT NULL PRIMARY KEY, cape TEXT NOT NULL DEFAULT '')");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_admins (steamid TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL DEFAULT '', role INTEGER NOT NULL DEFAULT 1, added_by TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL DEFAULT 0)");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_duels (id INTEGER PRIMARY KEY AUTOINCREMENT, map TEXT NOT NULL DEFAULT '', mode INTEGER NOT NULL DEFAULT 1, a_steamid TEXT NOT NULL DEFAULT '', a_name TEXT NOT NULL DEFAULT '', b_steamid TEXT NOT NULL DEFAULT '', b_name TEXT NOT NULL DEFAULT '', winner INTEGER NOT NULL DEFAULT -1, time_ms INTEGER NOT NULL DEFAULT 0, tricks TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', played_at INTEGER NOT NULL DEFAULT 0)");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_replays (trick_id INTEGER NOT NULL PRIMARY KEY, map TEXT NOT NULL DEFAULT '', time_ms INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL DEFAULT '', saved_at INTEGER NOT NULL DEFAULT 0)");
@@ -2289,6 +2442,9 @@ public client_putinserver(id)
 public client_disconnected(id)
 {
 	hat_remove(id);
+	cape_remove(id);
+	g_capeOwned[id] = 0;
+	g_capeWear[id] = -1;
 	cam_off(id);
 	g_third[id] = false;
 	g_hatOwned[id] = 0;
@@ -2417,6 +2573,8 @@ public fw_Spawn_Post(id)
 	set_task(0.1, "task_Equip", TASK_EQUIP + id);
 	if (g_hatWear[id] >= 0)
 		hat_apply(id);
+	if (g_capeWear[id] >= 0)
+		cape_apply(id);
 	if (g_third[id])
 		cam_on(id);
 	if (g_hub && g_pZone[id] >= 0)
@@ -2429,6 +2587,7 @@ public fw_Killed_Post(victim, attacker, shouldgib)
 	if (victim >= 1 && victim <= 32)
 	{
 		hat_remove(victim);
+		cape_remove(victim);
 		cam_off(victim);
 	}
 }
@@ -2660,6 +2819,8 @@ public cmd_Say(id)
 		duel_menu(id);
 	else if (equali(cmd, "3rd") || equali(cmd, "thirdperson") || equali(cmd, "3rdperson") || equali(cmd, "cam"))
 		toggle_third(id);
+	else if (equali(cmd, "cape") || equali(cmd, "capes"))
+		show_capes(id);
 	else if (equali(cmd, "hat") || equali(cmd, "hats") || equali(cmd, "partyhat"))
 		show_hats(id);
 	else if (equali(cmd, "hub") || equali(cmd, "lobby"))
@@ -5455,6 +5616,7 @@ public cmd_Back(id) { go_back(id); return PLUGIN_HANDLED; }
 go_spec(id)
 {
 	hat_remove(id);
+	cape_remove(id);
 	if (g_third[id])
 		cam_off(id);
 	if (g_inDuel[id] >= 0)

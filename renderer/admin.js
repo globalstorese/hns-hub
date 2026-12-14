@@ -401,7 +401,7 @@ async function tabTj(body) {
   mapNames.sort((a, b) => (live && a === live.map ? -1 : live && b === live.map ? 1 : tricksOn(b).length - tricksOn(a).length || a.localeCompare(b)));
   if (!mapNames.includes(tjAdm.map)) tjAdm.map = mapNames.find((m) => tricksOn(m).length) || mapNames[0] || '';
 
-  const views = [['tricks', 'Tricks by map', (d.tricks || []).length], ['server', 'Server & map', live ? `${live.players}/${live.maxPlayers}` : ''], ['admins', 'Admins', d.admins.length], ['hats', 'Party hats', (d.hats || []).length]];
+  const views = [['tricks', 'Tricks by map', (d.tricks || []).length], ['server', 'Server & map', live ? `${live.players}/${live.maxPlayers}` : ''], ['admins', 'Admins', d.admins.length], ['hats', 'Hats & capes', (d.hats || []).length]];
 
   const trickRow = (t) => `
     <div class="row arow arow-tjtrick2" data-tjtrick-row="${esc(t.id)}" data-find="${esc((t.name + ' ' + t.route).toLowerCase())}" style="--tc:${tjColor(t.tier)}">
@@ -501,16 +501,31 @@ async function tabTj(body) {
   };
 
   const HAT_HEX = { red: '#e8483f', yellow: '#f5d040', green: '#4ccf62', blue: '#3f7fe8', purple: '#9b5de5', white: '#f2f2f2', black: '#2b2b30', rainbow: 'linear-gradient(90deg,#e8483f,#f5d040,#4ccf62,#3f7fe8,#9b5de5)', gold: 'linear-gradient(135deg,#f9e27d,#c9952c)', all: 'conic-gradient(#e8483f,#f5d040,#4ccf62,#3f7fe8,#9b5de5,#e8483f)' };
-  const hatDot = (c) => `<span class="hat-dot" style="background:${HAT_HEX[c] || '#888'}" title="${esc(c)}"></span>`;
+  const CAPE_HEX = { blue: '#245cd6', red: '#ce2626', green: '#28a040' };
+  const CAPE_EMB = { knife: 'Knife', nade: 'Grenade', jumper: 'Jumper' };
+  const itemName = (c) => {
+    if (c === 'all') return 'Everything';
+    const m = /^cape-(\w+)-(\w+)$/.exec(c);
+    if (m) return `${m[1][0].toUpperCase() + m[1].slice(1)} cape · ${CAPE_EMB[m[2]] || m[2]}`;
+    return `${c[0].toUpperCase() + c.slice(1)} hat`;
+  };
+  const hatDot = (c) => {
+    const m = /^cape-(\w+)-/.exec(c);
+    if (m) return `<span class="hat-dot cape" style="background:#f7f7f4;border:3px solid ${CAPE_HEX[m[1]] || '#888'}" title="${esc(itemName(c))}"></span>`;
+    return `<span class="hat-dot" style="background:${HAT_HEX[c] || '#888'}" title="${esc(itemName(c))}"></span>`;
+  };
   const viewHats = () => {
     const colors = d.hatColors || ['red', 'yellow', 'green', 'blue', 'purple', 'white', 'black', 'rainbow', 'gold'];
     const form = perm('admins') ? `
       <form class="card form inline" id="tjhat-form" autocomplete="off">
         <div class="field grow"><label for="tjhat-steam">SteamID or Steam profile link</label><input id="tjhat-steam" name="steamid" required placeholder="STEAM_0:1:12345678" spellcheck="false"></div>
         <div class="field"><label for="tjhat-name">Name</label><input id="tjhat-name" name="name" maxlength="64"></div>
-        <div class="field"><label for="tjhat-color">Colour</label><select id="tjhat-color" name="color">${colors.map((c) => `<option value="${c}">${c[0].toUpperCase() + c.slice(1)}</option>`).join('')}<option value="all">Every colour</option></select></div>
+        <div class="field"><label for="tjhat-color">Item</label><select id="tjhat-color" name="color">
+          <optgroup label="Party hats">${colors.map((c) => `<option value="${c}">${itemName(c)}</option>`).join('')}</optgroup>
+          <optgroup label="Capes">${(d.capes || []).map((c) => `<option value="${c}">${itemName(c)}</option>`).join('')}</optgroup>
+          <option value="all">Everything (all hats and capes)</option></select></div>
         <div class="field grow"><label for="tjhat-reason">For what</label><input id="tjhat-reason" name="reason" maxlength="160" placeholder="Landed impossi first try"></div>
-        <button class="btn primary" type="submit">Give hat</button>
+        <button class="btn primary" type="submit">Give</button>
       </form>` : '';
     // group rows by player
     const by = new Map();
@@ -518,12 +533,12 @@ async function tabTj(body) {
     const rows = [...by.entries()].map(([steam, list]) => `
       <div class="row arow arow-hats">
         <span class="who-sm"><a class="ellipsis" href="#/player/${encodeURIComponent(steam)}" style="font-weight:600">${esc(list[0].name || steam)}</a><span class="steam">${esc(steam)}</span></span>
-        <span class="hat-list">${list.map((h) => `<span class="hat-chip">${hatDot(h.color)}${esc(h.color === 'all' ? 'every colour' : h.color)}${perm('admins') ? `<button type="button" class="hat-x" title="Take this hat back" data-hatrm="${esc(steam)}" data-color="${esc(h.color)}" data-name="${esc(list[0].name || steam)}">×</button>` : ''}</span>`).join('')}</span>
+        <span class="hat-list">${list.map((h) => `<span class="hat-chip">${hatDot(h.color)}${esc(itemName(h.color))}${perm('admins') ? `<button type="button" class="hat-x" title="Take this hat back" data-hatrm="${esc(steam)}" data-color="${esc(h.color)}" data-name="${esc(list[0].name || steam)}">×</button>` : ''}</span>`).join('')}</span>
         <span class="muted ellipsis" title="${esc(list.map((h) => h.reason).filter(Boolean).join(' · '))}">${esc(list.map((h) => h.reason).filter(Boolean).join(' · ') || '')}</span>
-      </div>`).join('') || emptyRow('Nobody has a party hat yet. Give one to someone who did something sick.');
+      </div>`).join('') || emptyRow('Nobody has a hat or cape yet. Give one to someone who did something sick.');
     return `${form}
       <section class="card list" aria-label="Party hats">
-        <div class="card-head"><h2>Party hats</h2><span class="small">They pick a colour in game with /hat · applied when they join</span></div>
+        <div class="card-head"><h2>Hats &amp; capes</h2><span class="small">Worn in game with /hat and /cape · applied when they join</span></div>
         ${rows}
       </section>`;
   };
@@ -570,7 +585,7 @@ async function tabTj(body) {
     if (hf) {
       hf.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const res = await act(() => call('POST', '/tj/hats', Object.fromEntries(new FormData(hf).entries())), 'Hat given. They get it next time they join.');
+        const res = await act(() => call('POST', '/tj/hats', Object.fromEntries(new FormData(hf).entries())), 'Given. They get it next time they join.');
         if (res) route();
       });
     }
@@ -601,7 +616,7 @@ async function tabTj(body) {
     const hr = e.target.closest('[data-hatrm]');
     if (hr) {
       const c = hr.dataset.color;
-      const ok = await ask({ title: `Take the ${c === 'all' ? 'every-colour' : c} hat from ${hr.dataset.name}?`, text: 'They lose it next time they join.', submit: 'Take it back', danger: true });
+      const ok = await ask({ title: `Take ${itemName(c)} from ${hr.dataset.name}?`, text: 'They lose it next time they join.', submit: 'Take it back', danger: true });
       if (!ok) return;
       const res = await act(() => call('DELETE', '/tj/hats/' + encodeURIComponent(hr.dataset.hatrm) + '/' + encodeURIComponent(c)), 'Taken back.');
       if (res) route();
