@@ -1,6 +1,7 @@
 // Admin page: login, owner setup and every admin action.
 // Each action checks the logged-in user's role, and is written to history.
 import { HttpError, now, getSetting, setSetting, ensureSetting } from './db.js';
+import { cancelActive as queueCancel, activeSummary as queueActive } from './queue.js';
 import {
   hashPassword, checkPassword, validPassword, validUsername,
   makeToken, readToken, can, sameText, ROLE_PERMS
@@ -172,6 +173,7 @@ export async function overview(db, user) {
     onlineWhitelisted = new Set(rows.map((r) => r.steamid));
   }
   return {
+    queueMix: await queueActive(db),
     me: publicUser(user),
     live: live && { ...live, online: live.online.map((p) => ({ ...p, whitelisted: onlineWhitelisted.has(p.id) })) },
     maps
@@ -462,6 +464,14 @@ export async function adminRemove(db, user, steamid) {
   await command(db, user, 'reload', steam);
   await log(db, user, 'admin-remove', steam, a ? a.name : '', '');
   return { ok: true };
+}
+
+// Stop the running queue mix (the server opens up again for everyone).
+export async function cancelQueueMix(db, user) {
+  need(user, 'kick');
+  const res = await queueCancel(db, 'Canceled by ' + user.username);
+  await log(db, user, 'qmatch', '', '', 'Canceled queue mix #' + res.id);
+  return res;
 }
 
 export async function settings(db, user) {

@@ -5,6 +5,8 @@ import * as pub from './public.js';
 import * as adm from './admin.js';
 import { processPending } from './ratings.js';
 import * as tj from './tj.js';
+import * as player from './player.js';
+import * as queue from './queue.js';
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -54,6 +56,23 @@ async function route(request, env, db) {
   if (method === 'GET' && a === 'tj' && b === 'tricks' && c) return tj.trick(db, decodeURIComponent(c));
   if (method === 'GET' && a === 'tj' && b === 'ranked' && !c) return tj.ranked(db);
 
+  // Steam sign-in for players (the client opens /auth/steam/start in a window)
+  if (method === 'GET' && a === 'auth' && b === 'steam' && c === 'start') return player.steamStart(request);
+  if (method === 'GET' && a === 'auth' && b === 'steam' && c === 'return') return player.steamReturn(db, env, request);
+  if (method === 'GET' && a === 'auth' && b === 'steam' && c === 'done') return player.steamDone();
+
+  // Signed-in players: queue and queue mixes
+  if (a === 'me' || a === 'queue' || a === 'qmatch') {
+    const me = await player.authPlayer(db, env, request);
+    if (method === 'GET' && a === 'me' && !b) return { account: player.publicAccount(me) };
+    if (method === 'GET' && a === 'queue' && !b) return queue.state(db, env, me);
+    if (method === 'POST' && a === 'queue' && b === 'join') return queue.join(db, env, me);
+    if (method === 'POST' && a === 'queue' && b === 'leave') return queue.leave(db, me);
+    if (method === 'POST' && a === 'qmatch' && b && c === 'pick') return queue.pick(db, env, me, b, await readBody(request));
+    if (method === 'POST' && a === 'qmatch' && b && c === 'ban') return queue.ban(db, env, me, b, await readBody(request));
+    throw new HttpError(404, 'Not found.');
+  }
+
   // Setup + login
   if (a === 'setup' && method === 'GET') return adm.setupStatus(db, env);
   if (a === 'setup' && method === 'POST') return adm.setupOwner(db, env, await readBody(request));
@@ -75,6 +94,7 @@ async function route(request, env, db) {
   if (method === 'GET' && b === 'settings') return adm.settings(db, user);
   if (method === 'POST' && b === 'settings') return adm.saveSettings(db, user, await readBody(request));
   if (method === 'POST' && b === 'ratings' && c === 'reset') return adm.resetRanked(db, user);
+  if (method === 'POST' && b === 'qmatch' && c === 'cancel') return adm.cancelQueueMix(db, user);
   if (b === 'tj') {
     if (method === 'GET' && !c) return adm.tjOverview(db, user);
     if (method === 'POST' && c === 'map' && !d) return adm.tjChangeMap(db, user, await readBody(request));
@@ -112,7 +132,8 @@ export default {
     try {
       db = await connect(env);
       await ensureSchema(db);
-      return json(await route(request, env, db));
+      const out = await route(request, env, db);
+      return out instanceof Response ? out : json(out);
     } catch (err) {
       if (err instanceof HttpError) return json({ error: err.message }, err.status);
       console.error(err);

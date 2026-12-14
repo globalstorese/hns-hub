@@ -295,7 +295,16 @@ async function tabPlayers(body, ov) {
     </section>`;
   }
 
+  const q = ov.queueMix;
+  const QSTATE = { draw: 'drawing captains', picking: 'captains picking', banning: 'map bans', side: 'side coin flip', server: 'waiting on the server', playing: 'being played' };
+  const qCard = q ? `
+    <section class="card form inline" aria-label="Queue mix">
+      <div class="field grow"><label>Queue mix #${esc(q.id)}</label>
+        <span class="hint">${esc(QSTATE[q.state] || q.state)}${q.map ? ' · ' + esc(q.map) : ''}. While it runs, only its 10 players (and admins) can join the server.</span></div>
+      ${perm('kick') ? '<button class="btn danger" type="button" id="qmix-cancel">Cancel queue mix</button>' : ''}
+    </section>` : '';
   body.innerHTML = `
+    ${qCard}
     ${mapCard}
     <section class="card list" aria-label="Players online">
       <div class="card-head"><h2>On the server${live ? ` · ${esc(live.players)} / ${esc(live.maxPlayers)}` : ''}</h2>
@@ -303,6 +312,19 @@ async function tabPlayers(body, ov) {
       ${rows}
     </section>
     ${ownerCard}`;
+  const qBtn = document.getElementById('qmix-cancel');
+  if (qBtn) {
+    qBtn.addEventListener('click', async () => {
+      if (!await ask({ title: 'Cancel queue mix #' + q.id + '?', text: 'The mix stops and the server opens for everyone again. Players are told in the client.', submit: 'Cancel mix', danger: true })) return;
+      try {
+        await call('POST', '/qmatch/cancel');
+        toast('Queue mix canceled.', 'ok');
+        route();
+      } catch (err) {
+        toast(cleanError(err), 'bad');
+      }
+    });
+  }
 
   const addrForm = document.getElementById('addr-form');
   if (addrForm) {

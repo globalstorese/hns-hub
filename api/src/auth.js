@@ -69,7 +69,12 @@ async function hmacKey(secret) {
 }
 
 export async function makeToken(db, env, userId) {
-  const body = b64(enc.encode(JSON.stringify({ uid: userId, exp: now() + TOKEN_HOURS * 3600 })));
+  return signPayload(db, env, { uid: userId, exp: now() + TOKEN_HOURS * 3600 });
+}
+
+// Signs any small payload (admin logins use {uid}, Steam players use {sid, kind: 'p'}).
+export async function signPayload(db, env, payload) {
+  const body = b64(enc.encode(JSON.stringify(payload)));
   const sig = await crypto.subtle.sign('HMAC', await hmacKey(await tokenSecret(db, env)), enc.encode(body));
   return body + '.' + b64(sig);
 }

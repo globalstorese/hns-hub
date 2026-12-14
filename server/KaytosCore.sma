@@ -7,6 +7,9 @@
  *  - Writes the live server state and player list every 10 seconds.
  *  - Logs in-game admin commands (kick, ban, slay, slap, map) to the history.
  *  - Uploads every mix saved by HnsMatchParses (/parses) with all its rounds.
+ *  - Queue mixes from the KAYTOS client: locks the server to the 10 picked players,
+ *    switches to the banned-down map, puts each team on its coin-flip side and starts
+ *    the mix when both captains type /ready.
  *
  * Settings: addons/amxmodx/configs/kaytos.cfg
  * Must be listed in plugins.ini ABOVE admincmd.amxx (so in-game commands can be logged).
@@ -23,7 +26,7 @@
 #include "kaytos_schema.inc"
 
 #define PLUGIN  "KAYTOS Core"
-#define VERSION "1.1"
+#define VERSION "1.2"
 #define AUTHOR  "KAYTOS"
 
 #define TASK_CHECK    71000
@@ -34,11 +37,16 @@
 #define TASK_FLAGS    71104
 #define TASK_RETRY    71105
 #define TASK_LIVEMIX  71106
+#define TASK_QPOLL    71107
+#define TASK_QSTART   71108
+#define TASK_QPLACE   71300   // + player id
+#define TASK_QRESPAWN 71400   // + player id
 
 #define LIVE_EVERY     10.0
 #define LIVEMIX_EVERY  2.0   // live mix view (players, round clock) while a mix runs
 #define POLL_EVERY     3.0
 #define REFRESH_EVERY  60.0
+#define QPOLL_EVERY    3.0    // queue mix check
 #define COMMAND_MAX_AGE 120   // seconds; older panel commands are skipped (except reload)
 
 #define STEAM_LEN 35
@@ -101,6 +109,17 @@ new bool:g_bUpFailed;
 new g_szParsesDir[128];
 new g_szUploadedFile[160];
 
+// Queue mix (from the KAYTOS client). g_iQId = 0: no queue mix, server is open as usual.
+new g_iQId;
+new g_szQMap[64];
+new g_iQTTeam;                  // queue team (1/2) that starts as T
+new g_szQCap[2][STEAM_LEN];     // captains of team 1 and team 2
+new Trie:g_tQTeam;              // SteamID -> queue team 1/2 (only picked players)
+new bool:g_bQLoaded;
+new bool:g_bQReady[2];
+new bool:g_bQStarted;
+new bool:g_bQPolling;
+
 public plugin_init() {
 	register_plugin(PLUGIN, VERSION, AUTHOR);
 
@@ -118,6 +137,16 @@ public plugin_init() {
 	register_concmd("amx_slap", "hookAdminCmd");
 	register_concmd("amx_map", "hookAdminCmd");
 
+	// Queue mix: captains start it, teams are fixed by the picks.
+	register_clcmd("say /ready", "cmdQReady");
+	register_clcmd("say .ready", "cmdQReady");
+	register_clcmd("say_team /ready", "cmdQReady");
+	register_clcmd("say /unready", "cmdQUnready");
+	register_clcmd("say .unready", "cmdQUnready");
+	register_clcmd("say /qmix", "cmdQInfo");
+	register_clcmd("jointeam", "cmdQTeamBlock");
+	register_clcmd("chooseteam", "cmdQTeamBlock");
+
 	register_srvcmd("kt_status", "cmdStatus");
 	register_srvcmd("kt_reload", "cmdReload");
 	register_srvcmd("kt_setupcode", "cmdSetupCode");
@@ -129,6 +158,7 @@ public plugin_init() {
 
 	g_aUploads = ArrayCreate(FILE_LEN);
 	g_tLiveStats = TrieCreate();
+	g_tQTeam = TrieCreate();
 
 	RegisterHookChain(RG_CBasePlayer_Killed, "OnPlayerKilledLive", true);
 
@@ -193,7 +223,9 @@ public taskDbStart() {
 	set_task(LIVEMIX_EVERY, "taskLiveMix", TASK_LIVEMIX, .flags = "b");
 	set_task(POLL_EVERY, "taskPoll", TASK_POLL, .flags = "b");
 	set_task(REFRESH_EVERY, "taskRefresh", TASK_REFRESH, .flags = "b");
+	set_task(QPOLL_EVERY, "taskQPoll", TASK_QPOLL, .flags = "b");
 	set_task(2.0, "taskLive");
+	set_task(1.5, "taskQPoll");
 }
 
 public qhSchema(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime) {
@@ -386,6 +418,17 @@ public taskCheckPlayer(taskid) {
 
 	apply_db_flags(id);
 
+	// Queue mix running: only the picked players (and admins, to watch) may join.
+	if (g_iQId && g_bQLoaded) {
+		if (TrieKeyExists(g_tQTeam, szSteam)) {
+			return;
+		}
+		if (!TrieKeyExists(g_tAdmins, szSteam) && !(get_user_flags(id) & KT_ADMIN_ANY)) {
+			kick_player(id, "A KAYTOS queue mix is being played. Only the picked players can join - queue in the KAYTOS client.");
+			return;
+		}
+	}
+
 	if (get_pcvar_num(g_pWhitelist) && g_bListsLoaded
 		&& !TrieKeyExists(g_tWhite, szSteam)
 		&& !TrieKeyExists(g_tAdmins, szSteam)
@@ -442,6 +485,10 @@ public taskApplyAllFlags() {
 public client_putinserver(id) {
 	g_fDeathAt[id] = 0.0;
 	g_iRoundKills[id] = 0;
+	if (g_iQId && !is_user_bot(id) && !is_user_hltv(id)) {
+		remove_task(TASK_QPLACE + id);
+		set_task(2.0, "taskQPlace", TASK_QPLACE + id);
+	}
 	if (!g_bDb || is_user_bot(id) || is_user_hltv(id)) {
 		return;
 	}
@@ -462,6 +509,8 @@ public client_putinserver(id) {
 
 public client_disconnected(id) {
 	remove_task(TASK_CHECK + id);
+	remove_task(TASK_QPLACE + id);
+	remove_task(TASK_QRESPAWN + id);
 	if (!g_bDb || is_user_bot(id) || is_user_hltv(id)) {
 		return;
 	}
@@ -479,6 +528,10 @@ public hns_match_started() {
 	g_iMixRound = 1;
 	g_bRoundOpen = false;
 	live_mix_start();
+	if (g_iQId && !g_bQStarted) {
+		g_bQStarted = true;
+		q_set_state("playing", "");
+	}
 }
 
 public hns_round_start() {
@@ -515,11 +568,19 @@ public hns_match_finished(iWinTeam) {
 	new Float:a = hns_get_score_a(), Float:b = hns_get_score_b();
 	live_mix_end(a > b ? "Team A won" : b > a ? "Team B won" : "Draw");
 	g_iMixRound = 0;
+	if (g_iQId && g_bQStarted) {
+		q_set_state("done", a > b ? "Team A won" : b > a ? "Team B won" : "Draw");
+		q_clear("The queue mix is over - thanks for playing! The server is open again.");
+	}
 }
 
 public hns_match_canceled() {
 	live_mix_end("Cancelled");
 	g_iMixRound = 0;
+	if (g_iQId && g_bQStarted) {
+		q_set_state("canceled", "The mix was stopped in game");
+		q_clear("The queue mix was stopped. The server is open again.");
+	}
 }
 
 public taskLive() {
@@ -607,6 +668,306 @@ sync_maps() {
 	if (iRows) {
 		SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
 	}
+}
+
+/* ------------------------------------------------------------------ */
+/* Queue mixes from the KAYTOS client                                  */
+/* ------------------------------------------------------------------ */
+
+public taskQPoll() {
+	if (!g_bDb || g_bQPolling) {
+		return;
+	}
+	g_bQPolling = true;
+	SQL_ThreadQuery(g_hTuple, "qhQMatch",
+		"SELECT id, state, map, t_team, cap_a, cap_b FROM kt_qmatch WHERE state IN ('server', 'playing') ORDER BY id DESC LIMIT 1");
+}
+
+public qhQMatch(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime) {
+	g_bQPolling = false;
+	if (failstate != TQUERY_SUCCESS) {
+		log_amx("Could not read the queue mix: %s", error);
+		return;   // keep whatever we have
+	}
+	if (!SQL_NumResults(query)) {
+		if (g_iQId) {
+			q_clear("The queue mix was canceled. The server is open again.");
+		}
+		return;
+	}
+	new iId = SQL_ReadResult(query, 0);
+	new szState[12];
+	SQL_ReadResult(query, 1, szState, charsmax(szState));
+	if (iId == g_iQId) {
+		return;
+	}
+
+	// A new queue mix: load its players.
+	g_iQId = iId;
+	g_bQLoaded = false;
+	g_bQReady[0] = g_bQReady[1] = false;
+	g_bQStarted = false;
+	SQL_ReadResult(query, 2, g_szQMap, charsmax(g_szQMap));
+	g_iQTTeam = SQL_ReadResult(query, 3);
+	SQL_ReadResult(query, 4, g_szQCap[0], charsmax(g_szQCap[]));
+	SQL_ReadResult(query, 5, g_szQCap[1], charsmax(g_szQCap[]));
+
+	new szQ[160], d[1];
+	d[0] = iId;
+	formatex(szQ, charsmax(szQ), "SELECT steamid, team FROM kt_qmatch_players WHERE match_id = %d", iId);
+	SQL_ThreadQuery(g_hTuple, "qhQRoster", szQ, d, sizeof(d));
+}
+
+public qhQRoster(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime) {
+	if (data[0] != g_iQId) {
+		return;
+	}
+	if (failstate != TQUERY_SUCCESS) {
+		log_amx("Could not read the queue mix players: %s", error);
+		g_iQId = 0;   // try again on the next poll
+		return;
+	}
+	TrieClear(g_tQTeam);
+	new szSteam[STEAM_LEN];
+	while (SQL_MoreResults(query)) {
+		SQL_ReadResult(query, 0, szSteam, charsmax(szSteam));
+		TrieSetCell(g_tQTeam, szSteam, SQL_ReadResult(query, 1));
+		SQL_NextRow(query);
+	}
+	g_bQLoaded = true;
+
+	new szMap[64];
+	get_mapname(szMap, charsmax(szMap));
+	if (g_szQMap[0] && !equali(szMap, g_szQMap)) {
+		if (is_map_valid(g_szQMap)) {
+			copy(g_szNextMap, charsmax(g_szNextMap), g_szQMap);
+			chat_all("Queue mix ^3#%d^1 is ready: changing map to ^3%s^1 in 5 seconds.", g_iQId, g_szQMap);
+			remove_task(TASK_MAP);
+			set_task(5.0, "taskChangeMap", TASK_MAP);
+		} else {
+			log_amx("Queue mix #%d: map %s is not on the server.", g_iQId, g_szQMap);
+			chat_all("Queue mix ^3#%d^1: map ^3%s^1 is missing on the server - ask an admin.", g_iQId, g_szQMap);
+		}
+		return;
+	}
+	log_amx("Queue mix #%d loaded on %s.", g_iQId, szMap);
+	q_enforce_all();
+	chat_all("Queue mix ^3#%d^1 on ^3%s^1. Captains: type ^3/ready^1 when everyone is here.", g_iQId, szMap);
+}
+
+// Kick players who were not picked (admins may stay to watch) and put the picked ones on their side.
+q_enforce_all() {
+	new szSteam[STEAM_LEN];
+	for (new id = 1; id <= MaxClients; id++) {
+		if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id)) continue;
+		get_user_authid(id, szSteam, charsmax(szSteam));
+		if (TrieKeyExists(g_tQTeam, szSteam)) {
+			q_place(id);
+		} else if (!TrieKeyExists(g_tAdmins, szSteam) && !(get_user_flags(id) & KT_ADMIN_ANY)) {
+			kick_player(id, "A KAYTOS queue mix is starting. Only the picked players can stay - queue in the KAYTOS client.");
+		} else if (TeamName:get_member(id, m_iTeam) == TEAM_TERRORIST || TeamName:get_member(id, m_iTeam) == TEAM_CT) {
+			rg_join_team(id, TEAM_SPECTATOR);
+			client_print_color(id, print_team_default, "^4[KAYTOS]^1 A queue mix is on - you watch as an admin.");
+		}
+	}
+}
+
+TeamName:q_side(id) {
+	new szSteam[STEAM_LEN], iTeam;
+	get_user_authid(id, szSteam, charsmax(szSteam));
+	if (!TrieGetCell(g_tQTeam, szSteam, iTeam) || !iTeam) {
+		return TEAM_UNASSIGNED;
+	}
+	return iTeam == g_iQTTeam ? TEAM_TERRORIST : TEAM_CT;
+}
+
+// Before the mix starts, a picked player is always on his team's side.
+q_place(id) {
+	if (!g_iQId || !g_bQLoaded || g_bQStarted || !is_user_connected(id)) {
+		return;
+	}
+	new TeamName:side = q_side(id);
+	if (side == TEAM_UNASSIGNED) {
+		return;
+	}
+	if (TeamName:get_member(id, m_iTeam) != side) {
+		rg_join_team(id, side);
+	}
+	if (!is_user_alive(id)) {
+		remove_task(TASK_QRESPAWN + id);
+		set_task(0.3, "taskQRespawn", TASK_QRESPAWN + id);
+	}
+}
+
+public taskQRespawn(taskid) {
+	new id = taskid - TASK_QRESPAWN;
+	if (is_user_connected(id) && !is_user_alive(id)) {
+		new TeamName:t = TeamName:get_member(id, m_iTeam);
+		if (t == TEAM_TERRORIST || t == TEAM_CT) {
+			rg_round_respawn(id);
+		}
+	}
+}
+
+public taskQPlace(taskid) {
+	new id = taskid - TASK_QPLACE;
+	if (!is_user_connected(id) || !g_iQId) {
+		return;
+	}
+	q_place(id);
+	if (!g_bQStarted && q_side(id) != TEAM_UNASSIGNED) {
+		client_print_color(id, print_team_default, "^4[KAYTOS]^1 Queue mix ^3#%d^1: you play on the %s side first. Captains start with ^3/ready^1.",
+			g_iQId, q_side(id) == TEAM_TERRORIST ? "T" : "CT");
+	}
+}
+
+public cmdQTeamBlock(id) {
+	if (!g_iQId || !g_bQLoaded || g_bQStarted) {
+		return PLUGIN_CONTINUE;
+	}
+	if (q_side(id) != TEAM_UNASSIGNED) {
+		client_print_color(id, print_team_default, "^4[KAYTOS]^1 Your team is set by the queue mix.");
+		q_place(id);
+		return PLUGIN_HANDLED;
+	}
+	return PLUGIN_CONTINUE;
+}
+
+q_captain(id) {
+	new szSteam[STEAM_LEN];
+	get_user_authid(id, szSteam, charsmax(szSteam));
+	if (equal(szSteam, g_szQCap[0])) return 0;
+	if (equal(szSteam, g_szQCap[1])) return 1;
+	return -1;
+}
+
+q_missing(szOut[], iLen) {
+	new iMissing, szSteam[STEAM_LEN], TrieIter:it = TrieIterCreate(g_tQTeam);
+	while (!TrieIterEnded(it)) {
+		TrieIterGetKey(it, szSteam, charsmax(szSteam));
+		if (!find_by_steam(szSteam)) iMissing++;
+		TrieIterNext(it);
+	}
+	TrieIterDestroy(it);
+	formatex(szOut, iLen, "%d", iMissing);
+	return iMissing;
+}
+
+public cmdQReady(id) {
+	if (!g_iQId || !g_bQLoaded) {
+		return PLUGIN_CONTINUE;
+	}
+	if (g_bQStarted) {
+		client_print_color(id, print_team_default, "^4[KAYTOS]^1 The mix is already running.");
+		return PLUGIN_CONTINUE;
+	}
+	new c = q_captain(id);
+	if (c < 0) {
+		client_print_color(id, print_team_default, "^4[KAYTOS]^1 Only the two captains can type /ready.");
+		return PLUGIN_CONTINUE;
+	}
+	if (g_bQReady[c]) {
+		return PLUGIN_CONTINUE;
+	}
+	g_bQReady[c] = true;
+	q_save_ready();
+	new szMiss[8], szExtra[96];
+	new iMissing = q_missing(szMiss, charsmax(szMiss));
+	if (g_bQReady[0] && g_bQReady[1]) {
+		if (iMissing) formatex(szExtra, charsmax(szExtra), " (^3%d^1 picked player%s not here)", iMissing, iMissing == 1 ? " is" : "s are");
+		chat_all("Both captains are ready - the mix starts in ^33^1 seconds!%s", szExtra);
+		remove_task(TASK_QSTART);
+		set_task(3.0, "taskQStart", TASK_QSTART);
+	} else {
+		if (iMissing) formatex(szExtra, charsmax(szExtra), " ^3%d^1 player%s still missing.", iMissing, iMissing == 1 ? "" : "s");
+		chat_all("Captain ^3%n^1 is ready. Waiting for the other captain.%s", id, szExtra);
+	}
+	return PLUGIN_CONTINUE;
+}
+
+public cmdQUnready(id) {
+	if (!g_iQId || g_bQStarted) {
+		return PLUGIN_CONTINUE;
+	}
+	new c = q_captain(id);
+	if (c >= 0 && g_bQReady[c]) {
+		g_bQReady[c] = false;
+		remove_task(TASK_QSTART);
+		q_save_ready();
+		chat_all("Captain ^3%n^1 is no longer ready.", id);
+	}
+	return PLUGIN_CONTINUE;
+}
+
+public cmdQInfo(id) {
+	if (!g_iQId) {
+		client_print_color(id, print_team_default, "^4[KAYTOS]^1 No queue mix right now.");
+	} else {
+		new szMiss[8];
+		q_missing(szMiss, charsmax(szMiss));
+		client_print_color(id, print_team_default, "^4[KAYTOS]^1 Queue mix ^3#%d^1 · captains ready: %d/2 · missing players: %s", g_iQId, _:g_bQReady[0] + _:g_bQReady[1], szMiss);
+	}
+	return PLUGIN_HANDLED;
+}
+
+public taskQStart() {
+	if (!g_iQId || g_bQStarted || !g_bQReady[0] || !g_bQReady[1]) {
+		return;
+	}
+	// Everyone on the right side, then start the mix through HnsMatchSystem's own start
+	// (as if a watcher typed /start), so pauses, stats and /parses work as always.
+	for (new id = 1; id <= MaxClients; id++) {
+		if (is_user_connected(id) && !is_user_bot(id) && !is_user_hltv(id)) q_place(id);
+	}
+	new starter;
+	for (new c = 0; c < 2 && !starter; c++) starter = find_by_steam(g_szQCap[c]);
+	if (!starter) {
+		chat_all("No captain is on the server - the mix cannot start.");
+		g_bQReady[0] = g_bQReady[1] = false;
+		q_save_ready();
+		return;
+	}
+	new iOld = get_user_flags(starter);
+	set_user_flags(starter, iOld | hns_get_flag_watcher());
+	if (callfunc_begin("cmdStartMatch", "HnsMatchSystem.amxx") == 1) {
+		callfunc_push_int(starter);
+		callfunc_end();
+	} else {
+		log_amx("Queue mix: could not call HnsMatchSystem cmdStartMatch.");
+	}
+	remove_user_flags(starter, ~iOld);   // back to exactly the flags he had
+	if (!g_bQStarted && hns_get_status() == MATCH_STARTED) {
+		g_bQStarted = true;
+		q_set_state("playing", "");
+	}
+}
+
+q_save_ready() {
+	if (!g_bDb || !g_iQId) return;
+	new szQ[160];
+	formatex(szQ, charsmax(szQ), "UPDATE kt_qmatch SET ready_a = %d, ready_b = %d, updated = %d WHERE id = %d",
+		_:g_bQReady[0], _:g_bQReady[1], get_systime(), g_iQId);
+	SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+}
+
+q_set_state(const szState[], const szNote[]) {
+	if (!g_bDb || !g_iQId) return;
+	new szE[2][140], szQ[400];
+	sql_escape(szState, szE[0], charsmax(szE[]));
+	sql_escape(szNote, szE[1], charsmax(szE[]));
+	formatex(szQ, charsmax(szQ), "UPDATE kt_qmatch SET state = '%s', note = '%s', updated = %d WHERE id = %d AND state IN ('server', 'playing')",
+		szE[0], szE[1], get_systime(), g_iQId);
+	SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+}
+
+q_clear(const szMsg[]) {
+	g_iQId = 0;
+	g_bQLoaded = false;
+	g_bQStarted = false;
+	g_bQReady[0] = g_bQReady[1] = false;
+	TrieClear(g_tQTeam);
+	remove_task(TASK_QSTART);
+	chat_all("%s", szMsg);
 }
 
 /* ------------------------------------------------------------------ */

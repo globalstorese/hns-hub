@@ -167,7 +167,7 @@ const GAMES = {
 };
 // Pages that belong to one section; opening one switches to that section.
 const TJ_PAGES = ['tj-home', 'tj', 'trick', 'tj-leaders', 'tj-ranked'];
-const HNS_PAGES = ['home', 'matches', 'match', 'ranked', 'duel'];
+const HNS_PAGES = ['play', 'home', 'matches', 'match', 'ranked', 'duel'];
 let lastTj = null; // latest Trick Jump overview (sidebar status)
 function savedGame() {
   try { return GAMES[localStorage.getItem('kt_game')] ? localStorage.getItem('kt_game') : null; } catch { return null; }
@@ -222,7 +222,8 @@ async function screenGames() {
 }
 
 const SOON_PAGES = {
-  home: ['Home', 'Live mixes, who is on the server and the latest results.'],
+  play: ['Play', 'Queue for CS:GO mixes with captains, picks and map bans.'],
+  home: ['Live & server', 'Live mixes, who is on the server and the latest results.'],
   matches: ['Matches', 'Every CS:GO mix with round-by-round stats.'],
   players: ['Players', 'Profiles, win rates and stats for every CS:GO player.'],
   ranked: ['5v5 Ranked', 'T Elo and CT Elo from CS:GO 5v5 mixes.'],
@@ -251,7 +252,7 @@ document.addEventListener('click', (e) => {
   if (!g) return;
   e.preventDefault();
   setGame(g.dataset.game);
-  const home = GAMES[game].home;
+  const home = game === 'cs16' && play.account ? '#/play' : GAMES[game].home;
   if (location.hash === home) route(); else location.hash = home;
 });
 
@@ -552,7 +553,7 @@ async function screenHome() {
   view.innerHTML = `
     <div class="page-head">
       <div class="titles">
-        <h1>Home</h1>
+        <h1>Live &amp; server</h1>
         <div class="sub">${serverAddr ? (name ? esc(name) + ' · ' : '') + esc(serverAddr) : 'No server set yet'}${data.sample ? ' &nbsp;<span class="pill sample">Sample data</span>' : ''}</div>
       </div>
       ${joinable
@@ -1635,7 +1636,8 @@ async function route(quiet) {
 
 async function loadPage(quiet) {
   stopLiveMix();
-  const hash = location.hash || '#/home';
+  stopPlayView();
+  const hash = location.hash || (play.account && game === 'cs16' ? '#/play' : '#/home');
   const [, page, arg, arg2] = hash.split('/');
   // Each section (HNS Matches / Trick Jump) has its own pages: follow the page.
   if (TJ_PAGES.includes(page) && game !== 'tj' && !GAMES[game].soon) setGame('tj');
@@ -1655,6 +1657,7 @@ async function loadPage(quiet) {
     if (page === 'games') await screenGames();
     else if (GAMES[game].soon && page !== 'settings') screenComingSoon(soonKey);
     else switch (page) {
+      case 'play': screenPlay(); break;
       case 'matches': await screenMatches(); break;
       case 'match': await screenMatch(decodeURIComponent(arg || '')); break;
       case 'players': await screenPlayers(); break;
@@ -1707,7 +1710,8 @@ document.addEventListener('click', (e) => {
 
 window.addEventListener('hashchange', route);
 
-(async function start() {
+// Starts once every script (app.js, admin.js, play.js) has loaded.
+window.addEventListener('DOMContentLoaded', async function start() {
   config = await hns.getConfig();
   const upd = await hns.updateState();
   appVersion = upd.current;
@@ -1715,6 +1719,7 @@ window.addEventListener('hashchange', route);
   renderGameSwitch();
   renderSideStatus();
   await refreshAdminLink();
+  await playerGate();   // Steam sign-in first; shows the sign-in screen when signed out
   if (!savedGame()) location.hash = '#/games'; // first start: pick a game
   await route();
   // Keep the player count fresh.
@@ -1737,4 +1742,4 @@ window.addEventListener('hashchange', route);
       }
     } catch { /* the next refresh tries again */ }
   }, 30000);
-})();
+});

@@ -412,3 +412,55 @@ CREATE TABLE IF NOT EXISTS tj_duels (
   KEY idx_a (a_steamid),
   KEY idx_b (b_steamid)
 ) DEFAULT CHARSET=utf8mb4;
+
+-- Players signed in to the KAYTOS client through Steam.
+CREATE TABLE IF NOT EXISTS kt_accounts (
+  steam64     VARCHAR(20)  NOT NULL PRIMARY KEY,
+  steamid     VARCHAR(32)  NOT NULL,
+  name        VARCHAR(64)  NOT NULL DEFAULT '',
+  avatar      VARCHAR(255) NOT NULL DEFAULT '',
+  created     INT UNSIGNED NOT NULL DEFAULT 0,
+  last_login  INT UNSIGNED NOT NULL DEFAULT 0,
+  KEY idx_steamid (steamid)
+) DEFAULT CHARSET=utf8mb4;
+
+-- Mix queue. 'seen' is refreshed while the player's client is open; stale rows drop out.
+CREATE TABLE IF NOT EXISTS kt_queue (
+  steamid  VARCHAR(32)  NOT NULL PRIMARY KEY,
+  joined   INT UNSIGNED NOT NULL DEFAULT 0,
+  seen     INT UNSIGNED NOT NULL DEFAULT 0
+) DEFAULT CHARSET=utf8mb4;
+
+-- Queue mixes. state: draw, picking, banning, side, server, playing, done, canceled.
+-- Teams: 1 = A, 2 = B. turn = the team whose captain acts now; deadline = when the
+-- current step times out (auto pick / auto ban / cancel). t_team = team that starts as T.
+CREATE TABLE IF NOT EXISTS kt_qmatch (
+  id          INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  state       VARCHAR(12)  NOT NULL DEFAULT 'draw',
+  created     INT UNSIGNED NOT NULL DEFAULT 0,
+  updated     INT UNSIGNED NOT NULL DEFAULT 0,
+  deadline    INT UNSIGNED NOT NULL DEFAULT 0,
+  cap_a       VARCHAR(32)  NOT NULL DEFAULT '',
+  cap_b       VARCHAR(32)  NOT NULL DEFAULT '',
+  first_pick  TINYINT      NOT NULL DEFAULT 1,
+  turn        TINYINT      NOT NULL DEFAULT 1,
+  pool        VARCHAR(1000) NOT NULL DEFAULT '',
+  bans        VARCHAR(1000) NOT NULL DEFAULT '',
+  map         VARCHAR(64)  NOT NULL DEFAULT '',
+  t_team      TINYINT      NOT NULL DEFAULT 0,
+  ready_a     TINYINT      NOT NULL DEFAULT 0,
+  ready_b     TINYINT      NOT NULL DEFAULT 0,
+  note        VARCHAR(128) NOT NULL DEFAULT '',
+  KEY idx_state (state)
+) DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS kt_qmatch_players (
+  match_id  INT UNSIGNED NOT NULL,
+  steamid   VARCHAR(32)  NOT NULL,
+  name      VARCHAR(64)  NOT NULL DEFAULT '',
+  team      TINYINT      NOT NULL DEFAULT 0,
+  pick_no   TINYINT      NOT NULL DEFAULT 0,
+  captain   TINYINT      NOT NULL DEFAULT 0,
+  PRIMARY KEY (match_id, steamid),
+  KEY idx_steam (steamid)
+) DEFAULT CHARSET=utf8mb4;

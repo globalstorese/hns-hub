@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, nativeTheme, BrowserWindow, ipcMain, shell, safeStorage } = require('electron');
+const { app, nativeTheme, BrowserWindow, ipcMain, shell, safeStorage, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -132,13 +132,138 @@ function adminApi() {
   return makeApi(url);
 }
 
-const ADMIN_PATH = /^\/(me|overview|kick|slay|ban|unban|map|bans|history|whitelist|admins|users|commands|settings|ratings)(\/[A-Za-z0-9_%:.\-]{1,80})?(\?limit=\d{1,3})?$/;
+const ADMIN_PATH = /^\/(me|overview|kick|slay|ban|unban|map|bans|history|whitelist|admins|users|commands|settings|ratings|qmatch)(\/[A-Za-z0-9_%:.\-]{1,80})?(\?limit=\d{1,3})?$/;
 const ADMIN_TJ_PATH = /^\/tj(\/map|\/commands\/\d{1,10}|\/admins(\/[A-Za-z0-9_%:.\-]{1,80})?|\/tricks\/\d{1,10}(\/replay|\/times\/[A-Za-z0-9_%:.\-]{1,80})?)?$/;
 const ADMIN_METHODS = ['GET', 'POST', 'PATCH', 'DELETE'];
 
 // ---------------------------------------------------------------------------
+// Player session (Steam sign-in). Same idea as the admin session: the token
+// stays in this process and is saved encrypted for the Windows user.
+// ---------------------------------------------------------------------------
+
+let playerToken = null;
+let playerAccount = null;
+
+function playerPath() {
+  return path.join(app.getPath('userData'), 'player.bin');
+}
+
+function savePlayer() {
+  try {
+    if (playerToken && safeStorage.isEncryptionAvailable()) {
+      fs.writeFileSync(playerPath(), safeStorage.encryptString(JSON.stringify({ token: playerToken, account: playerAccount })));
+    } else {
+      fs.rmSync(playerPath(), { force: true });
+    }
+  } catch { /* staying signed in is a convenience only */ }
+}
+
+function loadPlayer() {
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return;
+    const data = JSON.parse(safeStorage.decryptString(fs.readFileSync(playerPath())));
+    playerToken = data.token || null;
+    playerAccount = data.account || null;
+  } catch {
+    playerToken = null;
+    playerAccount = null;
+  }
+}
+
+function clearPlayer() {
+  playerToken = null;
+  playerAccount = null;
+  savePlayer();
+}
+
+const PLAYER_PATH = /^\/(me|queue|queue\/join|queue\/leave|qmatch\/\d{1,10}\/(pick|ban))$/;
+
+async function playerCall(method, apiPath, body) {
+  if (!playerToken) {
+    const e = new Error('Please sign in through Steam.');
+    e.status = 401;
+    throw e;
+  }
+  try {
+    return await adminApi().request(method, apiPath, body, playerToken);
+  } catch (err) {
+    if (err.status === 401) clearPlayer();
+    throw err;
+  }
+}
+
+// Steam sign-in: a small window shows Steam's own login page. Steam sends the
+// player back to the KAYTOS service, which ends on /api/auth/steam/done#token=...
+let loginWin = null;
+function steamLogin(parent) {
+  const base = apiUrl().replace(/\/+$/, '');
+  if (!base) return Promise.reject(new Error('The KAYTOS service is not set.'));
+  if (loginWin && !loginWin.isDestroyed()) {
+    loginWin.focus();
+    return Promise.reject(new Error('The Steam window is already open.'));
+  }
+  const apiOrigin = new URL(base).origin;
+  const doneUrl = apiOrigin + '/api/auth/steam/done';
+  const allowed = (u) => {
+    try {
+      const h = new URL(u);
+      return h.protocol === 'https:' && (h.origin === apiOrigin
+        || /(^|\.)(steamcommunity\.com|steampowered\.com|steamstatic\.com|steamcontent\.com|akamaihd\.net|recaptcha\.net|google\.com|gstatic\.com)$/.test(h.hostname));
+    } catch {
+      return false;
+    }
+  };
+  return new Promise((resolve, reject) => {
+    let finished = false;
+    loginWin = new BrowserWindow({
+      width: 980,
+      height: 760,
+      parent,
+      modal: false,
+      backgroundColor: '#171a21',
+      title: 'Sign in through Steam',
+      autoHideMenuBar: true,
+      icon: path.join(__dirname, 'renderer', 'icon.png'),
+      webPreferences: { partition: 'persist:kaytos-steam', contextIsolation: true, nodeIntegration: false, sandbox: true }
+    });
+    const win = loginWin;
+    const check = (url) => {
+      if (finished || !String(url).startsWith(doneUrl)) return false;
+      const m = /#token=([^&]+)/.exec(String(url));
+      if (!m) return false;
+      finished = true;
+      playerToken = decodeURIComponent(m[1]);
+      adminApi().request('GET', '/me', undefined, playerToken)
+        .then((r) => {
+          playerAccount = r.account;
+          savePlayer();
+          resolve(playerAccount);
+        })
+        .catch((err) => {
+          clearPlayer();
+          reject(err);
+        })
+        .finally(() => { if (!win.isDestroyed()) win.close(); });
+      return true;
+    };
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    win.webContents.on('will-redirect', (e, url) => { if (check(url)) e.preventDefault(); else if (!allowed(url)) e.preventDefault(); });
+    win.webContents.on('will-navigate', (e, url) => { if (check(url)) e.preventDefault(); else if (!allowed(url)) e.preventDefault(); });
+    win.webContents.on('did-navigate', (_e, url) => check(url));
+    win.webContents.on('did-navigate-in-page', (_e, url) => check(url));
+    win.on('closed', () => {
+      loginWin = null;
+      if (!finished) reject(new Error('Sign-in was closed before it finished.'));
+    });
+    win.loadURL(base + '/api/auth/steam/start');
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Window
 // ---------------------------------------------------------------------------
+
+let mainWin = null;
 
 function createWindow() {
   nativeTheme.themeSource = 'dark'; // dark scrollbars, menus and dialogs
@@ -163,6 +288,9 @@ function createWindow() {
     }
   });
 
+  mainWin = win;
+  win.on('closed', () => { if (mainWin === win) mainWin = null; });
+  win.on('focus', () => win.flashFrame(false));
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   updater.setup(win);
 
@@ -253,8 +381,46 @@ ipcMain.handle('admin:call', async (_e, method, apiPath, body) => {
 
 ipcMain.handle('open:external', (_e, url) => openExternalSafe(String(url)));
 
+ipcMain.handle('player:status', async () => {
+  if (!apiUrl()) return { available: false, account: null };
+  if (playerToken) {
+    try {
+      const r = await adminApi().request('GET', '/me', undefined, playerToken);
+      playerAccount = r.account;
+      savePlayer();
+    } catch (err) {
+      if (err.status === 401) clearPlayer();
+      // Offline: keep the saved account so the app still opens.
+    }
+  }
+  return { available: true, account: playerToken ? playerAccount : null };
+});
+ipcMain.handle('player:login', () => steamLogin(mainWin));
+ipcMain.handle('player:logout', () => { clearPlayer(); return true; });
+ipcMain.handle('player:call', (_e, method, apiPath, body) => {
+  const m = String(method || 'GET').toUpperCase();
+  const p = String(apiPath || '');
+  if (!['GET', 'POST'].includes(m) || !PLAYER_PATH.test(p)) throw new Error('Not allowed.');
+  return playerCall(m, p, body && typeof body === 'object' ? body : undefined);
+});
+// A match was found / it is your turn: flash the taskbar and show a Windows notification.
+ipcMain.handle('app:attention', (_e, title, text) => {
+  if (!mainWin) return false;
+  if (!mainWin.isFocused()) {
+    mainWin.flashFrame(true);
+    if (Notification.isSupported()) {
+      const n = new Notification({ title: String(title || 'KAYTOS').slice(0, 80), body: String(text || '').slice(0, 200), icon: path.join(__dirname, 'renderer', 'icon.png') });
+      n.on('click', () => { if (mainWin) { if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); } });
+      n.show();
+    }
+  }
+  return true;
+});
+
+
 app.whenReady().then(() => {
   loadSession();
+  loadPlayer();
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

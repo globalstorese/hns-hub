@@ -28,6 +28,13 @@ contextBridge.exposeInMainWorld('hns', {
     logout: () => ipcRenderer.invoke('admin:logout'),
     call: (method, path, body) => ipcRenderer.invoke('admin:call', method, path, body)
   },
+  account: {
+    status: () => ipcRenderer.invoke('player:status'),
+    login: () => ipcRenderer.invoke('player:login'),
+    logout: () => ipcRenderer.invoke('player:logout'),
+    call: (method, path, body) => ipcRenderer.invoke('player:call', method, path, body)
+  },
+  attention: (title, text) => ipcRenderer.invoke('app:attention', title, text),
   openExternal: (url) => ipcRenderer.invoke('open:external', url),
   updateState: () => ipcRenderer.invoke('update:get'),
   checkForUpdate: () => ipcRenderer.invoke('update:check'),
