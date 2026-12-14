@@ -246,7 +246,7 @@ new bool:g_showName[33];
 new bool:g_showAll[33];
 new g_steam[33][35];
 // Party hats: given out from the client admin (tj_hats), worn with /hat. One model, one skin per colour.
-#define HAT_MODEL     "models/kaytos/partyhat.mdl"
+#define HAT_MODEL     "models/kaytos_partyhat.mdl"
 #define HAT_ALL       (1 << 9) - 1
 new const g_hatName[][] = { "red", "yellow", "green", "blue", "purple", "white", "black", "rainbow", "gold" };
 new bool:g_hatReady, g_hatOwned[33], g_hatWear[33] = { -1, ... }, g_hatEnt[33];
