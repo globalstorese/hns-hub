@@ -827,7 +827,7 @@ setInterval(() => { if (!play.tick) updateClocks(); }, 1000);
 // Buttons
 // ---------------------------------------------------------------------------
 
-async function act(btn, method, path, body, okText) {
+async function playAct(btn, method, path, body, okText) {
   if (play.pending) return;
   play.pending = true;
   if (btn) btn.disabled = true;
@@ -848,11 +848,11 @@ document.addEventListener('click', (e) => {
   const sp = e.target.closest('[data-qspec]');
   if (sp) { spectateMix(sp, sp.dataset.qspec); return; }
   const j = e.target.closest('[data-qjoin]');
-  if (j) { act(j, 'POST', '/queue/join'); return; }
+  if (j) { playAct(j, 'POST', '/queue/join'); return; }
   const l = e.target.closest('[data-qleave]');
-  if (l) { act(l, 'POST', '/queue/leave', undefined, 'You left the queue.'); return; }
+  if (l) { playAct(l, 'POST', '/queue/leave', undefined, 'You left the queue.'); return; }
   const p = e.target.closest('[data-pick]');
-  if (p && play.data && play.data.match) { act(p, 'POST', `/qmatch/${play.data.match.id}/pick`, { steamid: p.dataset.pick }); return; }
+  if (p && play.data && play.data.match) { playAct(p, 'POST', `/qmatch/${play.data.match.id}/pick`, { steamid: p.dataset.pick }); return; }
   const b = e.target.closest('[data-ban]');
-  if (b && play.data && play.data.match) { act(b, 'POST', `/qmatch/${play.data.match.id}/ban`, { map: b.dataset.ban }); }
+  if (b && play.data && play.data.match) { playAct(b, 'POST', `/qmatch/${play.data.match.id}/ban`, { map: b.dataset.ban }); }
 });
