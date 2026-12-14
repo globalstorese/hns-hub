@@ -40,11 +40,14 @@ function page(title, text) {
 }
 
 export function steamStart(request) {
-  const origin = new URL(request.url).origin;
+  const url = new URL(request.url);
+  const origin = url.origin;
+  // ?web=1: the KAYTOS website (served from this same address) instead of the desktop client.
+  const back = origin + '/api/auth/steam/return' + (url.searchParams.get('web') === '1' ? '?web=1' : '');
   const q = new URLSearchParams({
     'openid.ns': OPENID_NS,
     'openid.mode': 'checkid_setup',
-    'openid.return_to': origin + '/api/auth/steam/return',
+    'openid.return_to': back,
     'openid.realm': origin,
     'openid.identity': OPENID_NS + '/identifier_select',
     'openid.claimed_id': OPENID_NS + '/identifier_select'
@@ -122,6 +125,7 @@ export async function steamReturn(db, env, request) {
     );
   }
   const token = await signPayload(db, env, { sid: id64, kind: 'p', exp: t + PLAYER_DAYS * 86400 });
+  if (p.get('web') === '1') return redirect(origin + '/#steam=' + encodeURIComponent(token));
   return redirect(origin + '/api/auth/steam/done#token=' + encodeURIComponent(token));
 }
 

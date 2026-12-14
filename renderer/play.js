@@ -59,7 +59,7 @@ function showGate(message) {
       <h1 id="gate-title">Welcome to KAYTOS</h1>
       <p class="sub">Sign in with your Steam account so everyone knows who is who: in the queue, when captains pick, and in the stats.</p>
       <button class="btn primary steam-btn" type="button" id="gate-login">${ICON_STEAM}Sign in through Steam</button>
-      <p class="gate-note">Steam's own login page opens in a window. KAYTOS never sees your password, only your public Steam ID, name and picture.</p>
+      <p class="gate-note">You sign in on Steam's own login page. KAYTOS never sees your password, only your public Steam ID, name and picture.</p>
       <p class="gate-error" id="gate-error" role="alert">${message ? esc(message) : ''}</p>
     </div>`;
   const btn = document.getElementById('gate-login');

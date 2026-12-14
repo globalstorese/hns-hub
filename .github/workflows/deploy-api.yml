@@ -1,4 +1,6 @@
-# Puts the KAYTOS service (api/) live on Cloudflare.
+# Puts the KAYTOS service (api/) and the KAYTOS website live on Cloudflare:
+#   kaytos-api  - the service the desktop client uses
+#   kaytos      - the website (pages from renderer/ + web/) with the same service under /api
 # Runs when api/ changes, or from Actions -> Deploy API -> Run workflow.
 #
 # Needs three repository secrets (Settings -> Secrets and variables -> Actions):
@@ -14,6 +16,8 @@ on:
     branches: [main]
     paths:
       - 'api/**'
+      - 'web/**'
+      - 'renderer/**'
       - '.github/workflows/deploy-api.yml'
 
 jobs:
@@ -77,17 +81,28 @@ jobs:
         if: steps.check.outputs.ready == 'true'
         run: npx wrangler deploy
 
+      - name: Build and deploy the website
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          node ../web/build.mjs
+          npx wrangler deploy -c wrangler.web.jsonc
+
       - name: Store the database address as a secret
         if: steps.check.outputs.ready == 'true'
         run: |
           node -e 'process.stdout.write(JSON.stringify({ DATABASE_URL: process.env.KAYTOS_DATABASE_URL }))' > secrets.json
           npx wrangler secret bulk secrets.json
+          npx wrangler secret bulk secrets.json --name kaytos
           rm -f secrets.json
 
       - name: Check the live service
         if: steps.check.outputs.ready == 'true'
         run: |
           sleep 5
+          echo "== website"
+          curl -s -m 30 -o /dev/null -w "%{http_code}\n" "https://kaytos.${{ vars.WORKERS_SUBDOMAIN || 'kevinerza1999' }}.workers.dev/"
+          curl -s -m 30 "https://kaytos.${{ vars.WORKERS_SUBDOMAIN || 'kevinerza1999' }}.workers.dev/api/health"
+          echo
           for path in health setup; do
             echo "== /api/$path"
             curl -s -m 30 "https://kaytos-api.${{ vars.WORKERS_SUBDOMAIN || 'kevinerza1999' }}.workers.dev/api/$path"

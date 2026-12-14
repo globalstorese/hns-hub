@@ -1,0 +1,33 @@
+// Builds the KAYTOS website (web-dist/) from the desktop client's pages (renderer/).
+// The pages are the same; web.js replaces the desktop bridge. Run: node web/build.mjs
+import { cpSync, readFileSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const out = join(root, 'web-dist');
+rmSync(out, { recursive: true, force: true });
+mkdirSync(out, { recursive: true });
+cpSync(join(root, 'renderer'), out, { recursive: true });
+cpSync(join(root, 'web', 'web.js'), join(out, 'web.js'));
+cpSync(join(root, 'web', '_headers'), join(out, '_headers'));
+
+const file = join(out, 'index.html');
+let html = readFileSync(file, 'utf8');
+const swap = (from, to) => {
+  if (!html.includes(from)) throw new Error('index.html changed, cannot find: ' + from);
+  html = html.replace(from, to);
+};
+swap("connect-src 'none'", "connect-src 'self'");
+swap('<title>KAYTOS</title>', `<title>KAYTOS</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="KAYTOS Hide'n'Seek mixes for CS 1.6: queue, captains, picks and bans, stats and rankings.">
+<link rel="icon" href="icon.png">`);
+swap('<body>', '<body class="web">');
+// Admin and Settings live in the desktop client; offer the client instead.
+swap('<div class="nav-group">More</div>', `<div class="nav-group">More</div>
+      <a class="nav" href="https://github.com/globalstorese/hns-hub/releases/latest" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Desktop app</a>`);
+swap('<script src="admin.js"></script>', '<script src="web.js"></script>\n<script src="admin.js"></script>');
+writeFileSync(file, html);
+console.log('web-dist ready');

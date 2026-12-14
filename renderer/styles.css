@@ -1011,3 +1011,10 @@ body.sec-tj .nav-group[data-sec="hns"], body:not(.sec-tj) .nav-group[data-sec="t
 body.qchat-on.qchat-open .main { padding-bottom: 440px; }
 body.qchat-on .main { padding-bottom: 90px; }
 @media (min-width: 1680px) { body.qchat-on.qchat-open .main { padding-right: 380px; padding-bottom: 48px; } }
+
+/* KAYTOS website (body.web): no desktop-only parts */
+body.web .drag-bar,
+body.web #nav-admin,
+body.web #admin-link,
+body.web #update-card,
+body.web .nav[data-nav="settings"] { display: none !important; }

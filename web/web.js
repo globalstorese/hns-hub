@@ -1,0 +1,168 @@
+'use strict';
+
+// KAYTOS website: the same pages as the desktop client, with this file in place of the
+// client's desktop bridge (preload.js). Everything goes to the KAYTOS service on the
+// same address (/api), so the site needs no download and no settings.
+
+(function () {
+  const MIX_SERVER = '134.255.252.60:27017';
+  const TOKEN_KEY = 'kt_player_token';
+  const TIMEOUT_MS = 10000;
+
+  // Back from Steam: the service sends us to /#steam=<token>. Keep it, clean the address.
+  const m = /^#steam=([^&]+)/.exec(location.hash);
+  if (m) {
+    try { localStorage.setItem(TOKEN_KEY, decodeURIComponent(m[1])); } catch { /* private mode */ }
+    history.replaceState(null, '', location.pathname + location.search + '#/play');
+  }
+
+  // Most visitors come for the HNS mixes: start there instead of the game picker.
+  try { if (!localStorage.getItem('kt_game')) localStorage.setItem('kt_game', 'cs16'); } catch { /* ignore */ }
+
+  window.addEventListener('hashchange', () => {
+    if (/^#steam=/.test(location.hash)) location.reload();
+  });
+
+  function token() {
+    try { return localStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; }
+  }
+  function dropToken() {
+    try { localStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
+  }
+
+  async function request(method, path, body, auth) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+    try {
+      const res = await fetch('/api' + path, {
+        method,
+        signal: ctrl.signal,
+        headers: {
+          ...(body ? { 'content-type': 'application/json' } : {}),
+          ...(auth ? { authorization: 'Bearer ' + auth } : {})
+        },
+        body: body ? JSON.stringify(body) : undefined
+      });
+      let data = null;
+      try { data = await res.json(); } catch { data = null; }
+      if (!res.ok) {
+        const err = new Error((data && data.error) || `The service answered ${res.status}.`);
+        err.status = res.status;
+        throw err;
+      }
+      return data;
+    } catch (err) {
+      if (err.status) throw err;
+      throw new Error(err.name === 'AbortError' ? 'The KAYTOS service did not answer in time.' : 'Could not reach the KAYTOS service.');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const get = (path) => request('GET', path);
+  let homeCache = null;
+  async function home() {
+    homeCache = await get('/home');
+    return homeCache;
+  }
+
+  async function playerCall(method, path, body) {
+    const t = token();
+    if (!t) throw new Error('Please sign in through Steam.');
+    try {
+      return await request(method, path, body, t);
+    } catch (err) {
+      if (err.status === 401) dropToken();
+      throw err;
+    }
+  }
+
+  // Tab title blinks while the tab is in the background and something needs you.
+  let blink = null;
+  const baseTitle = document.title;
+  function stopBlink() {
+    if (blink) { clearInterval(blink); blink = null; document.title = baseTitle; }
+  }
+  window.addEventListener('focus', stopBlink);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) stopBlink(); });
+
+  window.hns = {
+    web: true,
+    getConfig: async () => ({ api: '', server: '' }),
+    setConfig: async () => ({ api: '', server: '' }),
+    home,
+    matches: () => get('/matches'),
+    match: (id) => get('/matches/' + encodeURIComponent(id)),
+    players: (q) => get('/players?q=' + encodeURIComponent(q || '')),
+    player: (id) => get('/players/' + encodeURIComponent(id)),
+    ranked: (side) => get('/ranked?side=' + (side === 'ct' ? 'ct' : 't')),
+    live: () => get('/live'),
+    duel: () => get('/duel'),
+    tj: () => get('/tj'),
+    tjTrick: (id) => get('/tj/tricks/' + encodeURIComponent(id)),
+    tjRanked: () => get('/tj/ranked'),
+    // A browser cannot ask the game server directly; the service's live report is used instead.
+    queryServer: async () => {
+      try {
+        const l = (homeCache || (await home())).live;
+        return l ? { ok: true, name: l.hostname, map: l.map, players: l.players, maxPlayers: l.maxPlayers } : { ok: false, reason: 'offline' };
+      } catch { return { ok: false, reason: 'offline' }; }
+    },
+    serverAddress: async () => (homeCache && homeCache.serverAddress) || MIX_SERVER,
+    dataSource: async () => 'service',
+    admin: {
+      status: async () => ({ available: false, user: null }),
+      setupStatus: async () => ({}),
+      setup: async () => { throw new Error('Admin tools are in the KAYTOS desktop client.'); },
+      login: async () => { throw new Error('Admin tools are in the KAYTOS desktop client.'); },
+      logout: async () => true,
+      call: async () => { throw new Error('Admin tools are in the KAYTOS desktop client.'); }
+    },
+    account: {
+      status: async () => {
+        if (!token()) return { available: true, account: null };
+        try {
+          const r = await playerCall('GET', '/me');
+          return { available: true, account: r.account };
+        } catch (err) {
+          return { available: true, account: null, error: err.message };
+        }
+      },
+      login: async () => {
+        location.href = '/api/auth/steam/start?web=1';
+        return new Promise(() => {});   // the page is leaving for Steam
+      },
+      logout: async () => { dropToken(); return true; },
+      call: playerCall
+    },
+    attention: async (title, text) => {
+      if (!document.hidden && document.hasFocus()) return;
+      try {
+        if ('Notification' in window && Notification.permission === 'granted') {
+          const n = new Notification(title, { body: text, icon: 'icon.png', tag: 'kaytos' });
+          n.onclick = () => { window.focus(); n.close(); };
+        }
+      } catch { /* notifications are optional */ }
+      stopBlink();
+      let on = false;
+      blink = setInterval(() => { on = !on; document.title = on ? '● ' + title : baseTitle; }, 900);
+    },
+    openExternal: async (url) => {
+      url = String(url);
+      if (/^steam:\/\/connect\/[\w.:-]+$/.test(url)) { location.href = url; return true; }
+      if (/^https:\/\//.test(url)) { window.open(url, '_blank', 'noopener'); return true; }
+      return false;
+    },
+    updateState: async () => ({ status: 'web', current: 'web' }),
+    checkForUpdate: async () => ({ status: 'web', current: 'web' }),
+    startUpdate: async () => false,
+    onUpdate: () => () => {}
+  };
+
+  // Ask once for notifications, on the first click (browsers only allow it after a click).
+  document.addEventListener('click', () => {
+    try {
+      if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+    } catch { /* ignore */ }
+  }, { once: true });
+})();

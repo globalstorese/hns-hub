@@ -1,0 +1,16 @@
+// The KAYTOS website: the pages from web-dist/ (built by web/build.mjs) plus the same
+// API as kaytos-api on the same address, so the site needs no extra setup.
+// Same database secret (DATABASE_URL), set by the Deploy API workflow.
+{
+  "name": "kaytos",
+  "main": "src/index.js",
+  "compatibility_date": "2026-09-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "workers_dev": true,
+  "rules": [{ "type": "Text", "globs": ["**/*.sql"], "fallthrough": true }],
+  "assets": {
+    "directory": "../web-dist",
+    "run_worker_first": ["/api/*"]
+  }
+}
