@@ -40,7 +40,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "3.5"
+#define VERSION "3.6"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -346,7 +346,7 @@ public plugin_init()
 	register_menucmd(register_menuid("TJ DuelTime"), 1023, "mh_DuelTime");
 	register_menucmd(register_menuid("TJ DuelInvite"), 1023, "mh_DuelInvite");
 	register_menucmd(register_menuid("TJ DuelReady"), 1023, "mh_DuelReady");
-	register_menucmd(register_menuid("TJ DuelIn"), 1023, "mh_DuelIn");
+	register_menucmd(register_menuid("TJ DuelMenu"), 1023, "mh_DuelIn");
 
 	register_forward(FM_PlayerPostThink, "fw_PostThink", 1);
 	register_forward(FM_StartFrame, "fw_StartFrame", 1);
@@ -5112,7 +5112,7 @@ show_duel_in(id)
 		len += formatex(menu[len], charsmax(menu) - len, "\d1. Save checkpoint (CP)^n2. Go to checkpoint (GCP)^n^n3. Back to the trick start^n");
 	len += formatex(menu[len], charsmax(menu) - len, "\r4. \w%s^n", g_dState[d] == DS_RUN ? "Forfeit" : "Cancel");
 	len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \wClose");
-	show_menu(id, MENU_KEY_1 | MENU_KEY_2 | MENU_KEY_3 | MENU_KEY_4 | MENU_KEY_0, menu, -1, "TJ DuelIn");
+	show_menu(id, MENU_KEY_1 | MENU_KEY_2 | MENU_KEY_3 | MENU_KEY_4 | MENU_KEY_0, menu, -1, "TJ DuelMenu");
 }
 
 public mh_DuelIn(id, key)
