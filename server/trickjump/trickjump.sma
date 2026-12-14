@@ -40,7 +40,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "3.4"
+#define VERSION "3.5"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -221,6 +221,9 @@ new g_repDir[160];
 new g_cur[33];                          // trigger the player is on right now (0 = none)
 new g_lastPoly[33];
 new g_hTrg[33][HIST];
+#define NO_TRG        -1            // history entry: stood on ground that has no trigger
+#define NO_TRG_TIME   0.03          // that long on untriggered ground breaks the route (seams flicker shorter)
+new Float:g_noTrgSince[33];
 new Float:g_hEnter[33][HIST];
 new Float:g_hSeen[33][HIST];
 new g_hHead[33];
@@ -1516,8 +1519,9 @@ detect_trigger(id)
 			return t;
 	}
 
-	// 2. ladders (only while not standing on the ground)
-	if (!(flags & FL_ONGROUND))
+	// 2. ladders: only while actually on a ladder (ladder movement), not when falling or
+	// sliding past one - a missed jump that brushes a ladder must not count as reaching it
+	if (!(flags & FL_ONGROUND) && pev(id, pev_movetype) == MOVETYPE_FLY)
 	{
 		for (new b = 0; b < g_boxCount; b++)
 		{
@@ -1553,10 +1557,32 @@ public fw_PostThink(id)
 
 	new t = detect_trigger(id);
 	g_cur[id] = t;
-	if (!t)
-		return FMRES_IGNORED;
-
 	new Float:now = get_gametime();
+	if (!t)
+	{
+		// landed somewhere without a trigger (missed the jump): that has to break the route,
+		// or sliding on from there into the next trigger would still finish the trick
+		if ((pev(id, pev_flags) & FL_ONGROUND) && pev(id, pev_movetype) != MOVETYPE_FLY)
+		{
+			if (g_noTrgSince[id] == 0.0)
+				g_noTrgSince[id] = now;
+			else if (now - g_noTrgSince[id] >= NO_TRG_TIME && g_hCount[id] > 0
+				&& g_hTrg[id][(g_hHead[id] + HIST - 1) % HIST] != NO_TRG)
+			{
+				new nh = g_hHead[id];
+				g_hTrg[id][nh] = NO_TRG;
+				g_hEnter[id][nh] = now;
+				g_hSeen[id][nh] = now;
+				g_hHead[id] = (nh + 1) % HIST;
+				if (g_hCount[id] < HIST)
+					g_hCount[id]++;
+			}
+		}
+		else
+			g_noTrgSince[id] = 0.0;
+		return FMRES_IGNORED;
+	}
+	g_noTrgSince[id] = 0.0;
 	new last = (g_hHead[id] + HIST - 1) % HIST;
 	if (g_hCount[id] > 0 && g_hTrg[id][last] == t)
 	{
