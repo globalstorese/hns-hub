@@ -36,11 +36,12 @@
 #include <hamsandwich>
 #include <sqlx>
 #include <reapi>
+#include <xs>
 
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.0"
+#define VERSION "5.1"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -241,6 +242,10 @@ new Float:g_cpPos[33][3];
 new Float:g_cpAng[33][3];
 new bool:g_cpDuck[33];
 new bool:g_god[33];
+new bool:g_hook[33];             // +hook held and attached
+new bool:g_hookAir[33];          // let go of the hook, not landed yet: tricks still don't count
+new Float:g_hookPos[33][3];
+new g_cvHookSpeed;
 new bool:g_hideKnife[33];
 new bool:g_showName[33];
 new bool:g_showAll[33];
@@ -366,6 +371,8 @@ public plugin_init()
 	register_clcmd("say", "cmd_Say");
 	register_clcmd("say_team", "cmd_Say");
 	register_clcmd("tj_menu", "cmd_Menu");
+	register_clcmd("+hook", "cmd_HookOn");     // bind a key: bind mouse3 +hook
+	register_clcmd("-hook", "cmd_HookOff");
 	register_clcmd("nightvision", "cmd_Menu");   // N (CS default bind) opens the menu
 	register_clcmd("tj_cp", "cmd_Cp");      // bind a key: bind f "tj_cp"
 	register_clcmd("tj_3rd", "cmd_Third");
@@ -419,6 +426,8 @@ public plugin_init()
 
 public plugin_cfg()
 {
+	if (!g_cvHookSpeed)
+		g_cvHookSpeed = register_cvar("tj_hook_speed", "1800");
 	server_cmd("sv_alltalk 1");      // voice: everyone hears everyone
 	if (!g_hudSpeed)
 	{
@@ -2044,6 +2053,28 @@ public fw_PostThink(id)
 	if (g_hub)
 		check_portal(id);
 
+	if (g_hook[id])
+	{
+		if (g_inDuel[id] >= 0)
+			hook_stop(id);
+		else
+		{
+			hook_pull(id);
+			g_cur[id] = 0;
+			g_hCount[id] = 0;
+			return FMRES_IGNORED;
+		}
+	}
+
+	if (g_hookAir[id])
+	{
+		if (pev(id, pev_flags) & FL_ONGROUND || pev(id, pev_movetype) == MOVETYPE_FLY)
+			g_hookAir[id] = false;
+		g_cur[id] = 0;
+		g_hCount[id] = 0;
+		return FMRES_IGNORED;
+	}
+
 	if (g_noclip[id] || pev(id, pev_movetype) == MOVETYPE_NOCLIP)
 	{
 		g_cur[id] = 0;
@@ -2524,6 +2555,8 @@ public task_MenuHint(tid)
 
 public client_disconnected(id)
 {
+	g_hook[id] = false;
+	g_hookAir[id] = false;
 	remove_task(id + TASK_HINT);
 	hat_remove(id);
 	cape_remove(id);
@@ -2653,6 +2686,7 @@ public fw_Spawn_Post(id)
 	if (!is_user_alive(id) || g_isReplayBot[id])
 		return HAM_IGNORED;
 
+	hook_stop(id);
 	clear_history(id);
 	g_noclip[id] = false;
 	set_user_noclip(id, 0);
@@ -2687,6 +2721,7 @@ public fw_Killed_Post(victim, attacker, shouldgib)
 		hat_remove(victim);
 		cape_remove(victim);
 		cam_off(victim);
+		hook_stop(victim);
 	}
 }
 
@@ -2734,6 +2769,105 @@ public fw_KnifeDeploy_Post(ent)
 	if (id >= 1 && id <= 32 && g_hideKnife[id])
 		entity_set_string(id, EV_SZ_viewmodel, "");
 	return HAM_IGNORED;
+}
+
+// =====================================================================
+// Hook: hold +hook to fly fast to where you aim. Tricks don't count
+// while hooking (history is cleared), and it is off in duels.
+// =====================================================================
+public cmd_HookOn(id)
+{
+	if (!is_user_alive(id) || g_isReplayBot[id])
+		return PLUGIN_HANDLED;
+	if (g_inDuel[id] >= 0)
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 No hook in duels.");
+		return PLUGIN_HANDLED;
+	}
+	new Float:start[3], Float:view[3], Float:ang[3], Float:dir[3], Float:end[3];
+	pev(id, pev_origin, start);
+	pev(id, pev_view_ofs, view);
+	xs_vec_add(start, view, start);
+	pev(id, pev_v_angle, ang);
+	angle_vector(ang, ANGLEVECTOR_FORWARD, dir);
+	xs_vec_mul_scalar(dir, 8192.0, end);
+	xs_vec_add(start, end, end);
+
+	new tr = create_tr2();
+	engfunc(EngFunc_TraceLine, start, end, IGNORE_MONSTERS, id, tr);
+	new Float:frac;
+	get_tr2(tr, TR_flFraction, frac);
+	get_tr2(tr, TR_vecEndPos, g_hookPos[id]);
+	free_tr2(tr);
+	if (frac >= 1.0 || engfunc(EngFunc_PointContents, g_hookPos[id]) == CONTENTS_SKY)
+	{
+		client_cmd(id, "spk buttons/button10");
+		return PLUGIN_HANDLED;
+	}
+
+	g_hook[id] = true;
+	clear_history(id);
+	// beam from the player to the hook point; killed on release
+	message_begin(MSG_BROADCAST, SVC_TEMPENTITY);
+	write_byte(TE_BEAMENTPOINT);
+	write_short(id);
+	engfunc(EngFunc_WriteCoord, g_hookPos[id][0]);
+	engfunc(EngFunc_WriteCoord, g_hookPos[id][1]);
+	engfunc(EngFunc_WriteCoord, g_hookPos[id][2]);
+	write_short(g_beam);
+	write_byte(0);        // start frame
+	write_byte(0);        // frame rate
+	write_byte(250);      // life (25 s; killed on release)
+	write_byte(10);       // width
+	write_byte(0);        // noise
+	write_byte(90);       // r
+	write_byte(230);      // g
+	write_byte(250);      // b
+	write_byte(200);      // brightness
+	write_byte(0);        // scroll
+	message_end();
+	client_cmd(id, "spk weapons/xbow_hit1");
+	return PLUGIN_HANDLED;
+}
+
+public cmd_HookOff(id)
+{
+	hook_stop(id);
+	return PLUGIN_HANDLED;
+}
+
+hook_stop(id)
+{
+	if (!g_hook[id])
+		return;
+	g_hookAir[id] = false;
+	g_hookAir[id] = is_user_alive(id) != 0;
+	clear_history(id);
+	if (is_user_connected(id))
+	{
+		message_begin(MSG_BROADCAST, SVC_TEMPENTITY);
+		write_byte(TE_KILLBEAM);
+		write_short(id);
+		message_end();
+	}
+}
+
+hook_pull(id)
+{
+	new Float:org[3], Float:vel[3];
+	pev(id, pev_origin, org);
+	xs_vec_sub(g_hookPos[id], org, vel);
+	new Float:dist = xs_vec_len(vel);
+	if (dist < 48.0)
+	{
+		set_pev(id, pev_velocity, Float:{0.0, 0.0, 0.0});     // hang at the point
+		return;
+	}
+	new Float:speed = get_pcvar_float(g_cvHookSpeed);
+	if (speed > dist * 10.0)
+		speed = dist * 10.0;                                  // ease in, don't overshoot
+	xs_vec_mul_scalar(vel, speed / dist, vel);
+	set_pev(id, pev_velocity, vel);
 }
 
 toggle_noclip(id)
@@ -2910,6 +3044,8 @@ public cmd_Say(id)
 		show_main(id);
 	else if (equali(cmd, "tricks") || equali(cmd, "trick"))
 		open_tricks(id);
+	else if (equali(cmd, "hook"))
+		client_print_color(id, print_team_default, "^4[TJ]^1 Hook: hold a key bound to ^4+hook^1 - type in console: ^4bind mouse3 +hook^1 (or any key). Tricks don't count while hooking.");
 	else if (equali(cmd, "spec") || equali(cmd, "spectate") || equali(cmd, "afk"))
 		go_spec(id);
 	else if (equali(cmd, "back") || equali(cmd, "unspec") || equali(cmd, "join"))
