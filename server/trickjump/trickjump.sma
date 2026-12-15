@@ -41,7 +41,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.4"
+#define VERSION "5.5"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -411,6 +411,9 @@ public plugin_init()
 	register_menucmd(register_menuid("TJ DuelMenu"), 1023, "mh_DuelIn");
 
 	register_forward(FM_PlayerPostThink, "fw_PostThink", 1);
+	register_forward(FM_PlayerPreThink, "fw_SemiPre");
+	register_forward(FM_PlayerPostThink, "fw_SemiPost");
+	register_forward(FM_AddToFullPack, "fw_SemiPack", 1);
 	register_forward(FM_StartFrame, "fw_StartFrame", 1);
 	register_forward(FM_EmitSound, "fw_EmitSound");
 	RegisterHam(Ham_Spawn, "player", "fw_Spawn_Post", 1);
@@ -2640,6 +2643,46 @@ public task_SpecList()
 }
 
 // ------------------------------------------------- no fall / hurt sounds
+// ------------------------------------------------- semiclip: walk through
+// players, never stand on their heads (crouched or not)
+new bool:g_semiOff[33];
+
+public fw_SemiPre(id)
+{
+	if (!is_user_alive(id))
+		return FMRES_IGNORED;
+	for (new pl = 1; pl <= 32; pl++)
+	{
+		if (pl == id || !is_user_alive(pl) || pev(pl, pev_solid) != SOLID_SLIDEBOX)
+			continue;
+		set_pev(pl, pev_solid, SOLID_NOT);
+		g_semiOff[pl] = true;
+	}
+	return FMRES_IGNORED;
+}
+
+public fw_SemiPost(id)
+{
+	for (new pl = 1; pl <= 32; pl++)
+	{
+		if (!g_semiOff[pl])
+			continue;
+		g_semiOff[pl] = false;
+		if (is_user_alive(pl))
+			set_pev(pl, pev_solid, SOLID_SLIDEBOX);
+	}
+	return FMRES_IGNORED;
+}
+
+// tell clients other players aren't solid, so prediction doesn't stop or lift you
+public fw_SemiPack(es, e, ent, host, hostflags, player, pset)
+{
+	if (player && ent != host && host >= 1 && host <= 32 && ent >= 1 && ent <= 32
+	 && is_user_alive(host) && is_user_alive(ent))
+		set_es(es, ES_Solid, SOLID_NOT);
+	return FMRES_IGNORED;
+}
+
 bool:quiet_sound(const sample[])
 {
 	return equal(sample, "player/pl_fallpain", 18) || equal(sample, "player/pl_pain", 14)
