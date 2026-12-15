@@ -1,4 +1,4 @@
-$modelname kaytos_pack.mdl
+$modelname kaytos_pack2.mdl
 $cd .
 $cdtexture .
 $scale 1.0

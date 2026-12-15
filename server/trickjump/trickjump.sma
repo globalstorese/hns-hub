@@ -41,7 +41,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.8"
+#define VERSION "5.8.1"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -262,7 +262,7 @@ new g_cvHatOwner;
 // Capes: same idea, worn on the back. Skin = colour * 3 + emblem.
 #define CAPE_MODEL    "models/kaytos_cape2.mdl"
 // Rainbow backpack: worn on the back instead of a cape (one back item at a time)
-#define PACK_MODEL    "models/kaytos_pack.mdl"
+#define PACK_MODEL    "models/kaytos_pack2.mdl"
 new bool:g_packReady, g_packOwned[33], g_packWear[33] = { -1, ... }, g_packEnt[33];
 // KAYTOS USP: the normal USP with KAYTOS textures, for everyone on the server
 #define USP_V_MODEL   "models/kaytos_v_usp.mdl"
