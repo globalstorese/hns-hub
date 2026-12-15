@@ -1,7 +1,7 @@
 {
   "name": "kaytos",
   "productName": "KAYTOS",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "KAYTOS - match history, rounds and player stats for an HnsMatchSystem CS 1.6 server",
   "main": "main.js",
   "private": true,
