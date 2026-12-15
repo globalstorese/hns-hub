@@ -21,11 +21,11 @@ const HOW = {
   green: 'Drops while you play · all five regular hats for 100 tricks', blue: 'Drops while you play · all five regular hats for 100 tricks',
   purple: 'Drops while you play · all five regular hats for 100 tricks', white: 'Finish a trick in every tier from 1 to 7',
   black: 'Finish 10 Tier 7 tricks', rainbow: '0.01 % drop while playing', gold: '0.01 % drop while playing',
-  unique: 'Unique: it can not be obtained or traded'
+  unique: 'Unique: can not be obtained, only given out by admins'
 };
 const PACKS = {
   rainbow: ['Rainbow Backpack', 'mythic', '0.01 % drop while playing'],
-  unique: ['Unique Backpack', 'unique', 'Unique: it can not be obtained or traded']
+  unique: ['Unique Backpack', 'unique', 'Unique: can not be obtained, only given out by admins']
 };
 const CAPE_COLORS = { blue: 'Blue', red: 'Red', green: 'Green' };
 const CAPE_EMBLEMS = { knife: 'Knife', nade: 'Grenade', jumper: 'Jumper' };
@@ -77,7 +77,7 @@ export async function createItem(db, owner, kind, variant, source, note, migKey 
   const serial = await nextSerial(db, kind, variant);
   const [res] = await db.query(
     'INSERT IGNORE INTO kt_items (owner, kind, variant, serial, equipped, tradable, source, note, created, mig_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    [owner, kind, variant, serial, equipped ? 1 : 0, info.rarity === 'unique' ? 0 : 1, source, String(note || '').slice(0, 160), now(), migKey]);
+    [owner, kind, variant, serial, equipped ? 1 : 0, 1, source, String(note || '').slice(0, 160), now(), migKey]);
   if (res.affectedRows) await logMove(db, res.insertId, '', owner, source);
   return res.insertId;
 }
@@ -88,6 +88,10 @@ export async function migrateOld(db) {
   if (migrated) return;
   migrated = true;
   try {
+    if (!(await getSetting(db, 'unique_tradable'))) {        // unique items were briefly untradable
+      await db.query("UPDATE kt_items SET tradable = 1 WHERE variant = 'unique'");
+      await setSetting(db, 'unique_tradable', String(now()));
+    }
     if (await getSetting(db, 'items_migrated')) return;     // only ever once
     const [rows] = await db.query(
       `SELECT h.steamid, h.color, h.reason FROM tj_hats h

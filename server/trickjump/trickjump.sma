@@ -41,7 +41,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.10"
+#define VERSION "5.10.1"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -3012,7 +3012,7 @@ item_grant(id, const steam[], const kind[], const variant[], const source[], con
 			steam, kind, variant, source, enote, t, kind, variant, steam, t - 7 * 86400, DROP_WEEK);
 	else
 		formatex(q, charsmax(q), "INSERT INTO kt_items (owner, kind, variant, serial, source, note, created, tradable) SELECT '%s', '%s', '%s', COALESCE(MAX(serial), 0) + 1, '%s', '%s', %d, %d FROM kt_items WHERE kind = '%s' AND variant = '%s'",
-			steam, kind, variant, source, enote, t, equal(variant, "unique") ? 0 : 1, kind, variant);
+			steam, kind, variant, source, enote, t, 1, kind, variant);
 	data[0] = id;
 	data[1] = id ? get_user_userid(id) : 0;
 	data[2] = announce;
