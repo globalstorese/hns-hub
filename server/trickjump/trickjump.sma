@@ -41,7 +41,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.10.1"
+#define VERSION "5.11"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -266,6 +266,9 @@ new g_cvHatOwner;
 // Rainbow backpack: worn on the back instead of a cape (one back item at a time)
 #define PACK_MODEL    "models/kaytos_pack2.mdl"
 #define PACKU_MODEL   "models/kaytos_packu.mdl"   // Unique Backpack (green / silver, "Cream")
+#define SHELL_MODEL   "models/kaytos_shell.mdl"   // Unique Turtle Shell (back slot, pack index 2)
+#define MASK_MODEL    "models/kaytos_mask.mdl"    // Unique Gas Mask (own face slot)
+new bool:g_maskReady, g_maskOwned[33], g_maskWear[33] = { -1, ... }, g_maskEnt[33];
 new bool:g_packReady, g_packOwned[33], g_packWear[33] = { -1, ... }, g_packEnt[33];
 // KAYTOS USP: the normal USP with KAYTOS textures, for everyone on the server
 #define USP_V_MODEL   "models/kaytos_v_usp.mdl"
@@ -362,11 +365,17 @@ public plugin_precache()
 		precache_model(CAPE_MODEL);
 		g_capeReady = true;
 	}
-	if (file_exists(PACK_MODEL) && file_exists(PACKU_MODEL))
+	if (file_exists(PACK_MODEL) && file_exists(PACKU_MODEL) && file_exists(SHELL_MODEL))
 	{
 		precache_model(PACK_MODEL);
 		precache_model(PACKU_MODEL);
+		precache_model(SHELL_MODEL);
 		g_packReady = true;
+	}
+	if (file_exists(MASK_MODEL))
+	{
+		precache_model(MASK_MODEL);
+		g_maskReady = true;
 	}
 	if (file_exists(HAT_MODEL))
 	{
@@ -1220,6 +1229,8 @@ hat_load(id)
 	g_capeWear[id] = -1;
 	g_packOwned[id] = 0;
 	g_packWear[id] = -1;
+	g_maskOwned[id] = 0;
+	g_maskWear[id] = -1;
 	if (g_tuple == Empty_Handle)
 		return;
 	if (!g_mysql)
@@ -1237,7 +1248,12 @@ item_index(const kind[], const variant[], &isCape)
 	if (equali(kind, "pack"))
 	{
 		isCape = 2;
-		return equali(variant, "rainbow") ? 0 : equali(variant, "unique") ? 1 : -1;
+		return equali(variant, "rainbow") ? 0 : equali(variant, "unique") ? 1 : equali(variant, "shell") ? 2 : -1;
+	}
+	if (equali(kind, "mask"))
+	{
+		isCape = 3;
+		return equali(variant, "gas") ? 0 : -1;
 	}
 	isCape = equali(kind, "cape");
 	if (isCape)
@@ -1259,7 +1275,7 @@ public sql_LoadHats(failstate, Handle:query, error[], errnum, data[], size, Floa
 	}
 	if (!is_user_connected(id) || get_user_userid(id) != data[1])
 		return;
-	new kind[16], variant[32], worn = -1, capeWorn = -1, packWorn = -1, isCape;
+	new kind[16], variant[32], worn = -1, capeWorn = -1, packWorn = -1, maskWorn = -1, isCape;
 	while (SQL_MoreResults(query))
 	{
 		SQL_ReadResult(query, 0, kind, charsmax(kind));
@@ -1268,7 +1284,8 @@ public sql_LoadHats(failstate, Handle:query, error[], errnum, data[], size, Floa
 		new c = item_index(kind, variant, isCape);
 		if (c >= 0)
 		{
-			if (isCape == 2) { g_packOwned[id] |= (1 << c); if (on) packWorn = c; }
+			if (isCape == 3) { g_maskOwned[id] |= (1 << c); if (on) maskWorn = c; }
+			else if (isCape == 2) { g_packOwned[id] |= (1 << c); if (on) packWorn = c; }
 			else if (isCape) { g_capeOwned[id] |= (1 << c); if (on) capeWorn = c; }
 			else { g_hatOwned[id] |= (1 << c); if (on) worn = c; }
 		}
@@ -1277,6 +1294,9 @@ public sql_LoadHats(failstate, Handle:query, error[], errnum, data[], size, Floa
 	g_packWear[id] = packWorn;
 	if (packWorn >= 0 && is_user_alive(id))
 		pack_apply(id);
+	g_maskWear[id] = maskWorn;
+	if (maskWorn >= 0 && is_user_alive(id))
+		mask_apply(id);
 	if (capeWorn >= 0 && (g_capeOwned[id] & (1 << capeWorn)))
 	{
 		g_capeWear[id] = capeWorn;
@@ -1303,6 +1323,38 @@ cape_index(const name[])
 				return c * 3 + e;
 		}
 	return -1;
+}
+
+mask_remove(id)
+{
+	if (g_maskEnt[id] && pev_valid(g_maskEnt[id]))
+		engfunc(EngFunc_RemoveEntity, g_maskEnt[id]);
+	g_maskEnt[id] = 0;
+}
+
+// gas mask: follows the player like the hat, sits on the head bone
+mask_apply(id)
+{
+	if (!g_maskReady || g_maskWear[id] < 0 || !is_user_alive(id))
+	{
+		mask_remove(id);
+		return;
+	}
+	new ent = g_maskEnt[id];
+	if (!ent || !pev_valid(ent))
+	{
+		ent = engfunc(EngFunc_CreateNamedEntity, engfunc(EngFunc_AllocString, "info_target"));
+		if (!pev_valid(ent))
+			return;
+		set_pev(ent, pev_classname, "tj_mask");
+		engfunc(EngFunc_SetModel, ent, MASK_MODEL);
+		set_pev(ent, pev_movetype, MOVETYPE_FOLLOW);
+		set_pev(ent, pev_solid, SOLID_NOT);
+		set_pev(ent, pev_owner, id);
+		g_maskEnt[id] = ent;
+	}
+	set_pev(ent, pev_aiment, id);
+	set_pev(ent, pev_effects, pev(ent, pev_effects) & ~EF_NODRAW);
 }
 
 pack_remove(id)
@@ -1332,7 +1384,7 @@ pack_apply(id)
 		set_pev(ent, pev_owner, id);
 		g_packEnt[id] = ent;
 	}
-	engfunc(EngFunc_SetModel, ent, g_packWear[id] == 1 ? PACKU_MODEL : PACK_MODEL);
+	engfunc(EngFunc_SetModel, ent, g_packWear[id] == 2 ? SHELL_MODEL : g_packWear[id] == 1 ? PACKU_MODEL : PACK_MODEL);
 	set_pev(ent, pev_aiment, id);
 	set_pev(ent, pev_effects, pev(ent, pev_effects) & ~EF_NODRAW);
 }
@@ -2939,8 +2991,8 @@ public sql_Items(failstate, Handle:query, error[], errnum, data[], size, Float:q
 {
 	if (failstate != TQUERY_SUCCESS)
 		return;
-	new hat[33], cape[33], pack[33], wearHat[33], wearCape[33], wearPack[33];
-	for (new i = 0; i < 33; i++) { wearHat[i] = -1; wearCape[i] = -1; wearPack[i] = -1; }
+	new hat[33], cape[33], pack[33], mask[33], wearHat[33], wearCape[33], wearPack[33], wearMask[33];
+	for (new i = 0; i < 33; i++) { wearHat[i] = -1; wearCape[i] = -1; wearPack[i] = -1; wearMask[i] = -1; }
 	new owner[35], kind[16], variant[32], isCape;
 	while (SQL_MoreResults(query))
 	{
@@ -2952,7 +3004,8 @@ public sql_Items(failstate, Handle:query, error[], errnum, data[], size, Float:q
 		new c = item_index(kind, variant, isCape);
 		if (pl && c >= 0)
 		{
-			if (isCape == 2) { pack[pl] |= (1 << c); if (on) wearPack[pl] = c; }
+			if (isCape == 3) { mask[pl] |= (1 << c); if (on) wearMask[pl] = c; }
+			else if (isCape == 2) { pack[pl] |= (1 << c); if (on) wearPack[pl] = c; }
 			else if (isCape) { cape[pl] |= (1 << c); if (on) wearCape[pl] = c; }
 			else { hat[pl] |= (1 << c); if (on) wearHat[pl] = c; }
 		}
@@ -2986,6 +3039,12 @@ public sql_Items(failstate, Handle:query, error[], errnum, data[], size, Float:q
 		{
 			g_packWear[pl] = wearPack[pl];
 			if (g_packWear[pl] >= 0) pack_apply(pl); else { pack_remove(pl); if (g_capeWear[pl] >= 0) cape_apply(pl); }
+		}
+		g_maskOwned[pl] = mask[pl];
+		if (wearMask[pl] != g_maskWear[pl])
+		{
+			g_maskWear[pl] = wearMask[pl];
+			if (g_maskWear[pl] >= 0) mask_apply(pl); else mask_remove(pl);
 		}
 	}
 }
@@ -3158,7 +3217,7 @@ public srv_Give()
 	read_argv(4, a4, charsmax(a4));
 	if (!equal(steam, "STEAM_", 6) || containi(steam, "'") != -1)
 	{
-		server_print("[TJ] kt_give ^"<steamid>^" <hat|cape|pack|all> [variant] [count]   (SteamID in quotes)");
+		server_print("[TJ] kt_give ^"<steamid>^" <hat|cape|pack|mask|all> [variant] [count]   (SteamID in quotes)");
 		return PLUGIN_HANDLED;
 	}
 	new made;
@@ -3169,7 +3228,9 @@ public srv_Give()
 		{
 			item_grant(0, steam, "pack", "rainbow", "grant", "Server console", 0);
 			item_grant(0, steam, "pack", "unique", "grant", "Server console", 0);
-			made += 2;
+			item_grant(0, steam, "pack", "shell", "grant", "Server console", 0);
+			item_grant(0, steam, "mask", "gas", "grant", "Server console", 0);
+			made += 4;
 			for (new c = 0; c < sizeof(g_hatName); c++) { item_grant(0, steam, "hat", g_hatName[c], "grant", "Server console", 0); made++; }
 			for (new c = 0; c < sizeof(g_capeColor); c++)
 				for (new e = 0; e < sizeof(g_capeEmb); e++)
@@ -3189,7 +3250,7 @@ public srv_Give()
 			server_print("[TJ] Unknown item: %s %s", kind, a3);
 			return PLUGIN_HANDLED;
 		}
-		for (new n = 0; n < count; n++) { item_grant(0, steam, isCape == 2 ? "pack" : isCape ? "cape" : "hat", a3, "grant", "Server console", 0); made++; }
+		for (new n = 0; n < count; n++) { item_grant(0, steam, isCape == 3 ? "mask" : isCape == 2 ? "pack" : isCape ? "cape" : "hat", a3, "grant", "Server console", 0); made++; }
 	}
 	server_print("[TJ] Giving %d item(s) to %s.", made, steam);
 	return PLUGIN_HANDLED;
@@ -3270,6 +3331,9 @@ public client_disconnected(id)
 	pack_remove(id);
 	g_packOwned[id] = 0;
 	g_packWear[id] = -1;
+	mask_remove(id);
+	g_maskOwned[id] = 0;
+	g_maskWear[id] = -1;
 	g_speedOn[id] = false;
 	g_pre[id] = 0.0;
 	g_capeOwned[id] = 0;
@@ -3410,6 +3474,8 @@ public fw_Spawn_Post(id)
 		cape_apply(id);
 	if (g_packWear[id] >= 0)
 		pack_apply(id);
+	if (g_maskWear[id] >= 0)
+		mask_apply(id);
 	if (g_third[id])
 		cam_on(id);
 	if (g_hub && g_pZone[id] >= 0)
@@ -3436,6 +3502,7 @@ public fw_Killed_Post(victim, attacker, shouldgib)
 		hat_remove(victim);
 		cape_remove(victim);
 		pack_remove(victim);
+		mask_remove(victim);
 		cam_off(victim);
 		hook_stop(victim);
 	}
@@ -6705,6 +6772,7 @@ go_spec(id)
 	hat_remove(id);
 	cape_remove(id);
 	pack_remove(id);
+	mask_remove(id);
 	if (g_third[id])
 		cam_off(id);
 	if (g_inDuel[id] >= 0)

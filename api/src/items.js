@@ -25,7 +25,11 @@ const HOW = {
 };
 const PACKS = {
   rainbow: ['Rainbow Backpack', 'mythic', '0.01 % drop while playing'],
-  unique: ['Unique Backpack', 'unique', 'Unique: can not be obtained, only given out by admins']
+  unique: ['Unique Backpack', 'unique', 'Unique: can not be obtained, only given out by admins'],
+  shell: ['Unique Turtle Shell', 'unique', 'Unique: can not be obtained, only given out by admins']
+};
+const MASKS = {
+  gas: ['Unique Gas Mask', 'unique', 'Unique: can not be obtained, only given out by admins']
 };
 const CAPE_COLORS = { blue: 'Blue', red: 'Red', green: 'Green' };
 const CAPE_EMBLEMS = { knife: 'Knife', nade: 'Grenade', jumper: 'Jumper' };
@@ -35,6 +39,7 @@ export const RARITY = ['common', 'rare', 'epic', 'legendary', 'mythic', 'unique'
 export function itemInfo(kind, variant) {
   if (kind === 'hat' && HATS[variant]) return { name: HATS[variant][0], rarity: HATS[variant][1], icon: `hat-${variant}`, how: HOW[variant] };
   if (kind === 'pack' && PACKS[variant]) return { name: PACKS[variant][0], rarity: PACKS[variant][1], icon: `pack-${variant}`, how: PACKS[variant][2] };
+  if (kind === 'mask' && MASKS[variant]) return { name: MASKS[variant][0], rarity: MASKS[variant][1], icon: `mask-${variant}`, how: MASKS[variant][2] };
   if (kind === 'cape') {
     const [c, e] = String(variant).split('-');
     if (CAPE_COLORS[c] && CAPE_EMBLEMS[e]) return { name: `${CAPE_COLORS[c]} ${CAPE_EMBLEMS[e]} Cape`, rarity: 'legendary', icon: `cape-${variant}`, how: 'Skill cape: only given out by admins' };
@@ -47,6 +52,7 @@ export function catalog() {
   for (const v of Object.keys(HATS)) out.push({ kind: 'hat', variant: v, ...itemInfo('hat', v) });
   for (const c of Object.keys(CAPE_COLORS)) for (const e of Object.keys(CAPE_EMBLEMS)) out.push({ kind: 'cape', variant: `${c}-${e}`, ...itemInfo('cape', `${c}-${e}`) });
   for (const v of Object.keys(PACKS)) out.push({ kind: 'pack', variant: v, ...itemInfo('pack', v) });
+  for (const v of Object.keys(MASKS)) out.push({ kind: 'mask', variant: v, ...itemInfo('mask', v) });
   return out;
 }
 
@@ -56,6 +62,8 @@ export function typeFromColor(color) {
   if (HATS[c]) return { kind: 'hat', variant: c };
   const p = /^pack-(\w+)$/.exec(c);
   if (p && PACKS[p[1]]) return { kind: 'pack', variant: p[1] };
+  const mk = /^mask-(\w+)$/.exec(c);
+  if (mk && MASKS[mk[1]]) return { kind: 'mask', variant: mk[1] };
   const m = /^cape-(blue|red|green)-(knife|nade|jumper)$/.exec(c);
   if (m) return { kind: 'cape', variant: `${m[1]}-${m[2]}` };
   return null;
@@ -141,7 +149,7 @@ function itemOut(r, inTrade) {
   };
 }
 
-const ORDER = "FIELD(kind, 'hat', 'pack', 'cape'), serial";
+const ORDER = "FIELD(kind, 'hat', 'mask', 'pack', 'cape'), serial";
 
 async function itemsOf(db, steamid) {
   const [rows] = await db.query(
@@ -163,7 +171,7 @@ export async function catalogCounts(db) {
   const [rows] = await db.query('SELECT kind, variant, COUNT(*) AS n FROM kt_items GROUP BY kind, variant');
   const n = new Map(rows.map((r) => [r.kind + ':' + r.variant, Number(r.n)]));
   return catalog().map((c) => ({ ...c, exist: n.get(c.kind + ':' + c.variant) || 0 }))
-    .sort((a, b) => RARITY.indexOf(b.rarity) - RARITY.indexOf(a.rarity) || ['hat', 'pack', 'cape'].indexOf(a.kind) - ['hat', 'pack', 'cape'].indexOf(b.kind));
+    .sort((a, b) => RARITY.indexOf(b.rarity) - RARITY.indexOf(a.rarity) || ['hat', 'mask', 'pack', 'cape'].indexOf(a.kind) - ['hat', 'mask', 'pack', 'cape'].indexOf(b.kind));
 }
 
 export async function publicInventory(db, steamid) {
@@ -179,7 +187,7 @@ export async function equip(db, me, body) {
   const on = !(body && body.equip === false);
   const [[it]] = await db.query('SELECT * FROM kt_items WHERE id = ? AND owner = ?', [id, me.steamid]);
   if (!it) throw new HttpError(404, 'That item is not in your inventory.');
-  const slot = it.kind === 'hat' ? ['hat'] : ['cape', 'pack'];
+  const slot = it.kind === 'hat' ? ['hat'] : it.kind === 'mask' ? ['mask'] : ['cape', 'pack'];
   if (on) await db.query('UPDATE kt_items SET equipped = 0 WHERE owner = ? AND kind IN (?)', [me.steamid, slot]);
   await db.query('UPDATE kt_items SET equipped = ? WHERE id = ?', [on ? 1 : 0, id]);
   return { ok: true, items: await itemsOf(db, me.steamid) };

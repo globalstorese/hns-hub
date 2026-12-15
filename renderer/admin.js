@@ -500,13 +500,15 @@ async function tabTj(body) {
       </section>`;
   };
 
-  const HAT_HEX = { 'pack-rainbow': 'linear-gradient(180deg,#e8483f,#f5d040,#4ccf62,#3f7fe8,#9b5de5)', 'pack-unique': 'linear-gradient(180deg,#18a058,#c8ced4)', unique: 'repeating-linear-gradient(90deg,#18a058 0 4px,#c8ced4 4px 8px)', red: '#e8483f', yellow: '#f5d040', green: '#4ccf62', blue: '#3f7fe8', purple: '#9b5de5', white: '#f2f2f2', black: '#2b2b30', rainbow: 'linear-gradient(90deg,#e8483f,#f5d040,#4ccf62,#3f7fe8,#9b5de5)', gold: 'linear-gradient(135deg,#f9e27d,#c9952c)', all: 'conic-gradient(#e8483f,#f5d040,#4ccf62,#3f7fe8,#9b5de5,#e8483f)' };
+  const HAT_HEX = { 'pack-rainbow': 'linear-gradient(180deg,#e8483f,#f5d040,#4ccf62,#3f7fe8,#9b5de5)', 'pack-unique': 'linear-gradient(180deg,#18a058,#c8ced4)', 'pack-shell': 'radial-gradient(circle,#b8cc80,#5a7a36)', 'mask-gas': 'radial-gradient(circle,#7dff6a 0 30%,#222 32%)', unique: 'repeating-linear-gradient(90deg,#18a058 0 4px,#c8ced4 4px 8px)', red: '#e8483f', yellow: '#f5d040', green: '#4ccf62', blue: '#3f7fe8', purple: '#9b5de5', white: '#f2f2f2', black: '#2b2b30', rainbow: 'linear-gradient(90deg,#e8483f,#f5d040,#4ccf62,#3f7fe8,#9b5de5)', gold: 'linear-gradient(135deg,#f9e27d,#c9952c)', all: 'conic-gradient(#e8483f,#f5d040,#4ccf62,#3f7fe8,#9b5de5,#e8483f)' };
   const CAPE_HEX = { blue: '#245cd6', red: '#ce2626', green: '#28a040' };
   const CAPE_EMB = { knife: 'Knife', nade: 'Grenade', jumper: 'Jumper' };
   const itemName = (c) => {
     if (c === 'all') return 'Everything';
     if (c === 'pack-rainbow') return 'Rainbow backpack';
     if (c === 'pack-unique') return 'Unique backpack';
+    if (c === 'pack-shell') return 'Unique turtle shell';
+    if (c === 'mask-gas') return 'Unique gas mask';
     const m = /^cape-(\w+)-(\w+)$/.exec(c);
     if (m) return `${m[1][0].toUpperCase() + m[1].slice(1)} cape · ${CAPE_EMB[m[2]] || m[2]}`;
     return `${c[0].toUpperCase() + c.slice(1)} hat`;
@@ -525,7 +527,7 @@ async function tabTj(body) {
         <div class="field"><label for="tjhat-color">Item</label><select id="tjhat-color" name="color">
           <optgroup label="Party hats">${colors.map((c) => `<option value="${c}">${itemName(c)}</option>`).join('')}</optgroup>
           <optgroup label="Capes">${(d.capes || []).map((c) => `<option value="${c}">${itemName(c)}</option>`).join('')}</optgroup>
-          <optgroup label="Backpacks">${(d.packs || []).map((c) => `<option value="${c}">${itemName(c)}</option>`).join('')}</optgroup>
+          <optgroup label="Back items and masks">${(d.packs || []).map((c) => `<option value="${c}">${itemName(c)}</option>`).join('')}</optgroup>
           <option value="all">Everything (every hat and cape)</option></select></div>
         <div class="field" style="max-width:90px"><label for="tjhat-count">How many</label><input id="tjhat-count" name="count" type="number" min="1" max="50" value="1"></div>
         <div class="field grow"><label for="tjhat-reason">For what</label><input id="tjhat-reason" name="reason" maxlength="160" placeholder="Landed impossi first try"></div>
