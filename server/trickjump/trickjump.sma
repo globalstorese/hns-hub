@@ -40,7 +40,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "4.7"
+#define VERSION "4.8"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -2561,7 +2561,7 @@ reset_player(id)
 	g_cpHave[id] = false;
 	g_gun[id][0] = g_gun[id][1] = -1;
 	g_specSaved[id] = false;
-	g_god[id] = false;
+	g_god[id] = true;           // godmode is always on
 	g_hideKnife[id] = false;
 	g_showName[id] = true;
 	g_showAll[id] = false;
@@ -2816,10 +2816,11 @@ go_cp(id)
 
 toggle_god(id)
 {
-	g_god[id] = !g_god[id];
+	// /god: godmode is always on, just make sure it is
+	g_god[id] = true;
 	if (is_user_alive(id))
-		set_user_godmode(id, g_god[id] ? 1 : 0);
-	client_print_color(id, print_team_default, "^4[TJ]^1 Godmode %s", g_god[id] ? "^4ON" : "^3OFF");
+		set_user_godmode(id, 1);
+	client_print_color(id, print_team_default, "^4[TJ]^1 Godmode is always ^4ON^1 on this server.");
 }
 
 toggle_knife(id)
@@ -3070,20 +3071,19 @@ show_main(id)
 		len += formatex(menu[len], charsmax(menu) - len, "\d2. Go to checkpoint (GCP)^n^n");
 	len += formatex(menu[len], charsmax(menu) - len, "\r3. \wTricks \d(Tier 1-9)^n");
 	len += formatex(menu[len], charsmax(menu) - len, "\r4. \wNoclip %s^n", g_noclip[id] ? "\y[ON]" : "\d[OFF]");
-	len += formatex(menu[len], charsmax(menu) - len, "\r5. \wGodmode %s^n", g_god[id] ? "\y[ON]" : "\d[OFF]");
-	len += formatex(menu[len], charsmax(menu) - len, "\r6. \wHide knife %s^n", g_hideKnife[id] ? "\y[ON]" : "\d[OFF]");
-	len += formatex(menu[len], charsmax(menu) - len, "\r7. \wShow trigger name %s^n", g_showName[id] ? "\y[ON]" : "\d[OFF]");
+	len += formatex(menu[len], charsmax(menu) - len, "\r5. \wHide knife %s^n", g_hideKnife[id] ? "\y[ON]" : "\d[OFF]");
+	len += formatex(menu[len], charsmax(menu) - len, "\r6. \wShow trigger name %s^n", g_showName[id] ? "\y[ON]" : "\d[OFF]");
 	if (g_selTrick[id] >= 0 && g_trickActive[g_selTrick[id]])
-		len += formatex(menu[len], charsmax(menu) - len, "\r8. \wGo to \y%s^n", g_trickName[g_selTrick[id]]);
+		len += formatex(menu[len], charsmax(menu) - len, "\r7. \wGo to \y%s^n", g_trickName[g_selTrick[id]]);
 	else
-		len += formatex(menu[len], charsmax(menu) - len, "\d8. Go to trick start^n");
+		len += formatex(menu[len], charsmax(menu) - len, "\d7. Go to trick start^n");
 	if (is_tadmin(id))
-		len += formatex(menu[len], charsmax(menu) - len, "^n\r9. \yTAdmin^n");
+		len += formatex(menu[len], charsmax(menu) - len, "^n\r8. \yTAdmin^n");
 	else if (g_hub)
-		len += formatex(menu[len], charsmax(menu) - len, "^n\r9. \wMaps \d(/maps)^n");
+		len += formatex(menu[len], charsmax(menu) - len, "^n\r8. \wMaps \d(/maps)^n");
 	len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \wExit");
 
-	show_menu(id, MENU_KEY_1 | MENU_KEY_2 | MENU_KEY_3 | MENU_KEY_4 | MENU_KEY_5 | MENU_KEY_6 | MENU_KEY_7 | MENU_KEY_8 | MENU_KEY_9 | MENU_KEY_0, menu, -1, "TJ Main");
+	show_menu(id, MENU_KEY_1 | MENU_KEY_2 | MENU_KEY_3 | MENU_KEY_4 | MENU_KEY_5 | MENU_KEY_6 | MENU_KEY_7 | MENU_KEY_8 | MENU_KEY_0, menu, -1, "TJ Main");
 }
 
 public mh_Main(id, key)
@@ -3094,11 +3094,10 @@ public mh_Main(id, key)
 		case 1: go_cp(id);
 		case 2: { open_tricks(id); return PLUGIN_HANDLED; }
 		case 3: toggle_noclip(id);
-		case 4: toggle_god(id);
-		case 5: toggle_knife(id);
-		case 6: g_showName[id] = !g_showName[id];
-		case 7: goto_trick(id, g_selTrick[id]);
-		case 8:
+		case 4: toggle_knife(id);
+		case 5: g_showName[id] = !g_showName[id];
+		case 6: goto_trick(id, g_selTrick[id]);
+		case 7:
 		{
 			if (is_tadmin(id)) { show_admin(id); return PLUGIN_HANDLED; }
 			if (g_hub) { show_maps(id); return PLUGIN_HANDLED; }
@@ -5721,14 +5720,13 @@ show_duel_in(id)
 			len += formatex(menu[len], charsmax(menu) - len, "\r2. \wGo to checkpoint \d(GCP)^n^n");
 		else
 			len += formatex(menu[len], charsmax(menu) - len, "\d2. Go to checkpoint (GCP)^n^n");
-		len += formatex(menu[len], charsmax(menu) - len, "\r3. \wGodmode %s^n", g_god[id] ? "\y[ON]" : "\d[OFF]");
-		len += formatex(menu[len], charsmax(menu) - len, "\r4. \wBack to the trick start \d(/r)^n");
+		len += formatex(menu[len], charsmax(menu) - len, "\r3. \wBack to the trick start \d(/r)^n");
 	}
 	else
-		len += formatex(menu[len], charsmax(menu) - len, "\d1. Save checkpoint (CP)^n2. Go to checkpoint (GCP)^n3. Godmode^n4. Back to the trick start^n");
-	len += formatex(menu[len], charsmax(menu) - len, "\r5. \w%s^n", g_dState[d] == DS_RUN ? "Forfeit" : "Cancel");
+		len += formatex(menu[len], charsmax(menu) - len, "\d1. Save checkpoint (CP)^n2. Go to checkpoint (GCP)^n3. Back to the trick start^n");
+	len += formatex(menu[len], charsmax(menu) - len, "\r4. \w%s^n", g_dState[d] == DS_RUN ? "Forfeit" : "Cancel");
 	len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \wClose");
-	show_menu(id, MENU_KEY_1 | MENU_KEY_2 | MENU_KEY_3 | MENU_KEY_4 | MENU_KEY_5 | MENU_KEY_0, menu, -1, "TJ DuelMenu");
+	show_menu(id, MENU_KEY_1 | MENU_KEY_2 | MENU_KEY_3 | MENU_KEY_4 | MENU_KEY_0, menu, -1, "TJ DuelMenu");
 }
 
 public mh_DuelIn(id, key)
@@ -5741,9 +5739,8 @@ public mh_DuelIn(id, key)
 	{
 		case 0: if (run) save_cp(id);
 		case 1: if (run) go_cp(id);
-		case 2: if (run) toggle_god(id);
-		case 3: if (run) duel_restart(id);
-		case 4: { duel_leave(id, "gave up"); return PLUGIN_HANDLED; }
+		case 2: if (run) duel_restart(id);
+		case 3: { duel_leave(id, "gave up"); return PLUGIN_HANDLED; }
 		default: return PLUGIN_HANDLED;
 	}
 	if (g_inDuel[id] >= 0)
