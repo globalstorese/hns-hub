@@ -41,7 +41,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.9"
+#define VERSION "5.10"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -256,15 +256,16 @@ new bool:g_showName[33];
 new bool:g_showAll[33];
 new g_steam[33][35];
 // Party hats: given out from the client admin (tj_hats), worn with /hat. One model, one skin per colour.
-#define HAT_MODEL     "models/kaytos_partyhat.mdl"
+#define HAT_MODEL     "models/kaytos_partyhat2.mdl"
 #define HAT_ALL       (1 << 9) - 1
-new const g_hatName[][] = { "red", "yellow", "green", "blue", "purple", "white", "black", "rainbow", "gold" };
+new const g_hatName[][] = { "red", "yellow", "green", "blue", "purple", "white", "black", "rainbow", "gold", "unique" };
 new bool:g_hatReady, g_hatOwned[33], g_hatWear[33] = { -1, ... }, g_hatEnt[33];
 new g_cvHatOwner;
 // Capes: same idea, worn on the back. Skin = colour * 3 + emblem.
 #define CAPE_MODEL    "models/kaytos_cape2.mdl"
 // Rainbow backpack: worn on the back instead of a cape (one back item at a time)
 #define PACK_MODEL    "models/kaytos_pack2.mdl"
+#define PACKU_MODEL   "models/kaytos_packu.mdl"   // Unique Backpack (green / silver, "Cream")
 new bool:g_packReady, g_packOwned[33], g_packWear[33] = { -1, ... }, g_packEnt[33];
 // KAYTOS USP: the normal USP with KAYTOS textures, for everyone on the server
 #define USP_V_MODEL   "models/kaytos_v_usp.mdl"
@@ -361,9 +362,10 @@ public plugin_precache()
 		precache_model(CAPE_MODEL);
 		g_capeReady = true;
 	}
-	if (file_exists(PACK_MODEL))
+	if (file_exists(PACK_MODEL) && file_exists(PACKU_MODEL))
 	{
 		precache_model(PACK_MODEL);
+		precache_model(PACKU_MODEL);
 		g_packReady = true;
 	}
 	if (file_exists(HAT_MODEL))
@@ -1235,7 +1237,7 @@ item_index(const kind[], const variant[], &isCape)
 	if (equali(kind, "pack"))
 	{
 		isCape = 2;
-		return equali(variant, "rainbow") ? 0 : -1;
+		return equali(variant, "rainbow") ? 0 : equali(variant, "unique") ? 1 : -1;
 	}
 	isCape = equali(kind, "cape");
 	if (isCape)
@@ -1325,12 +1327,12 @@ pack_apply(id)
 		if (!pev_valid(ent))
 			return;
 		set_pev(ent, pev_classname, "tj_pack");
-		engfunc(EngFunc_SetModel, ent, PACK_MODEL);
 		set_pev(ent, pev_movetype, MOVETYPE_FOLLOW);
 		set_pev(ent, pev_solid, SOLID_NOT);
 		set_pev(ent, pev_owner, id);
 		g_packEnt[id] = ent;
 	}
+	engfunc(EngFunc_SetModel, ent, g_packWear[id] == 1 ? PACKU_MODEL : PACK_MODEL);
 	set_pev(ent, pev_aiment, id);
 	set_pev(ent, pev_effects, pev(ent, pev_effects) & ~EF_NODRAW);
 }
@@ -3009,8 +3011,8 @@ item_grant(id, const steam[], const kind[], const variant[], const source[], con
 		formatex(q, charsmax(q), "INSERT INTO kt_items (owner, kind, variant, serial, source, note, created) SELECT '%s', '%s', '%s', COALESCE(MAX(serial), 0) + 1, '%s', '%s', %d FROM kt_items WHERE kind = '%s' AND variant = '%s' HAVING (SELECT COUNT(*) FROM kt_items WHERE owner = '%s' AND source = 'drop' AND variant IN ('red','yellow','green','blue','purple') AND created > %d) < %d",
 			steam, kind, variant, source, enote, t, kind, variant, steam, t - 7 * 86400, DROP_WEEK);
 	else
-		formatex(q, charsmax(q), "INSERT INTO kt_items (owner, kind, variant, serial, source, note, created) SELECT '%s', '%s', '%s', COALESCE(MAX(serial), 0) + 1, '%s', '%s', %d FROM kt_items WHERE kind = '%s' AND variant = '%s'",
-			steam, kind, variant, source, enote, t, kind, variant);
+		formatex(q, charsmax(q), "INSERT INTO kt_items (owner, kind, variant, serial, source, note, created, tradable) SELECT '%s', '%s', '%s', COALESCE(MAX(serial), 0) + 1, '%s', '%s', %d, %d FROM kt_items WHERE kind = '%s' AND variant = '%s'",
+			steam, kind, variant, source, enote, t, equal(variant, "unique") ? 0 : 1, kind, variant);
 	data[0] = id;
 	data[1] = id ? get_user_userid(id) : 0;
 	data[2] = announce;
@@ -3166,7 +3168,8 @@ public srv_Give()
 		for (new n = 0; n < count; n++)
 		{
 			item_grant(0, steam, "pack", "rainbow", "grant", "Server console", 0);
-			made++;
+			item_grant(0, steam, "pack", "unique", "grant", "Server console", 0);
+			made += 2;
 			for (new c = 0; c < sizeof(g_hatName); c++) { item_grant(0, steam, "hat", g_hatName[c], "grant", "Server console", 0); made++; }
 			for (new c = 0; c < sizeof(g_capeColor); c++)
 				for (new e = 0; e < sizeof(g_capeEmb); e++)

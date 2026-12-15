@@ -8,7 +8,7 @@
 //   options.compact                                     smaller layout (in-game window)
 
 (() => {
-  const RARITY_NAME = { common: 'Common', rare: 'Rare', epic: 'Epic', legendary: 'Legendary', mythic: 'Mythic' };
+  const RARITY_NAME = { common: 'Common', rare: 'Rare', epic: 'Epic', legendary: 'Legendary', mythic: 'Mythic', unique: 'Unique' };
   const H = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const IC = {
     back: '<svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>',
@@ -17,6 +17,7 @@
     x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
     plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
     box: '<svg viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 4-9-4zM3 7v10l9 4 9-4V7M12 11v10"/></svg>',
+    book: '<svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2V5zM4 19a2 2 0 0 1 2-2h13"/></svg>',
     lock: '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>'
   };
 
@@ -101,9 +102,10 @@
           <div class="inv-tabs" role="tablist">
             <button type="button" role="tab" data-iv="tab-items" aria-selected="${st.view === 'items'}">${IC.box}Items</button>
             <button type="button" role="tab" data-iv="tab-trades" aria-selected="${st.view === 'trades'}">${IC.swap}Trades${open.length ? `<span class="inv-badge${incoming ? ' hot' : ''}">${open.length}</span>` : ''}</button>
+            <button type="button" role="tab" data-iv="tab-catalog" aria-selected="${st.view === 'catalog'}">${IC.book}All items</button>
           </div>
         </div>`;
-      root.innerHTML = head + (st.view === 'trades' ? tradesView() : itemsView());
+      root.innerHTML = head + (st.view === 'trades' ? tradesView() : st.view === 'catalog' ? catalogView() : itemsView());
       if (st.view === 'trades' && st.picker) setTimeout(() => root.querySelector('.inv-pick input')?.focus(), 0);
     }
 
@@ -126,6 +128,40 @@
         </div>`;
     }
 
+    // every item in the game and how to get it
+    function catalogView() {
+      const list = st.inv.catalog || [];
+      if (!list.length) return '<div class="inv-empty">The item list could not be loaded.</div>';
+      const own = new Map();
+      for (const i of st.inv.items) own.set(i.kind + ':' + i.variant, (own.get(i.kind + ':' + i.variant) || 0) + 1);
+      const kindName = (k) => (k === 'hat' ? 'Hat' : k === 'pack' ? 'Backpack' : 'Cape');
+      const groups = [];
+      for (const c of list) {
+        let g = groups.find((x) => x.rarity === c.rarity);
+        if (!g) groups.push(g = { rarity: c.rarity, items: [] });
+        g.items.push(c);
+      }
+      return `
+        <div class="inv-cat">
+          <p class="inv-cat-intro">Every item in the game, rarest first, and how to get it.</p>
+          ${groups.map((g) => `
+            <div class="inv-group r-${H(g.rarity)}"><span class="inv-rarity r-${H(g.rarity)}">${H(RARITY_NAME[g.rarity] || g.rarity)}</span></div>
+            ${g.items.map((c) => {
+              const n = own.get(c.kind + ':' + c.variant) || 0;
+              return `
+              <div class="inv-crow r-${H(c.rarity)}${n ? ' own' : ''}">
+                <span class="inv-cicon">${icon(c)}</span>
+                <span class="inv-cmain">
+                  <b>${H(c.name)}</b>
+                  <span class="inv-ckind">${kindName(c.kind)}${c.exist ? ` · ${c.exist} in the game` : ' · none in the game yet'}</span>
+                  <span class="inv-chow">${H(c.how || '')}</span>
+                </span>
+                ${n ? `<span class="inv-cown">${IC.check}You have ${n}</span>` : ''}
+              </div>`;
+            }).join('')}`).join('')}
+        </div>`;
+    }
+
     function detail(g) {
       const it = g.equipped || g.items[0];
       const inTrade = g.items.filter((i) => i.inTrade).length;
@@ -141,6 +177,7 @@
               ? `<button class="btn ghost" type="button" data-iv-equip="${g.equipped.id}" data-on="0">Take off</button>`
               : `<button class="btn primary" type="button" data-iv-equip="${it.id}" data-on="1">Wear it</button>`}
             ${g.free.length ? `<button class="btn ghost" type="button" data-iv="trade-item" data-item="${H(g.key)}">${IC.swap}Trade</button>` : ''}
+            ${g.items.every((i) => !i.tradable) ? `<span class="inv-note dim">${IC.lock}Can't be traded</span>` : ''}
           </div>
           ${inTrade ? `<div class="inv-note">${IC.lock}${inTrade === g.count ? 'In an open trade.' : `${inTrade} of them in an open trade.`}</div>` : ''}
           ${g.how ? `<div class="inv-how">${H(g.how)}</div>` : ''}
@@ -319,6 +356,7 @@
       const k = b.dataset.iv;
       if (k === 'tab-items') { st.view = 'items'; render(); }
       else if (k === 'tab-trades') { st.view = 'trades'; render(); }
+      else if (k === 'tab-catalog') { st.view = 'catalog'; render(); }
       else if (k === 'close-detail') { st.picked = null; render(); }
       else if (b.dataset.ivPick) { st.picked = b.dataset.ivPick === st.picked ? null : b.dataset.ivPick; render(); }
       else if (b.dataset.ivFilter) { st.filter = b.dataset.ivFilter; render(); }

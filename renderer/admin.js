@@ -500,12 +500,13 @@ async function tabTj(body) {
       </section>`;
   };
 
-  const HAT_HEX = { 'pack-rainbow': 'linear-gradient(180deg,#e8483f,#f5d040,#4ccf62,#3f7fe8,#9b5de5)', red: '#e8483f', yellow: '#f5d040', green: '#4ccf62', blue: '#3f7fe8', purple: '#9b5de5', white: '#f2f2f2', black: '#2b2b30', rainbow: 'linear-gradient(90deg,#e8483f,#f5d040,#4ccf62,#3f7fe8,#9b5de5)', gold: 'linear-gradient(135deg,#f9e27d,#c9952c)', all: 'conic-gradient(#e8483f,#f5d040,#4ccf62,#3f7fe8,#9b5de5,#e8483f)' };
+  const HAT_HEX = { 'pack-rainbow': 'linear-gradient(180deg,#e8483f,#f5d040,#4ccf62,#3f7fe8,#9b5de5)', 'pack-unique': 'linear-gradient(180deg,#18a058,#c8ced4)', unique: 'repeating-linear-gradient(90deg,#18a058 0 4px,#c8ced4 4px 8px)', red: '#e8483f', yellow: '#f5d040', green: '#4ccf62', blue: '#3f7fe8', purple: '#9b5de5', white: '#f2f2f2', black: '#2b2b30', rainbow: 'linear-gradient(90deg,#e8483f,#f5d040,#4ccf62,#3f7fe8,#9b5de5)', gold: 'linear-gradient(135deg,#f9e27d,#c9952c)', all: 'conic-gradient(#e8483f,#f5d040,#4ccf62,#3f7fe8,#9b5de5,#e8483f)' };
   const CAPE_HEX = { blue: '#245cd6', red: '#ce2626', green: '#28a040' };
   const CAPE_EMB = { knife: 'Knife', nade: 'Grenade', jumper: 'Jumper' };
   const itemName = (c) => {
     if (c === 'all') return 'Everything';
     if (c === 'pack-rainbow') return 'Rainbow backpack';
+    if (c === 'pack-unique') return 'Unique backpack';
     const m = /^cape-(\w+)-(\w+)$/.exec(c);
     if (m) return `${m[1][0].toUpperCase() + m[1].slice(1)} cape · ${CAPE_EMB[m[2]] || m[2]}`;
     return `${c[0].toUpperCase() + c.slice(1)} hat`;
@@ -516,7 +517,7 @@ async function tabTj(body) {
     return `<span class="hat-dot" style="background:${HAT_HEX[c] || '#888'}" title="${esc(itemName(c))}"></span>`;
   };
   const viewHats = () => {
-    const colors = d.hatColors || ['red', 'yellow', 'green', 'blue', 'purple', 'white', 'black', 'rainbow', 'gold'];
+    const colors = d.hatColors || ['red', 'yellow', 'green', 'blue', 'purple', 'white', 'black', 'rainbow', 'gold', 'unique'];
     const form = perm('admins') ? `
       <form class="card form inline" id="tjhat-form" autocomplete="off">
         <div class="field grow"><label for="tjhat-steam">SteamID or Steam profile link</label><input id="tjhat-steam" name="steamid" required placeholder="STEAM_0:1:12345678" spellcheck="false"></div>

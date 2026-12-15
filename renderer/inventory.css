@@ -1,12 +1,12 @@
 /* Inventory + trading (client, website and the in-game window) */
 .inv-root {
-  --r-common: #9aa7b8; --r-rare: #4da3ff; --r-epic: #b46bff; --r-legendary: #ffb84d; --r-mythic: #ff5f7a;
+  --r-common: #9aa7b8; --r-rare: #4da3ff; --r-epic: #b46bff; --r-legendary: #ffb84d; --r-mythic: #ff5f7a; --r-unique: #3fd68a;
   --cy: var(--cyan, #2ae4f8);
   color: var(--text, #e9f1fa);
 }
 .inv-root svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .inv-root .r-common { --rc: var(--r-common); } .inv-root .r-rare { --rc: var(--r-rare); } .inv-root .r-epic { --rc: var(--r-epic); }
-.inv-root .r-legendary { --rc: var(--r-legendary); } .inv-root .r-mythic { --rc: var(--r-mythic); }
+.inv-root .r-legendary { --rc: var(--r-legendary); } .inv-root .r-mythic { --rc: var(--r-mythic); } .inv-root .r-unique { --rc: var(--r-unique); }
 
 .inv-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
 .inv-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 12px; }
@@ -149,3 +149,24 @@
 .inv-card:hover .inv-all { opacity: 1; }
 .inv-all:hover { filter: brightness(1.15); }
 .inv-how { margin-top: 10px; padding: 8px 10px; border-radius: 4px; background: rgba(143, 208, 255, .06); color: #c6d3e4; font-size: 12.5px; }
+
+/* unique: green and silver shimmer */
+.inv-rarity.r-unique { background: linear-gradient(90deg, #3fd68a, #dfe6ea, #3fd68a); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: inv-shine 3s linear infinite; }
+@keyframes inv-shine { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .inv-rarity.r-unique { animation: none; } }
+
+/* All items */
+.inv-cat { max-width: 860px; }
+.inv-cat-intro { margin: 0 0 4px; color: #9fb0c6; font-size: 14px; }
+.inv-cat .inv-group { padding-top: 20px; }
+.inv-crow { display: flex; align-items: center; gap: 14px; padding: 10px 14px; margin-bottom: 6px; border-radius: 8px; background: rgba(255, 255, 255, .03); border: 1px solid rgba(255, 255, 255, .05); border-left: 3px solid var(--rc); }
+.inv-crow.own { background: color-mix(in srgb, var(--rc) 8%, rgba(255, 255, 255, .03)); }
+.inv-cicon .inv-ic { width: 60px; height: 60px; }
+.inv-cmain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.inv-cmain b { font: 700 16px/1.2 var(--head, sans-serif); }
+.inv-ckind { color: #7f91a8; font-size: 12px; }
+.inv-chow { color: #c6d3e4; font-size: 13.5px; }
+.inv-cown { display: inline-flex; align-items: center; gap: 5px; color: var(--rc); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.inv-cown svg { width: 15px; height: 15px; }
+.inv-root.compact .inv-cicon .inv-ic { width: 46px; height: 46px; }
+.inv-root.compact .inv-crow { padding: 8px 10px; gap: 10px; }

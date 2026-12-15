@@ -13,22 +13,28 @@ import { signPayload } from './auth.js';
 const HATS = {
   red: ['Red Party Hat', 'common'], yellow: ['Yellow Party Hat', 'common'], green: ['Green Party Hat', 'common'],
   blue: ['Blue Party Hat', 'common'], purple: ['Purple Party Hat', 'common'], white: ['White Party Hat', 'epic'],
-  black: ['Black Party Hat', 'legendary'], rainbow: ['Rainbow Party Hat', 'mythic'], gold: ['Gold Party Hat', 'mythic']
+  black: ['Black Party Hat', 'legendary'], rainbow: ['Rainbow Party Hat', 'mythic'], gold: ['Gold Party Hat', 'mythic'],
+  unique: ['Unique Party Hat', 'unique']
 };
 const HOW = {
   red: 'Drops while you play · all five regular hats for 100 tricks', yellow: 'Drops while you play · all five regular hats for 100 tricks',
   green: 'Drops while you play · all five regular hats for 100 tricks', blue: 'Drops while you play · all five regular hats for 100 tricks',
   purple: 'Drops while you play · all five regular hats for 100 tricks', white: 'Finish a trick in every tier from 1 to 7',
-  black: 'Finish 10 Tier 7 tricks', rainbow: '0.01 % drop while playing', gold: '0.01 % drop while playing'
+  black: 'Finish 10 Tier 7 tricks', rainbow: '0.01 % drop while playing', gold: '0.01 % drop while playing',
+  unique: 'Unique: it can not be obtained or traded'
+};
+const PACKS = {
+  rainbow: ['Rainbow Backpack', 'mythic', '0.01 % drop while playing'],
+  unique: ['Unique Backpack', 'unique', 'Unique: it can not be obtained or traded']
 };
 const CAPE_COLORS = { blue: 'Blue', red: 'Red', green: 'Green' };
 const CAPE_EMBLEMS = { knife: 'Knife', nade: 'Grenade', jumper: 'Jumper' };
 
-export const RARITY = ['common', 'rare', 'epic', 'legendary', 'mythic'];
+export const RARITY = ['common', 'rare', 'epic', 'legendary', 'mythic', 'unique'];
 
 export function itemInfo(kind, variant) {
   if (kind === 'hat' && HATS[variant]) return { name: HATS[variant][0], rarity: HATS[variant][1], icon: `hat-${variant}`, how: HOW[variant] };
-  if (kind === 'pack' && variant === 'rainbow') return { name: 'Rainbow Backpack', rarity: 'mythic', icon: 'pack-rainbow', how: '0.01 % drop while playing' };
+  if (kind === 'pack' && PACKS[variant]) return { name: PACKS[variant][0], rarity: PACKS[variant][1], icon: `pack-${variant}`, how: PACKS[variant][2] };
   if (kind === 'cape') {
     const [c, e] = String(variant).split('-');
     if (CAPE_COLORS[c] && CAPE_EMBLEMS[e]) return { name: `${CAPE_COLORS[c]} ${CAPE_EMBLEMS[e]} Cape`, rarity: 'legendary', icon: `cape-${variant}`, how: 'Skill cape: only given out by admins' };
@@ -40,7 +46,7 @@ export function catalog() {
   const out = [];
   for (const v of Object.keys(HATS)) out.push({ kind: 'hat', variant: v, ...itemInfo('hat', v) });
   for (const c of Object.keys(CAPE_COLORS)) for (const e of Object.keys(CAPE_EMBLEMS)) out.push({ kind: 'cape', variant: `${c}-${e}`, ...itemInfo('cape', `${c}-${e}`) });
-  out.push({ kind: 'pack', variant: 'rainbow', ...itemInfo('pack', 'rainbow') });
+  for (const v of Object.keys(PACKS)) out.push({ kind: 'pack', variant: v, ...itemInfo('pack', v) });
   return out;
 }
 
@@ -48,7 +54,8 @@ export function catalog() {
 export function typeFromColor(color) {
   const c = String(color || '').toLowerCase();
   if (HATS[c]) return { kind: 'hat', variant: c };
-  if (c === 'pack-rainbow') return { kind: 'pack', variant: 'rainbow' };
+  const p = /^pack-(\w+)$/.exec(c);
+  if (p && PACKS[p[1]]) return { kind: 'pack', variant: p[1] };
   const m = /^cape-(blue|red|green)-(knife|nade|jumper)$/.exec(c);
   if (m) return { kind: 'cape', variant: `${m[1]}-${m[2]}` };
   return null;
@@ -65,11 +72,12 @@ async function logMove(db, itemId, from, to, how) {
 }
 
 export async function createItem(db, owner, kind, variant, source, note, migKey = null, equipped = 0) {
-  if (!itemInfo(kind, variant)) throw new HttpError(400, 'Unknown item.');
+  const info = itemInfo(kind, variant);
+  if (!info) throw new HttpError(400, 'Unknown item.');
   const serial = await nextSerial(db, kind, variant);
   const [res] = await db.query(
-    'INSERT IGNORE INTO kt_items (owner, kind, variant, serial, equipped, source, note, created, mig_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    [owner, kind, variant, serial, equipped ? 1 : 0, source, String(note || '').slice(0, 160), now(), migKey]);
+    'INSERT IGNORE INTO kt_items (owner, kind, variant, serial, equipped, tradable, source, note, created, mig_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [owner, kind, variant, serial, equipped ? 1 : 0, info.rarity === 'unique' ? 0 : 1, source, String(note || '').slice(0, 160), now(), migKey]);
   if (res.affectedRows) await logMove(db, res.insertId, '', owner, source);
   return res.insertId;
 }
@@ -143,7 +151,15 @@ async function itemsOf(db, steamid) {
 export async function inventory(db, me) {
   await migrateOld(db);
   await expireTrades(db);
-  return { me: { id: me.steamid, name: me.name, avatar: me.avatar || null }, items: await itemsOf(db, me.steamid), trades: await tradeList(db, me) };
+  return { me: { id: me.steamid, name: me.name, avatar: me.avatar || null }, items: await itemsOf(db, me.steamid), trades: await tradeList(db, me), catalog: await catalogCounts(db) };
+}
+
+// every item in the game, rarest first, with how many exist
+export async function catalogCounts(db) {
+  const [rows] = await db.query('SELECT kind, variant, COUNT(*) AS n FROM kt_items GROUP BY kind, variant');
+  const n = new Map(rows.map((r) => [r.kind + ':' + r.variant, Number(r.n)]));
+  return catalog().map((c) => ({ ...c, exist: n.get(c.kind + ':' + c.variant) || 0 }))
+    .sort((a, b) => RARITY.indexOf(b.rarity) - RARITY.indexOf(a.rarity) || ['hat', 'pack', 'cape'].indexOf(a.kind) - ['hat', 'pack', 'cape'].indexOf(b.kind));
 }
 
 export async function publicInventory(db, steamid) {
