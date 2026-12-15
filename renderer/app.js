@@ -179,7 +179,7 @@ function gameIcon(key) {
 }
 
 // Pages that belong to one section; opening one switches to that section.
-const TJ_PAGES = ['tj-home', 'tj', 'trick', 'tj-leaders', 'tj-ranked'];
+const TJ_PAGES = ['tj-home', 'tj', 'trick', 'tj-leaders', 'tj-ranked', 'inventory'];
 const HNS_PAGES = ['play', 'home', 'matches', 'match', 'ranked', 'duel'];
 let lastTj = null; // latest Trick Jump overview (sidebar status)
 function savedGame() {
@@ -1192,6 +1192,29 @@ function tjRankedRow(p) {
     </a>`;
 }
 
+// ---------------------------------------------------------------- inventory
+let invView = null;
+function stopInventory() {
+  if (invView) { invView.destroy(); invView = null; }
+}
+// #/inventory  ·  #/inventory/trade/ID  ·  #/inventory/with/STEAMID
+function screenInventory(arg, arg2) {
+  view.innerHTML = '<section class="inv-page-card"><div id="inv-mount"></div></section>';
+  if (!play.account) {
+    document.getElementById('inv-mount').innerHTML = '<div class="inv-empty">Sign in through Steam to see your inventory.</div>';
+    return;
+  }
+  invView = KTInv.mount(document.getElementById('inv-mount'), {
+    call: (m, p, b) => hns.account.call(m, p, b),
+    pub: (p) => (p === '/tj' ? hns.tj() : hns.home()),
+    toast,
+    img: 'img/items/',
+    tradeId: arg === 'trade' ? arg2 : null,
+    startWith: arg === 'with' ? arg2 : null
+  });
+  if (arg) history.replaceState(null, '', '#/inventory');
+}
+
 async function screenTjRanked() {
   const r = await hns.tjRanked();
   const rows = r.players.map(tjRankedRow).join('');
@@ -1655,6 +1678,7 @@ async function route(quiet) {
 async function loadPage(quiet) {
   stopLiveMix();
   stopPlayView();
+  stopInventory();
   const hash = location.hash || (play.account && game === 'cs16' ? '#/play' : '#/home');
   const [, page, arg, arg2] = hash.split('/');
   // Each section (HNS Matches / Trick Jump) has its own pages: follow the page.
@@ -1684,6 +1708,7 @@ async function loadPage(quiet) {
       case 'duel': await screenDuel(); break;
       case 'tj': await screenTj(arg, decodeURIComponent(arg2 || '')); break;
       case 'tj-ranked': await screenTjRanked(); break;
+      case 'inventory': screenInventory(arg, decodeURIComponent(arg2 || '')); break;
       case 'tj-home': await screenTjHome(); break;
       case 'tj-leaders': await screenTjLeaders(); break;
       case 'trick': await screenTrick(decodeURIComponent(arg || '')); break;

@@ -401,7 +401,7 @@ async function tabTj(body) {
   mapNames.sort((a, b) => (live && a === live.map ? -1 : live && b === live.map ? 1 : tricksOn(b).length - tricksOn(a).length || a.localeCompare(b)));
   if (!mapNames.includes(tjAdm.map)) tjAdm.map = mapNames.find((m) => tricksOn(m).length) || mapNames[0] || '';
 
-  const views = [['tricks', 'Tricks by map', (d.tricks || []).length], ['server', 'Server & map', live ? `${live.players}/${live.maxPlayers}` : ''], ['admins', 'Admins', d.admins.length], ['hats', 'Hats & capes', (d.hats || []).length]];
+  const views = [['tricks', 'Tricks by map', (d.tricks || []).length], ['server', 'Server & map', live ? `${live.players}/${live.maxPlayers}` : ''], ['admins', 'Admins', d.admins.length], ['hats', 'Items & trades', (d.hats || []).length]];
 
   const trickRow = (t) => `
     <div class="row arow arow-tjtrick2" data-tjtrick-row="${esc(t.id)}" data-find="${esc((t.name + ' ' + t.route).toLowerCase())}" style="--tc:${tjColor(t.tier)}">
@@ -533,14 +533,36 @@ async function tabTj(body) {
     const rows = [...by.entries()].map(([steam, list]) => `
       <div class="row arow arow-hats">
         <span class="who-sm"><a class="ellipsis" href="#/player/${encodeURIComponent(steam)}" style="font-weight:600">${esc(list[0].name || steam)}</a><span class="steam">${esc(steam)}</span></span>
-        <span class="hat-list">${list.map((h) => `<span class="hat-chip">${hatDot(h.color)}${esc(itemName(h.color))}${perm('admins') ? `<button type="button" class="hat-x" title="Take this hat back" data-hatrm="${esc(steam)}" data-color="${esc(h.color)}" data-name="${esc(list[0].name || steam)}">×</button>` : ''}</span>`).join('')}</span>
+        <span class="hat-list">${list.map((h) => `<span class="hat-chip">${hatDot(h.color)}${esc(itemName(h.color))} <b class="muted">#${esc(h.serial || '')}</b>${perm('admins') ? `<button type="button" class="hat-x" title="Take this hat back" data-hatrm="${esc(steam)}" data-color="${esc(h.color)}" data-name="${esc(list[0].name || steam)}">×</button>` : ''}</span>`).join('')}</span>
         <span class="muted ellipsis" title="${esc(list.map((h) => h.reason).filter(Boolean).join(' · '))}">${esc(list.map((h) => h.reason).filter(Boolean).join(' · ') || '')}</span>
       </div>`).join('') || emptyRow('Nobody has a hat or cape yet. Give one to someone who did something sick.');
     return `${form}
       <section class="card list" aria-label="Party hats">
-        <div class="card-head"><h2>Hats &amp; capes</h2><span class="small">Worn in game with /hat and /cape · applied when they join</span></div>
+        <div class="card-head"><h2>Items</h2><span class="small">Every item has its own number · players see them in /inventory and can trade them</span></div>
         ${rows}
+      </section>
+      <section class="card list" aria-label="Recent trades">
+        <div class="card-head"><h2>Recent trades</h2><span class="small">Undo a trade if someone got scammed</span></div>
+        <div id="tj-trades">${emptyRow('Loading…')}</div>
       </section>`;
+  };
+
+  const loadTrades = async () => {
+    const box = document.getElementById('tj-trades');
+    if (!box) return;
+    try {
+      const r = await call('GET', '/tj/items');
+      const when = (t) => new Date(t * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      box.innerHTML = r.trades.map((t) => `
+        <div class="row arow">
+          <span class="muted">#${t.id} · ${esc(when(t.at))}</span>
+          <span><b>${esc(t.a.name)}</b> gave ${esc(t.aItems.join(', ') || 'nothing')}</span>
+          <span><b>${esc(t.b.name)}</b> gave ${esc(t.bItems.join(', ') || 'nothing')}</span>
+          ${perm('admins') ? `<button class="btn ghost" type="button" data-tjrevert="${t.id}">Undo</button>` : ''}
+        </div>`).join('') || emptyRow('No trades yet.');
+    } catch (err) {
+      box.innerHTML = emptyRow(cleanError(err));
+    }
   };
 
   const paint = () => {
@@ -548,6 +570,7 @@ async function tabTj(body) {
     body.innerHTML = `<nav class="seg tj-adm-seg" aria-label="Trick Jump admin">${seg}</nav>
       <div class="stack" id="tjadm-view">${tjAdm.view === 'server' ? viewServer() : tjAdm.view === 'admins' ? viewAdmins() : tjAdm.view === 'hats' ? viewHats() : viewTricks()}</div>`;
     wire();
+    if (tjAdm.view === 'hats') loadTrades();
   };
 
   const filter = () => {
@@ -585,7 +608,7 @@ async function tabTj(body) {
     if (hf) {
       hf.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const res = await act(() => call('POST', '/tj/hats', Object.fromEntries(new FormData(hf).entries())), 'Given. They get it next time they join.');
+        const res = await act(() => call('POST', '/tj/hats', Object.fromEntries(new FormData(hf).entries())), 'Given. It is in their inventory now.');
         if (res) route();
       });
     }
@@ -613,10 +636,18 @@ async function tabTj(body) {
       if (res) track(res.commandId, 'Trick Jump map change', '/tj/commands/');
       return;
     }
+    const rv = e.target.closest('[data-tjrevert]');
+    if (rv) {
+      const ok = await ask({ title: `Undo trade #${rv.dataset.tjrevert}?`, text: 'Every item goes back to the player who had it before the trade.', submit: 'Undo trade', danger: true });
+      if (!ok) return;
+      const res = await act(() => call('POST', '/tj/trades/' + encodeURIComponent(rv.dataset.tjrevert) + '/revert'), 'Trade undone.');
+      if (res) route();
+      return;
+    }
     const hr = e.target.closest('[data-hatrm]');
     if (hr) {
       const c = hr.dataset.color;
-      const ok = await ask({ title: `Take ${itemName(c)} from ${hr.dataset.name}?`, text: 'They lose it next time they join.', submit: 'Take it back', danger: true });
+      const ok = await ask({ title: `Take ${itemName(c)} from ${hr.dataset.name}?`, text: 'It disappears from their inventory (and from them in-game within seconds).', submit: 'Take it back', danger: true });
       if (!ok) return;
       const res = await act(() => call('DELETE', '/tj/hats/' + encodeURIComponent(hr.dataset.hatrm) + '/' + encodeURIComponent(c)), 'Taken back.');
       if (res) route();

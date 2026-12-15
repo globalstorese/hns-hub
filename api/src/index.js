@@ -8,6 +8,7 @@ import * as tj from './tj.js';
 import * as player from './player.js';
 import * as queue from './queue.js';
 import * as friends from './friends.js';
+import * as items from './items.js';
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -76,6 +77,24 @@ async function route(request, env, db) {
     throw new HttpError(404, 'Not found.');
   }
 
+  // Inventory + trading
+  if (method === 'POST' && a === 'inv' && b === 'motd' && !c) return items.motdLogin(db, env, await readBody(request));
+  if (method === 'GET' && a === 'inv' && b === 'u' && c) return items.publicInventory(db, decodeURIComponent(c));
+  if (method === 'GET' && a === 'inv' && b === 'catalog' && !c) return { catalog: items.catalog() };
+  if (a === 'inv' || a === 'trades') {
+    const me = await player.authPlayer(db, env, request);
+    if (method === 'GET' && a === 'inv' && !b) return items.inventory(db, me);
+    if (method === 'POST' && a === 'inv' && b === 'equip') return items.equip(db, me, await readBody(request));
+    if (method === 'GET' && a === 'trades' && !b) return items.trades(db, me);
+    if (method === 'POST' && a === 'trades' && !b) return items.tradeStart(db, me, await readBody(request));
+    if (method === 'GET' && a === 'trades' && b && !c) return items.tradeGet(db, me, b);
+    if (method === 'POST' && a === 'trades' && b && c === 'items') return items.tradeItems(db, me, b, await readBody(request));
+    if (method === 'POST' && a === 'trades' && b && c === 'ready') return items.tradeReady(db, me, b, await readBody(request));
+    if (method === 'POST' && a === 'trades' && b && c === 'accept') return items.tradeAccept(db, me, b, await readBody(request));
+    if (method === 'POST' && a === 'trades' && b && c === 'cancel') return items.tradeCancel(db, me, b);
+    throw new HttpError(404, 'Not found.');
+  }
+
   // Signed-in players: friends and private chat
   if (a === 'friends') {
     const me = await player.authPlayer(db, env, request);
@@ -119,6 +138,9 @@ async function route(request, env, db) {
     if (method === 'DELETE' && c === 'admins' && d) return adm.tjAdminRemove(db, user, d);
     if (method === 'POST' && c === 'hats' && !d) return adm.tjHatAdd(db, user, await readBody(request));
     if (method === 'DELETE' && c === 'hats' && d && e) return adm.tjHatRemove(db, user, d, e);
+    if (method === 'GET' && c === 'items' && !d) return adm.tjItems(db, user);
+    if (method === 'DELETE' && c === 'items' && d) return adm.tjItemRemove(db, user, d);
+    if (method === 'POST' && c === 'trades' && d && e === 'revert') return adm.tjTradeRevert(db, user, d);
     if (method === 'GET' && c === 'tricks' && d && !e) return adm.tjTrick(db, user, d);
     if (method === 'DELETE' && c === 'tricks' && d && !e) return adm.tjTrickDelete(db, user, d);
     if (method === 'DELETE' && c === 'tricks' && d && e === 'replay' && !f) return adm.tjReplayDelete(db, user, d);

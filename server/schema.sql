@@ -547,3 +547,67 @@ CREATE TABLE IF NOT EXISTS kt_leave_strikes (
   strikes   INT UNSIGNED NOT NULL DEFAULT 0,
   last_at   INT UNSIGNED NOT NULL DEFAULT 0
 ) DEFAULT CHARSET=utf8mb4;
+
+-- Inventory: every cosmetic is its own numbered item (Gold Party Hat #7) owned by one player.
+CREATE TABLE IF NOT EXISTS kt_items (
+  id        INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  owner     VARCHAR(32)  NOT NULL,
+  kind      VARCHAR(16)  NOT NULL,            -- hat | cape
+  variant   VARCHAR(24)  NOT NULL,            -- gold, blue-knife, ...
+  serial    INT UNSIGNED NOT NULL DEFAULT 0,  -- #1, #2 ... per item type
+  equipped  TINYINT      NOT NULL DEFAULT 0,
+  tradable  TINYINT      NOT NULL DEFAULT 1,
+  source    VARCHAR(24)  NOT NULL DEFAULT '', -- grant | drop | achievement | migrated
+  note      VARCHAR(160) NOT NULL DEFAULT '',
+  created   INT UNSIGNED NOT NULL DEFAULT 0,
+  mig_key   VARCHAR(96)  NULL,                -- set on items moved in from tj_hats, so it happens once
+  UNIQUE KEY uq_mig (mig_key),
+  KEY idx_owner (owner),
+  KEY idx_type (kind, variant)
+) DEFAULT CHARSET=utf8mb4;
+
+-- Trades between two players. Both put items in, both press Ready, then both Accept.
+CREATE TABLE IF NOT EXISTS kt_trades (
+  id        INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  a         VARCHAR(32)  NOT NULL,            -- started the trade
+  b         VARCHAR(32)  NOT NULL,
+  status    VARCHAR(12)  NOT NULL DEFAULT 'open',   -- open | done | cancelled
+  a_ready   TINYINT      NOT NULL DEFAULT 0,
+  b_ready   TINYINT      NOT NULL DEFAULT 0,
+  a_accept  TINYINT      NOT NULL DEFAULT 0,
+  b_accept  TINYINT      NOT NULL DEFAULT 0,
+  version   INT UNSIGNED NOT NULL DEFAULT 0,
+  ended_by  VARCHAR(32)  NOT NULL DEFAULT '',
+  created   INT UNSIGNED NOT NULL DEFAULT 0,
+  updated   INT UNSIGNED NOT NULL DEFAULT 0,
+  KEY idx_a (a, status),
+  KEY idx_b (b, status),
+  KEY idx_updated (updated)
+) DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS kt_trade_items (
+  trade_id  INT UNSIGNED NOT NULL,
+  item_id   INT UNSIGNED NOT NULL,
+  side      CHAR(1)      NOT NULL,            -- a | b
+  PRIMARY KEY (trade_id, item_id),
+  KEY idx_item (item_id)
+) DEFAULT CHARSET=utf8mb4;
+
+-- Every change of owner: grants, trades, removals, reverts.
+CREATE TABLE IF NOT EXISTS kt_item_log (
+  id        INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  item_id   INT UNSIGNED NOT NULL,
+  from_id   VARCHAR(32)  NOT NULL DEFAULT '',
+  to_id     VARCHAR(32)  NOT NULL DEFAULT '',
+  how       VARCHAR(48)  NOT NULL DEFAULT '',
+  at        INT UNSIGNED NOT NULL DEFAULT 0,
+  KEY idx_item (item_id)
+) DEFAULT CHARSET=utf8mb4;
+
+-- One-time codes the game server makes for the in-game /inventory window.
+CREATE TABLE IF NOT EXISTS kt_inv_codes (
+  code      CHAR(32)     NOT NULL PRIMARY KEY,
+  steamid   VARCHAR(32)  NOT NULL,
+  name      VARCHAR(64)  NOT NULL DEFAULT '',
+  expires   INT UNSIGNED NOT NULL DEFAULT 0
+) DEFAULT CHARSET=utf8mb4;

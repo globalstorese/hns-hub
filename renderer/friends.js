@@ -32,7 +32,8 @@
     side: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
     send: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-2-6z"/></svg>',
     check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>',
-    x: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>'
+    x: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    trade: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h13l-4-4M17 17H4l4 4"/></svg>'
   };
 
   function status(p) {
@@ -143,6 +144,7 @@
       <div class="fr-head chat">
         <button class="fr-icon" type="button" data-fr="back" title="Back to friends">${ICON.back}</button>
         <a class="fr-chat-who" href="#/player/${enc(f.id)}">${person(f)}</a>
+        <a class="fr-icon" href="#/inventory/with/${enc(f.id)}" title="Trade items with ${esc(f.name)}">${ICON.trade}</a>
         <button class="fr-icon" type="button" data-fr="collapse" title="Hide">${ICON.side}</button>
       </div>
       <div class="fr-msgs" aria-live="polite">${msgs || `<div class="fr-empty">Say hi to ${esc(f.name)}.</div>`}</div>
@@ -311,7 +313,7 @@
   function decorateProfile() {
     const head = document.querySelector('.profile-head[data-steamid]');
     if (!head) return;
-    head.querySelector('.fr-profile-btn')?.remove();
+    head.querySelectorAll('.fr-profile-btn').forEach((b) => b.remove());
     if (!signedIn()) return;
     const id = head.dataset.steamid;
     if (!id || id === play.account.steamid) return;
@@ -321,6 +323,7 @@
     else if (d.outgoing.some((f) => f.id === id)) html = `<button class="btn ghost fr-profile-btn" type="button" disabled>Request sent</button>`;
     else if (d.incoming.some((f) => f.id === id)) html = `<button class="btn primary fr-profile-btn" type="button" data-fr-acc2="${esc(id)}">${ICON.check}Accept friend</button>`;
     else html = `<button class="btn ghost fr-profile-btn" type="button" data-fr-add2="${esc(id)}">${ICON.add}Add friend</button>`;
+    html += `<a class="btn ghost fr-profile-btn" href="#/inventory/with/${enc(id)}">${ICON.trade}Trade</a>`;
     head.insertAdjacentHTML('beforeend', html);
   }
   document.addEventListener('click', (e) => {

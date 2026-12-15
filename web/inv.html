@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https://*.steamstatic.com https://steamcdn-a.akamaihd.net; connect-src 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KAYTOS inventory</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="night.css">
+<link rel="stylesheet" href="inventory.css">
+<style>
+  body.inv-page { min-height: 100vh; overflow: auto; }
+  .inv-wrap { max-width: 1100px; margin: 0 auto; padding: 18px 18px 40px; }
+  .inv-top { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; font: 700 15px/1 var(--head); letter-spacing: 5px; color: #cfe3f5; }
+  .inv-top img { width: 26px; height: 26px; }
+  .inv-top span { margin-left: auto; font: 600 12px/1 var(--head); letter-spacing: 2px; color: var(--faint); }
+  #toasts { position: fixed; right: 14px; bottom: 14px; display: flex; flex-direction: column; gap: 8px; z-index: 99; }
+</style>
+</head>
+<body class="web inv-page">
+<div class="inv-wrap">
+  <div class="inv-top"><img src="icon.png" alt="">KAYTOS<span>press ESC to close</span></div>
+  <div id="inv"></div>
+</div>
+<div id="toasts" role="status" aria-live="polite"></div>
+<script src="inventory.js"></script>
+<script src="inv-page.js"></script>
+</body>
+</html>

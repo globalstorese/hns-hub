@@ -1,5 +1,6 @@
 // Admin page: login, owner setup and every admin action.
 // Each action checks the logged-in user's role, and is written to history.
+import * as items from './items.js';
 import { HttpError, now, getSetting, setSetting, ensureSetting } from './db.js';
 import { cancelActive as queueCancel, activeSummary as queueActive } from './queue.js';
 import {
@@ -249,7 +250,12 @@ export async function tjOverview(db, user) {
      ORDER BY (COALESCE(t.n, 0) > 0) DESC, m.triggers DESC, m.name`
   );
   const [admins] = await db.query('SELECT steamid, name, role, added_by, created FROM tj_admins ORDER BY role DESC, name');
-  const [hats] = await db.query('SELECT steamid, color, name, reason, added_by, created FROM tj_hats ORDER BY created DESC');
+  await items.migrateOld(db);
+  const [hats] = await db.query(
+    `SELECT i.id, i.owner AS steamid, i.kind, i.variant, i.serial, i.note AS reason, i.created,
+            COALESCE((SELECT p.name FROM kt_players p WHERE p.steamid = i.owner LIMIT 1),
+                     (SELECT a.name FROM kt_accounts a WHERE a.steamid = i.owner LIMIT 1), '') AS name
+     FROM kt_items i ORDER BY i.created DESC LIMIT 1000`);
   const [tricks] = await db.query(
     `SELECT t.id, t.map, t.name, t.tier, t.route_names, t.creator_name, t.created_at,
             COALESCE(s.runs, 0) AS runs, COALESCE(s.players, 0) AS players, s.best,
@@ -269,7 +275,7 @@ export async function tjOverview(db, user) {
     })),
     maps: maps.map((m) => ({ name: m.name, triggers: Boolean(m.triggers), tricks: Number(m.tricks) })),
     admins: admins.map((a) => ({ steamid: a.steamid, name: a.name, role: a.role === 2 ? 'admin' : 'tadmin', addedBy: a.added_by, created: a.created })),
-    hats: hats.map((h) => ({ steamid: h.steamid, color: h.color, name: h.name, reason: h.reason, addedBy: h.added_by, created: h.created })),
+    hats: hats.map((h) => ({ id: Number(h.id), steamid: h.steamid, color: h.kind === 'cape' ? `cape-${h.variant}` : h.variant, serial: Number(h.serial), name: h.name, reason: h.reason, created: h.created })),
     hatColors: HAT_COLORS,
     capes: CAPES
   };
@@ -307,25 +313,45 @@ export async function tjHatAdd(db, user, body) {
   need(user, 'admins');
   const steam = requireSteam(body.steamid);
   const color = String(body.color || '').toLowerCase();
-  if (color !== 'all' && !HAT_COLORS.includes(color) && !CAPES.includes(color)) throw new HttpError(400, 'Pick a hat or a cape.');
+  const types = color === 'all' ? HAT_COLORS.map((c) => items.typeFromColor(c)) : [items.typeFromColor(color)];
+  if (!types[0]) throw new HttpError(400, 'Pick a hat or a cape.');
   const name = cleanText(body.name, 64) || (await onlineName(db, steam));
   const reason = cleanText(body.reason, 160);
-  await db.query(
-    'INSERT INTO tj_hats (steamid, color, name, reason, added_by, created) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE name = VALUES(name), reason = VALUES(reason)',
-    [steam, color, name, reason, user.username, now()]
-  );
+  for (const t of types) await items.createItem(db, steam, t.kind, t.variant, 'grant', `by ${user.username}${reason ? ': ' + reason : ''}`);
   await log(db, user, 'tj_hat-add', steam, name, color);
   return { ok: true };
 }
 
+// Take one item of that type back (the newest), or one exact item with ?id.
 export async function tjHatRemove(db, user, steamid, color) {
   need(user, 'admins');
   const steam = requireSteam(decodeURIComponent(String(steamid)));
-  const c = String(decodeURIComponent(color || '')).toLowerCase();
-  const [[h]] = await db.query('SELECT name FROM tj_hats WHERE steamid = ? AND color = ?', [steam, c]);
-  await db.query('DELETE FROM tj_hats WHERE steamid = ? AND color = ?', [steam, c]);
-  await log(db, user, 'tj_hat-remove', steam, h ? h.name : '', c);
+  const t = items.typeFromColor(decodeURIComponent(color || ''));
+  if (!t) throw new HttpError(400, 'Unknown item.');
+  const [[it]] = await db.query('SELECT id FROM kt_items WHERE owner = ? AND kind = ? AND variant = ? ORDER BY serial DESC LIMIT 1', [steam, t.kind, t.variant]);
+  if (!it) throw new HttpError(404, 'They do not have that item.');
+  const out = await items.adminRemove(db, it.id);
+  await log(db, user, 'tj_hat-remove', steam, '', `${out.item.name} #${out.item.serial}`);
   return { ok: true };
+}
+
+export async function tjItems(db, user) {
+  need(user, 'view');
+  return items.adminItems(db);
+}
+
+export async function tjItemRemove(db, user, id) {
+  need(user, 'admins');
+  const out = await items.adminRemove(db, id);
+  await log(db, user, 'tj_item-remove', '', '', `${out.item.name} #${out.item.serial}`);
+  return { ok: true };
+}
+
+export async function tjTradeRevert(db, user, id) {
+  need(user, 'admins');
+  const out = await items.adminRevert(db, id);
+  await log(db, user, 'tj_trade-revert', '', '', `trade #${Number(id)}`);
+  return out;
 }
 
 export async function tjChangeMap(db, user, body) {

@@ -337,3 +337,7 @@ body:not(.web) .fr.collapsed { padding-top: 52px; }
 .game-tile.cs16 { --pic: url(img/tile-hns.jpg); }
 .game-tile.tj { --pic: url(img/tile-tj.jpg); }
 .game-tile.cs16 svg, .game-tile.tj svg { display: none; }
+
+/* inventory page */
+.inv-page-card { padding: 22px; border-radius: 6px; border: 1px solid var(--line); background: var(--glass); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.fr-icon { text-decoration: none; }

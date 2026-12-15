@@ -133,7 +133,7 @@ function adminApi() {
 }
 
 const ADMIN_PATH = /^\/(me|overview|kick|slay|ban|unban|map|bans|history|whitelist|admins|users|commands|settings|ratings|qmatch)(\/[A-Za-z0-9_%:.\-]{1,80})?(\?limit=\d{1,3})?$/;
-const ADMIN_TJ_PATH = /^\/tj(\/map|\/commands\/\d{1,10}|\/admins(\/[A-Za-z0-9_%:.\-]{1,80})?|\/hats(\/[A-Za-z0-9_%:.\-]{1,80}\/[a-z\-]{1,24})?|\/tricks\/\d{1,10}(\/replay|\/times\/[A-Za-z0-9_%:.\-]{1,80})?)?$/;
+const ADMIN_TJ_PATH = /^\/tj(\/map|\/commands\/\d{1,10}|\/admins(\/[A-Za-z0-9_%:.\-]{1,80})?|\/hats(\/[A-Za-z0-9_%:.\-]{1,80}\/[a-z\-]{1,24})?|\/tricks\/\d{1,10}(\/replay|\/times\/[A-Za-z0-9_%:.\-]{1,80})?|\/items|\/trades\/\d{1,10}\/revert)?$/;
 const ADMIN_METHODS = ['GET', 'POST', 'PATCH', 'DELETE'];
 
 // ---------------------------------------------------------------------------
@@ -176,7 +176,7 @@ function clearPlayer() {
   savePlayer();
 }
 
-const PLAYER_PATH = /^\/(me|queue|queue\/join|queue\/leave|qmatch\/\d{1,10}\/(pick|ban|spectate|chat)|friends|friends\/(request|accept|remove)|friends\/search\?q=[A-Za-z0-9%._~*'()!-]{0,160}|friends\/chat\/STEAM_[0-5]%3A[01]%3A\d{1,10}(\?after=\d{1,10})?)$/;
+const PLAYER_PATH = /^\/(me|queue|queue\/join|queue\/leave|qmatch\/\d{1,10}\/(pick|ban|spectate|chat)|friends|friends\/(request|accept|remove)|friends\/search\?q=[A-Za-z0-9%._~*'()!-]{0,160}|friends\/chat\/STEAM_[0-5]%3A[01]%3A\d{1,10}(\?after=\d{1,10})?|inv|inv\/equip|trades|trades\/\d{1,10}|trades\/\d{1,10}\/(items|ready|accept|cancel))$/;
 
 async function playerCall(method, apiPath, body) {
   if (!playerToken) {

@@ -41,7 +41,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.5"
+#define VERSION "5.6"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -277,6 +277,9 @@ new bool:g_speedOn[33], Float:g_pre[33], bool:g_wasGround[33], g_hudSpeed;
 #define TASK_HINT     59200         // + player
 #define TASK_AD       59300
 #define TASK_SPECLIST 59400
+#define TASK_ITEMS    59500
+#define INV_URL       "https://kaytos.xyz/inv.html"
+new g_invCode[33][33], g_invWith[33][35], g_tradeSince, g_tradeSeen[24], g_tradeSeenPos;
 new g_camEnt[33];
 #define CAM_MODEL     "models/w_usp.mdl"   // any model the game always has; the camera itself is invisible
 #define CAM_BACK      110.0
@@ -376,6 +379,7 @@ public plugin_init()
 	register_clcmd("say", "cmd_Say");
 	register_clcmd("say_team", "cmd_Say");
 	register_clcmd("tj_menu", "cmd_Menu");
+	register_clcmd("tj_inventory", "cmd_Inventory");
 	register_clcmd("tj_speclist", "cmd_SpecList");
 	register_clcmd("+hook", "cmd_HookOn");     // bind a key: bind mouse3 +hook
 	register_clcmd("-hook", "cmd_HookOff");
@@ -433,6 +437,8 @@ public plugin_init()
 	set_task(RATES_EVERY, "task_Rates", TASK_RATES, _, _, "b");
 	set_task(POLL_EVERY, "task_Poll", TASK_POLL, _, _, "b");
 	set_task(60.0, "task_LoadAdmins", TASK_ADMINS, _, _, "b");
+	set_task(8.0, "task_Items", TASK_ITEMS, _, _, "b");
+	g_tradeSince = get_systime() - 5;
 	g_tAdmins = TrieCreate();
 }
 
@@ -1196,11 +1202,26 @@ hat_load(id)
 	}
 	if (g_tuple == Empty_Handle)
 		return;
-	new q[400], data[2];
+	if (!g_mysql)
+		return;
+	new q[200], data[2];
 	data[0] = id;
 	data[1] = get_user_userid(id);
-	formatex(q, charsmax(q), "SELECT color, 0 FROM tj_hats WHERE steamid='%s' UNION ALL SELECT color, 1 FROM tj_hat_worn WHERE steamid='%s' UNION ALL SELECT cape, 2 FROM tj_cape_worn WHERE steamid='%s'", g_steam[id], g_steam[id], g_steam[id]);
+	formatex(q, charsmax(q), "SELECT kind, variant, equipped FROM kt_items WHERE owner='%s'", g_steam[id]);
 	SQL_ThreadQuery(g_tuple, "sql_LoadHats", q, data, sizeof(data));
+}
+
+// kt_items row -> hat index (kind 0) or cape index (kind 1), -1 if unknown
+item_index(const kind[], const variant[], &isCape)
+{
+	isCape = equali(kind, "cape");
+	if (isCape)
+	{
+		new n[32];
+		formatex(n, charsmax(n), "cape-%s", variant);
+		return cape_index(n);
+	}
+	return equali(kind, "hat") ? hat_index(variant) : -1;
 }
 
 public sql_LoadHats(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
@@ -1213,31 +1234,17 @@ public sql_LoadHats(failstate, Handle:query, error[], errnum, data[], size, Floa
 	}
 	if (!is_user_connected(id) || get_user_userid(id) != data[1])
 		return;
-	new color[32], worn = -1, capeWorn = -1;
+	new kind[16], variant[32], worn = -1, capeWorn = -1, isCape;
 	while (SQL_MoreResults(query))
 	{
-		SQL_ReadResult(query, 0, color, charsmax(color));
-		new kind = SQL_ReadResult(query, 1);
-		if (kind == 1)
-			worn = hat_index(color);
-		else if (kind == 2)
-			capeWorn = cape_index(color);
-		else if (equali(color, "all"))
+		SQL_ReadResult(query, 0, kind, charsmax(kind));
+		SQL_ReadResult(query, 1, variant, charsmax(variant));
+		new on = SQL_ReadResult(query, 2);
+		new c = item_index(kind, variant, isCape);
+		if (c >= 0)
 		{
-			g_hatOwned[id] = HAT_ALL;
-			g_capeOwned[id] = CAPE_ALL;
-		}
-		else if (equali(color, "cape-", 5))
-		{
-			new c = cape_index(color);
-			if (c >= 0)
-				g_capeOwned[id] |= (1 << c);
-		}
-		else
-		{
-			new c = hat_index(color);
-			if (c >= 0)
-				g_hatOwned[id] |= (1 << c);
+			if (isCape) { g_capeOwned[id] |= (1 << c); if (on) capeWorn = c; }
+			else { g_hatOwned[id] |= (1 << c); if (on) worn = c; }
 		}
 		SQL_NextRow(query);
 	}
@@ -1313,7 +1320,7 @@ show_capes(id)
 {
 	if (!g_capeOwned[id])
 	{
-		client_print_color(id, print_team_default, "^4[TJ]^1 Capes are given out for doing something sick on this server.");
+		client_print_color(id, print_team_default, "^4[TJ]^1 Capes are given out for doing something sick on this server. Your items: ^4/inventory");
 		return;
 	}
 	if (!g_capeReady)
@@ -1351,13 +1358,16 @@ public mh_Capes(id, menu, item)
 		return PLUGIN_HANDLED;
 	g_capeWear[id] = c;
 	cape_apply(id);
-	if (g_tuple != Empty_Handle && g_steam[id][0])
+	if (g_tuple != Empty_Handle && g_mysql && g_steam[id][0])
 	{
-		new q[200], key[32];
-		if (c >= 0)
-			formatex(key, charsmax(key), "cape-%s-%s", g_capeColor[c / 3], g_capeEmb[c % 3]);
-		formatex(q, charsmax(q), "REPLACE INTO tj_cape_worn (steamid, cape) VALUES ('%s', '%s')", g_steam[id], key);
+		new q[240];
+		formatex(q, charsmax(q), "UPDATE kt_items SET equipped = 0 WHERE owner='%s' AND kind='cape'", g_steam[id]);
 		SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
+		if (c >= 0)
+		{
+			formatex(q, charsmax(q), "UPDATE kt_items SET equipped = 1 WHERE owner='%s' AND kind='cape' AND variant='%s-%s' ORDER BY serial LIMIT 1", g_steam[id], g_capeColor[c / 3], g_capeEmb[c % 3]);
+			SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
+		}
 	}
 	if (c >= 0)
 	{
@@ -1414,7 +1424,7 @@ show_hats(id)
 {
 	if (!g_hatOwned[id])
 	{
-		client_print_color(id, print_team_default, "^4[TJ]^1 Party hats are given out for doing something sick on this server.");
+		client_print_color(id, print_team_default, "^4[TJ]^1 Party hats are given out for doing something sick on this server. Your items: ^4/inventory");
 		return;
 	}
 	if (!g_hatReady)
@@ -1452,11 +1462,16 @@ public mh_Hats(id, menu, item)
 		return PLUGIN_HANDLED;
 	g_hatWear[id] = c;
 	hat_apply(id);
-	if (g_tuple != Empty_Handle && g_steam[id][0])
+	if (g_tuple != Empty_Handle && g_mysql && g_steam[id][0])
 	{
-		new q[200];
-		formatex(q, charsmax(q), "REPLACE INTO tj_hat_worn (steamid, color) VALUES ('%s', '%s')", g_steam[id], c >= 0 ? g_hatName[c] : "");
+		new q[240];
+		formatex(q, charsmax(q), "UPDATE kt_items SET equipped = 0 WHERE owner='%s' AND kind='hat'", g_steam[id]);
 		SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
+		if (c >= 0)
+		{
+			formatex(q, charsmax(q), "UPDATE kt_items SET equipped = 1 WHERE owner='%s' AND kind='hat' AND variant='%s' ORDER BY serial LIMIT 1", g_steam[id], g_hatName[c]);
+			SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
+		}
 	}
 	if (c >= 0)
 	{
@@ -2266,6 +2281,9 @@ db_init()
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_hats (steamid VARCHAR(32) NOT NULL, color VARCHAR(24) NOT NULL, name VARCHAR(64) NOT NULL DEFAULT '', reason VARCHAR(160) NOT NULL DEFAULT '', added_by VARCHAR(64) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (steamid, color)) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_hat_worn (steamid VARCHAR(32) NOT NULL PRIMARY KEY, color VARCHAR(16) NOT NULL DEFAULT '') DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_cape_worn (steamid VARCHAR(32) NOT NULL PRIMARY KEY, cape VARCHAR(24) NOT NULL DEFAULT '') DEFAULT CHARSET=utf8mb4");
+		sql_exec("CREATE TABLE IF NOT EXISTS kt_items (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, owner VARCHAR(32) NOT NULL, kind VARCHAR(16) NOT NULL, variant VARCHAR(24) NOT NULL, serial INT UNSIGNED NOT NULL DEFAULT 0, equipped TINYINT NOT NULL DEFAULT 0, tradable TINYINT NOT NULL DEFAULT 1, source VARCHAR(24) NOT NULL DEFAULT '', note VARCHAR(160) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0, mig_key VARCHAR(96) NULL, UNIQUE KEY uq_mig (mig_key), KEY idx_owner (owner), KEY idx_type (kind, variant)) DEFAULT CHARSET=utf8mb4");
+		sql_exec("CREATE TABLE IF NOT EXISTS kt_inv_codes (code CHAR(32) NOT NULL PRIMARY KEY, steamid VARCHAR(32) NOT NULL, name VARCHAR(64) NOT NULL DEFAULT '', expires INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
+		sql_exec("CREATE TABLE IF NOT EXISTS kt_trades (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, a VARCHAR(32) NOT NULL, b VARCHAR(32) NOT NULL, status VARCHAR(12) NOT NULL DEFAULT 'open', a_ready TINYINT NOT NULL DEFAULT 0, b_ready TINYINT NOT NULL DEFAULT 0, a_accept TINYINT NOT NULL DEFAULT 0, b_accept TINYINT NOT NULL DEFAULT 0, version INT UNSIGNED NOT NULL DEFAULT 0, ended_by VARCHAR(32) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0, updated INT UNSIGNED NOT NULL DEFAULT 0, KEY idx_a (a, status), KEY idx_b (b, status), KEY idx_updated (updated)) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_admins (steamid VARCHAR(32) NOT NULL PRIMARY KEY, name VARCHAR(64) NOT NULL DEFAULT '', role TINYINT NOT NULL DEFAULT 1, added_by VARCHAR(64) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_duels (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, map VARCHAR(64) NOT NULL DEFAULT '', mode TINYINT NOT NULL DEFAULT 1, a_steamid VARCHAR(32) NOT NULL DEFAULT '', a_name VARCHAR(64) NOT NULL DEFAULT '', b_steamid VARCHAR(32) NOT NULL DEFAULT '', b_name VARCHAR(64) NOT NULL DEFAULT '', winner TINYINT NOT NULL DEFAULT -1, time_ms INT UNSIGNED NOT NULL DEFAULT 0, tricks VARCHAR(255) NOT NULL DEFAULT '', reason VARCHAR(32) NOT NULL DEFAULT '', played_at INT UNSIGNED NOT NULL DEFAULT 0, KEY idx_a (a_steamid), KEY idx_b (b_steamid)) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_replays (trick_id INT UNSIGNED NOT NULL PRIMARY KEY, map VARCHAR(64) NOT NULL DEFAULT '', time_ms INT UNSIGNED NOT NULL DEFAULT 0, name VARCHAR(64) NOT NULL DEFAULT '', saved_at INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
@@ -2712,6 +2730,230 @@ public fw_TakeDamage(victim, inflictor, attacker, Float:damage, damagebits)
 	if (damagebits & DMG_FALL)
 		return HAM_SUPERCEDE;
 	return HAM_IGNORED;
+}
+
+// =====================================================================
+// Inventory: /inventory opens the KAYTOS inventory page in the MOTD window
+// (signed in with a one-time code), /trade picks a player to trade with.
+// Every 8 s: items of everyone online (equip/trade changes made on the
+// website show up in-game) and trade notices in chat.
+// =====================================================================
+public cmd_Inventory(id)
+{
+	open_inventory(id, "");
+	return PLUGIN_HANDLED;
+}
+
+open_inventory(id, const with[])
+{
+	if (!g_mysql || g_tuple == Empty_Handle || !g_steam[id][0] || is_user_bot(id))
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 The inventory needs the KAYTOS database. Try ^4kaytos.xyz^1.");
+		return;
+	}
+	formatex(g_invCode[id], charsmax(g_invCode[]), "%04x%04x%04x%04x%04x%04x%04x%04x",
+		random(65536), random(65536), random(65536), random(65536), random(65536), random(65536), random(65536), random(65536));
+	copy(g_invWith[id], charsmax(g_invWith[]), with);
+	new name[32], ename[70], q[300], data[2];
+	get_user_name(id, name, charsmax(name));
+	sql_escape(name, ename, charsmax(ename));
+	formatex(q, charsmax(q), "INSERT INTO kt_inv_codes (code, steamid, name, expires) VALUES ('%s', '%s', '%s', %d)", g_invCode[id], g_steam[id], ename, get_systime() + 300);
+	data[0] = id;
+	data[1] = get_user_userid(id);
+	SQL_ThreadQuery(g_tuple, "sql_InvCode", q, data, sizeof(data));
+}
+
+public sql_InvCode(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	new id = data[0];
+	if (!is_user_connected(id) || get_user_userid(id) != data[1])
+		return;
+	if (failstate != TQUERY_SUCCESS)
+	{
+		log_amx("[TJ] Inventory code failed: %s", error);
+		client_print_color(id, print_team_default, "^4[TJ]^1 Could not open the inventory right now. Try again, or use ^4kaytos.xyz^1.");
+		return;
+	}
+	new url[200];
+	formatex(url, charsmax(url), "%s?c=%s%s%s", INV_URL, g_invCode[id], g_invWith[id][0] ? "&with=" : "", g_invWith[id]);
+	show_motd(id, url, "KAYTOS inventory");
+	client_print_color(id, print_team_default, "^4[TJ]^1 Inventory opened. Nothing showing? Type ^4cl_disablehtmlmotd 0^1 in the console, or use ^4kaytos.xyz^1.");
+}
+
+show_trade_menu(id)
+{
+	new m = menu_create("\yTrade with...^n\dPick a player on the server", "mh_Trade");
+	new name[32], info[8], n;
+	for (new pl = 1; pl <= 32; pl++)
+	{
+		if (pl == id || !is_user_connected(pl) || is_user_bot(pl) || g_isReplayBot[pl] || !g_steam[pl][0])
+			continue;
+		get_user_name(pl, name, charsmax(name));
+		num_to_str(get_user_userid(pl), info, charsmax(info));
+		menu_additem(m, name, info);
+		n++;
+	}
+	if (!n)
+	{
+		menu_destroy(m);
+		client_print_color(id, print_team_default, "^4[TJ]^1 Nobody else is on the server. You can trade with friends on ^4/inventory^1 too.");
+		return;
+	}
+	menu_display(id, m, 0);
+}
+
+public mh_Trade(id, menu, item)
+{
+	if (item == MENU_EXIT)
+	{
+		menu_destroy(menu);
+		return PLUGIN_HANDLED;
+	}
+	new info[8], name[32], access, cb;
+	menu_item_getinfo(menu, item, access, info, charsmax(info), name, charsmax(name), cb);
+	menu_destroy(menu);
+	new pl = find_player("k", str_to_num(info));
+	if (!pl || !g_steam[pl][0])
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 That player left.");
+		return PLUGIN_HANDLED;
+	}
+	open_inventory(id, g_steam[pl]);
+	return PLUGIN_HANDLED;
+}
+
+player_by_steam(const steam[])
+{
+	for (new pl = 1; pl <= 32; pl++)
+		if (is_user_connected(pl) && g_steam[pl][0] && equal(g_steam[pl], steam))
+			return pl;
+	return 0;
+}
+
+public task_Items()
+{
+	if (!g_mysql || g_tuple == Empty_Handle)
+		return;
+	new list[1200], len, mask;
+	for (new pl = 1; pl <= 32; pl++)
+	{
+		if (!is_user_connected(pl) || is_user_bot(pl) || g_isReplayBot[pl] || !g_steam[pl][0] || g_steam[pl][0] != 'S')
+			continue;
+		len += formatex(list[len], charsmax(list) - len, "%s'%s'", len ? "," : "", g_steam[pl]);
+		mask |= (1 << (pl - 1));
+	}
+	if (!mask)
+		return;
+	new q[1500], data[2];
+	data[0] = mask;
+	formatex(q, charsmax(q), "SELECT owner, kind, variant, equipped FROM kt_items WHERE owner IN (%s)", list);
+	SQL_ThreadQuery(g_tuple, "sql_Items", q, data, sizeof(data));
+
+	new since = g_tradeSince;
+	g_tradeSince = get_systime() - 1;
+	new t[1700];
+	data[1] = since;
+	formatex(t, charsmax(t), "SELECT t.id, t.a, t.b, t.status, t.ended_by, t.created, COALESCE((SELECT name FROM tj_players WHERE steamid = t.a), ''), COALESCE((SELECT name FROM tj_players WHERE steamid = t.b), '') FROM kt_trades t WHERE t.updated >= %d AND (t.a IN (%s) OR t.b IN (%s))", since, list, list);
+	SQL_ThreadQuery(g_tuple, "sql_TradeNews", t, data, sizeof(data));
+}
+
+public sql_Items(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+		return;
+	new hat[33], cape[33], wearHat[33], wearCape[33];
+	for (new i = 0; i < 33; i++) { wearHat[i] = -1; wearCape[i] = -1; }
+	new owner[35], kind[16], variant[32], isCape;
+	while (SQL_MoreResults(query))
+	{
+		SQL_ReadResult(query, 0, owner, charsmax(owner));
+		SQL_ReadResult(query, 1, kind, charsmax(kind));
+		SQL_ReadResult(query, 2, variant, charsmax(variant));
+		new on = SQL_ReadResult(query, 3);
+		new pl = player_by_steam(owner);
+		new c = item_index(kind, variant, isCape);
+		if (pl && c >= 0)
+		{
+			if (isCape) { cape[pl] |= (1 << c); if (on) wearCape[pl] = c; }
+			else { hat[pl] |= (1 << c); if (on) wearHat[pl] = c; }
+		}
+		SQL_NextRow(query);
+	}
+	new ownerSteam[35];
+	get_pcvar_string(g_cvHatOwner, ownerSteam, charsmax(ownerSteam));
+	for (new pl = 1; pl <= 32; pl++)
+	{
+		if (!(data[0] & (1 << (pl - 1))) || !is_user_connected(pl))
+			continue;
+		new bool:boss = ownerSteam[0] && equal(ownerSteam, g_steam[pl]);
+		// the owner can wear everything; a colour he has no item of is not in the database,
+		// so only follow the database for him when it names something
+		g_hatOwned[pl] = boss ? HAT_ALL : hat[pl];
+		g_capeOwned[pl] = boss ? CAPE_ALL : cape[pl];
+		if (wearHat[pl] != g_hatWear[pl] && !(boss && wearHat[pl] < 0 && g_hatWear[pl] >= 0 && !(hat[pl] & (1 << g_hatWear[pl]))))
+		{
+			if (g_hatWear[pl] >= 0 && wearHat[pl] < 0 && !(hat[pl] & (1 << g_hatWear[pl])) && !boss)
+				client_print_color(pl, print_team_default, "^4[TJ]^1 Your party hat is not in your inventory any more.");
+			g_hatWear[pl] = wearHat[pl];
+			if (g_hatWear[pl] >= 0) hat_apply(pl); else hat_remove(pl);
+		}
+		if (wearCape[pl] != g_capeWear[pl] && !(boss && wearCape[pl] < 0 && g_capeWear[pl] >= 0 && !(cape[pl] & (1 << g_capeWear[pl]))))
+		{
+			if (g_capeWear[pl] >= 0 && wearCape[pl] < 0 && !(cape[pl] & (1 << g_capeWear[pl])) && !boss)
+				client_print_color(pl, print_team_default, "^4[TJ]^1 Your cape is not in your inventory any more.");
+			g_capeWear[pl] = wearCape[pl];
+			if (g_capeWear[pl] >= 0) cape_apply(pl); else cape_remove(pl);
+		}
+	}
+}
+
+bool:trade_seen(key)
+{
+	for (new i = 0; i < sizeof(g_tradeSeen); i++)
+		if (g_tradeSeen[i] == key)
+			return true;
+	g_tradeSeen[g_tradeSeenPos] = key;
+	g_tradeSeenPos = (g_tradeSeenPos + 1) % sizeof(g_tradeSeen);
+	return false;
+}
+
+public sql_TradeNews(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+		return;
+	new a[35], b[35], status[16], ended[35], an[64], bn[64];
+	while (SQL_MoreResults(query))
+	{
+		new tid = SQL_ReadResult(query, 0);
+		SQL_ReadResult(query, 1, a, charsmax(a));
+		SQL_ReadResult(query, 2, b, charsmax(b));
+		SQL_ReadResult(query, 3, status, charsmax(status));
+		SQL_ReadResult(query, 4, ended, charsmax(ended));
+		new created = SQL_ReadResult(query, 5);
+		SQL_ReadResult(query, 6, an, charsmax(an));
+		SQL_ReadResult(query, 7, bn, charsmax(bn));
+		SQL_NextRow(query);
+		new pa = player_by_steam(a), pb = player_by_steam(b);
+		if (equal(status, "open"))
+		{
+			if (created >= data[1] && pb && !trade_seen(tid * 4))
+				client_print_color(pb, print_team_default, "^4[TJ] %s^1 wants to trade with you! Type ^4/inventory^1 and open ^4Trades^1.", an[0] ? an : "Someone");
+		}
+		else if (equal(status, "done"))
+		{
+			if (trade_seen(tid * 4 + 1))
+				continue;
+			if (pa) client_print_color(pa, print_team_default, "^4[TJ]^1 Trade with ^4%s^1 is done! Your new items are in ^4/inventory^1.", bn[0] ? bn : "them");
+			if (pb) client_print_color(pb, print_team_default, "^4[TJ]^1 Trade with ^4%s^1 is done! Your new items are in ^4/inventory^1.", an[0] ? an : "them");
+		}
+		else if (equal(status, "cancelled"))
+		{
+			if (trade_seen(tid * 4 + 2))
+				continue;
+			if (pa && !equal(ended, a)) client_print_color(pa, print_team_default, "^4[TJ]^1 Your trade with ^4%s^1 was cancelled.", bn[0] ? bn : "them");
+			if (pb && !equal(ended, b)) client_print_color(pb, print_team_default, "^4[TJ]^1 Your trade with ^4%s^1 was cancelled.", an[0] ? an : "them");
+		}
+	}
 }
 
 public task_Ad()
@@ -3231,6 +3473,10 @@ public cmd_Say(id)
 		toggle_speed(id);
 	else if (equali(cmd, "3rd") || equali(cmd, "thirdperson") || equali(cmd, "3rdperson") || equali(cmd, "cam"))
 		toggle_third(id);
+	else if (equali(cmd, "inventory") || equali(cmd, "inv") || equali(cmd, "items") || equali(cmd, "i"))
+		open_inventory(id, "");
+	else if (equali(cmd, "trade") || equali(cmd, "trades"))
+		show_trade_menu(id);
 	else if (equali(cmd, "cape") || equali(cmd, "capes"))
 		show_capes(id);
 	else if (equali(cmd, "hat") || equali(cmd, "hats") || equali(cmd, "partyhat"))

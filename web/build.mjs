@@ -11,6 +11,8 @@ mkdirSync(out, { recursive: true });
 cpSync(join(root, 'renderer'), out, { recursive: true });
 cpSync(join(root, 'web', 'web.js'), join(out, 'web.js'));
 cpSync(join(root, 'web', '_headers'), join(out, '_headers'));
+cpSync(join(root, 'web', 'inv.html'), join(out, 'inv.html'));
+cpSync(join(root, 'web', 'inv-page.js'), join(out, 'inv-page.js'));
 
 const file = join(out, 'index.html');
 let html = readFileSync(file, 'utf8');
