@@ -109,9 +109,9 @@
 
     function itemsView() {
       const groups = stacks(st.inv.items.filter((i) => st.filter === 'all' || i.kind === st.filter));
-      const counts = { all: st.inv.items.length, hat: st.inv.items.filter((i) => i.kind === 'hat').length, cape: st.inv.items.filter((i) => i.kind === 'cape').length };
+      const counts = { all: st.inv.items.length, hat: st.inv.items.filter((i) => i.kind === 'hat').length, cape: st.inv.items.filter((i) => i.kind === 'cape').length, pack: st.inv.items.filter((i) => i.kind === 'pack').length };
       const sel = stacks(st.inv.items).find((g) => g.key === st.picked);
-      const chips = [['all', 'All'], ['hat', 'Hats'], ['cape', 'Capes']].map(([k, n]) =>
+      const chips = [['all', 'All'], ['hat', 'Hats'], ['cape', 'Capes'], ['pack', 'Backpacks']].filter(([k]) => k === 'all' || counts[k]).map(([k, n]) =>
         `<button type="button" class="inv-chip" data-iv-filter="${k}" aria-pressed="${st.filter === k}">${n} <span>${counts[k]}</span></button>`).join('');
       if (!st.inv.items.length) {
         return `<div class="inv-empty big">${IC.box}<b>No items yet</b><span>Cosmetics drop while you play and for insane tricks. When you get one, it shows up here, and you can wear it or trade it.</span></div>`;
@@ -133,7 +133,7 @@
         <aside class="inv-detail r-${H(g.rarity)}">
           <button class="inv-x" type="button" data-iv="close-detail" title="Close">${IC.x}</button>
           ${icon(g, 'big')}
-          <div class="inv-rarity r-${H(g.rarity)}">${H(RARITY_NAME[g.rarity] || g.rarity)} ${H(g.kind === 'hat' ? 'hat' : 'cape')}</div>
+          <div class="inv-rarity r-${H(g.rarity)}">${H(RARITY_NAME[g.rarity] || g.rarity)} ${H(g.kind === 'hat' ? 'hat' : g.kind === 'pack' ? 'backpack' : 'cape')}</div>
           <h3>${H(g.name)}</h3>
           <div class="inv-sub">${g.count > 1 ? `You have <b>${g.count}</b> · ` : ''}${H(serials(g))}</div>
           <div class="inv-actions">
@@ -144,7 +144,7 @@
           </div>
           ${inTrade ? `<div class="inv-note">${IC.lock}${inTrade === g.count ? 'In an open trade.' : `${inTrade} of them in an open trade.`}</div>` : ''}
           ${g.how ? `<div class="inv-how">${H(g.how)}</div>` : ''}
-          <div class="inv-note dim">You wear it on the Trick Jump server. Items can only be put on from here.</div>
+          <div class="inv-note dim">${g.kind === 'hat' ? 'One hat at a time.' : 'One cape or backpack at a time - they both go on your back.'} You wear it on the Trick Jump server.</div>
         </aside>`;
     }
 

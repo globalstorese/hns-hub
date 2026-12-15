@@ -275,9 +275,10 @@ export async function tjOverview(db, user) {
     })),
     maps: maps.map((m) => ({ name: m.name, triggers: Boolean(m.triggers), tricks: Number(m.tricks) })),
     admins: admins.map((a) => ({ steamid: a.steamid, name: a.name, role: a.role === 2 ? 'admin' : 'tadmin', addedBy: a.added_by, created: a.created })),
-    hats: hats.map((h) => ({ id: Number(h.id), steamid: h.steamid, color: h.kind === 'cape' ? `cape-${h.variant}` : h.variant, serial: Number(h.serial), name: h.name, reason: h.reason, created: h.created })),
+    hats: hats.map((h) => ({ id: Number(h.id), steamid: h.steamid, color: h.kind === 'cape' ? `cape-${h.variant}` : h.kind === 'pack' ? `pack-${h.variant}` : h.variant, serial: Number(h.serial), name: h.name, reason: h.reason, created: h.created })),
     hatColors: HAT_COLORS,
-    capes: CAPES
+    capes: CAPES,
+    packs: ['pack-rainbow']
   };
 }
 
@@ -313,7 +314,7 @@ export async function tjHatAdd(db, user, body) {
   need(user, 'admins');
   const steam = requireSteam(body.steamid);
   const color = String(body.color || '').toLowerCase();
-  const types = color === 'all' ? [...HAT_COLORS, ...CAPES].map((c) => items.typeFromColor(c)) : [items.typeFromColor(color)];
+  const types = color === 'all' ? [...HAT_COLORS, ...CAPES, 'pack-rainbow'].map((c) => items.typeFromColor(c)) : [items.typeFromColor(color)];
   const count = Math.max(1, Math.min(50, Number(body.count) || 1));
   if (!types[0]) throw new HttpError(400, 'Pick a hat or a cape.');
   const name = cleanText(body.name, 64) || (await onlineName(db, steam));

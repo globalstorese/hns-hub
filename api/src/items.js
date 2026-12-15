@@ -28,6 +28,7 @@ export const RARITY = ['common', 'rare', 'epic', 'legendary', 'mythic'];
 
 export function itemInfo(kind, variant) {
   if (kind === 'hat' && HATS[variant]) return { name: HATS[variant][0], rarity: HATS[variant][1], icon: `hat-${variant}`, how: HOW[variant] };
+  if (kind === 'pack' && variant === 'rainbow') return { name: 'Rainbow Backpack', rarity: 'mythic', icon: 'pack-rainbow', how: '0.01 % drop while playing' };
   if (kind === 'cape') {
     const [c, e] = String(variant).split('-');
     if (CAPE_COLORS[c] && CAPE_EMBLEMS[e]) return { name: `${CAPE_COLORS[c]} ${CAPE_EMBLEMS[e]} Cape`, rarity: 'legendary', icon: `cape-${variant}`, how: 'Skill cape: only given out by admins' };
@@ -39,6 +40,7 @@ export function catalog() {
   const out = [];
   for (const v of Object.keys(HATS)) out.push({ kind: 'hat', variant: v, ...itemInfo('hat', v) });
   for (const c of Object.keys(CAPE_COLORS)) for (const e of Object.keys(CAPE_EMBLEMS)) out.push({ kind: 'cape', variant: `${c}-${e}`, ...itemInfo('cape', `${c}-${e}`) });
+  out.push({ kind: 'pack', variant: 'rainbow', ...itemInfo('pack', 'rainbow') });
   return out;
 }
 
@@ -46,6 +48,7 @@ export function catalog() {
 export function typeFromColor(color) {
   const c = String(color || '').toLowerCase();
   if (HATS[c]) return { kind: 'hat', variant: c };
+  if (c === 'pack-rainbow') return { kind: 'pack', variant: 'rainbow' };
   const m = /^cape-(blue|red|green)-(knife|nade|jumper)$/.exec(c);
   if (m) return { kind: 'cape', variant: `${m[1]}-${m[2]}` };
   return null;
@@ -126,7 +129,7 @@ function itemOut(r, inTrade) {
   };
 }
 
-const ORDER = "FIELD(kind, 'hat', 'cape'), serial";
+const ORDER = "FIELD(kind, 'hat', 'pack', 'cape'), serial";
 
 async function itemsOf(db, steamid) {
   const [rows] = await db.query(
@@ -156,7 +159,8 @@ export async function equip(db, me, body) {
   const on = !(body && body.equip === false);
   const [[it]] = await db.query('SELECT * FROM kt_items WHERE id = ? AND owner = ?', [id, me.steamid]);
   if (!it) throw new HttpError(404, 'That item is not in your inventory.');
-  if (on) await db.query('UPDATE kt_items SET equipped = 0 WHERE owner = ? AND kind = ?', [me.steamid, it.kind]);
+  const slot = it.kind === 'hat' ? ['hat'] : ['cape', 'pack'];
+  if (on) await db.query('UPDATE kt_items SET equipped = 0 WHERE owner = ? AND kind IN (?)', [me.steamid, slot]);
   await db.query('UPDATE kt_items SET equipped = ? WHERE id = ?', [on ? 1 : 0, id]);
   return { ok: true, items: await itemsOf(db, me.steamid) };
 }
