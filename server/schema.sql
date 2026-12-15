@@ -512,3 +512,31 @@ CREATE TABLE IF NOT EXISTS tj_cape_worn (
   steamid   VARCHAR(32)  NOT NULL PRIMARY KEY,
   cape      VARCHAR(24)  NOT NULL DEFAULT ''
 ) DEFAULT CHARSET=utf8mb4;
+
+-- Friends (KAYTOS site + client). One row per pair: a asked b; status 0 = pending, 1 = friends.
+CREATE TABLE IF NOT EXISTS kt_friends (
+  a        VARCHAR(32)  NOT NULL,
+  b        VARCHAR(32)  NOT NULL,
+  status   TINYINT      NOT NULL DEFAULT 0,
+  created  INT UNSIGNED NOT NULL DEFAULT 0,
+  PRIMARY KEY (a, b),
+  KEY idx_b (b)
+) DEFAULT CHARSET=utf8mb4;
+
+-- Private messages between friends.
+CREATE TABLE IF NOT EXISTS kt_dm (
+  id        INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  sender    VARCHAR(32)  NOT NULL,
+  recipient VARCHAR(32)  NOT NULL,
+  at        INT UNSIGNED NOT NULL DEFAULT 0,
+  text      VARCHAR(500) NOT NULL DEFAULT '',
+  seen      TINYINT      NOT NULL DEFAULT 0,
+  KEY idx_pair (sender, recipient, id),
+  KEY idx_unread (recipient, seen)
+) DEFAULT CHARSET=utf8mb4;
+
+-- When a signed-in player last had the site or client open (for "online" in the friends list).
+CREATE TABLE IF NOT EXISTS kt_presence (
+  steamid  VARCHAR(32)  NOT NULL PRIMARY KEY,
+  seen     INT UNSIGNED NOT NULL DEFAULT 0
+) DEFAULT CHARSET=utf8mb4;

@@ -7,6 +7,7 @@ import { processPending } from './ratings.js';
 import * as tj from './tj.js';
 import * as player from './player.js';
 import * as queue from './queue.js';
+import * as friends from './friends.js';
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -72,6 +73,19 @@ async function route(request, env, db) {
     if (method === 'POST' && a === 'qmatch' && b && c === 'chat') return queue.chat(db, me, b, await readBody(request));
     if (method === 'POST' && a === 'qmatch' && b && c === 'spectate') return queue.spectate(db, env, me, b);
     if (method === 'POST' && a === 'qmatch' && b && c === 'ban') return queue.ban(db, env, me, b, await readBody(request));
+    throw new HttpError(404, 'Not found.');
+  }
+
+  // Signed-in players: friends and private chat
+  if (a === 'friends') {
+    const me = await player.authPlayer(db, env, request);
+    if (method === 'GET' && !b) return friends.list(db, me);
+    if (method === 'GET' && b === 'search') return friends.search(db, me, url.searchParams.get('q'));
+    if (method === 'POST' && b === 'request') return friends.request(db, me, await readBody(request));
+    if (method === 'POST' && b === 'accept') return friends.accept(db, me, await readBody(request));
+    if (method === 'POST' && b === 'remove') return friends.remove(db, me, await readBody(request));
+    if (method === 'GET' && b === 'chat' && c) return friends.messages(db, me, decodeURIComponent(c), url.searchParams.get('after'));
+    if (method === 'POST' && b === 'chat' && c) return friends.send(db, me, decodeURIComponent(c), await readBody(request));
     throw new HttpError(404, 'Not found.');
   }
 

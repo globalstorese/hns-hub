@@ -167,12 +167,12 @@ const GAMES = {
 };
 // Game icons (own drawings in the CS style; the tile colour says which game it is).
 const GAME_ICONS = {
-  // HNS: the seeker's knife.
-  cs16: '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="gi-fill" d="M9.6 13.2 18.9 3.9c.9-.9 2.1-.5 2.1.7 0 3.3-2.6 7-6.6 9.9l-2.3 1.6z"/><path d="M7.7 11.3l5 5M3 21l5.3-5.3"/></svg>',
-  // Trick Jump: a jump over a gap.
-  tj: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 17C6.5 10 11 6.5 17.5 6"/><path d="M14.5 3.5 18 6l-2.6 3.3"/><path d="M2.5 21h6M15.5 21h6"/><circle class="gi-fill" cx="4.5" cy="17" r="1.6"/></svg>',
-  // CS:GO: crosshair.
-  csgo: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/><circle class="gi-fill" cx="12" cy="12" r="1.4"/></svg>'
+  // HNS: frost grenade and the seeker's knife, crossed.
+  cs16: '<svg viewBox="0 0 48 48" aria-hidden="true"> <g class="gi-soft"><circle cx="15" cy="17" r="8.5"/><path d="M11 9.5l-2-3.5h8l-1.5 3.5"/></g> <path d="M15 11.5v11M9.5 17h11M11.2 13.2l7.6 7.6M18.8 13.2l-7.6 7.6" class="gi-thin"/> <circle cx="21" cy="6.5" r="2.6" class="gi-thin"/> <path class="gi-fill" d="M19.6 27.6 36.4 8.6c2.4-2.7 6.4-4 7.4-3s-.4 5-3 7.4L22.4 30.4z"/> <path d="M24.6 25.6 39.6 9.6" class="gi-cut"/> <path class="gi-fill" d="M16.2 26.4l2.6-2.6 7.6 7.6-2.6 2.6z"/> <path d="M19.4 31.4 8.6 42.2" class="gi-grip"/> <path d="M15.2 33.4l2.4 2.4M12.6 36l2.4 2.4" class="gi-cut"/> <circle class="gi-fill" cx="7.4" cy="43.4" r="2.6"/> </svg>',
+  // Trick Jump: a player mid-jump over a gap between two ledges.
+  tj: '<svg viewBox="0 0 48 48" aria-hidden="true"> <path d="M7 35C12 14 30 6 42 27" class="gi-dash"/> <path class="gi-soft" d="M1 38h13v9H1zM34 32h13v15H34z"/> <path d="M1 38h13M34 32h13"/> <circle class="gi-fill" cx="27.5" cy="9" r="3.6"/> <path class="gi-body" d="M26 14.5 22 23.5M25.6 16l6.8-3.4M24.8 16.6l-6.4 2.2M22 23.5l7 2.8-2.6 5.4M22 23.5l-6.2 3.6 2.6 5"/> </svg>',
+  // CS:GO: a split reticle.
+  csgo: '<svg viewBox="0 0 48 48" aria-hidden="true"> <path d="M24 6a18 18 0 0 1 18 18M24 42A18 18 0 0 1 6 24" /> <path d="M42 24a18 18 0 0 1-18 18M6 24A18 18 0 0 1 24 6" class="gi-thin"/> <circle cx="24" cy="24" r="9" class="gi-thin"/> <path d="M24 2v10M24 36v10M2 24h10M36 24h10"/> <path d="M11.3 11.3l3 3M36.7 11.3l-3 3M11.3 36.7l3-3M36.7 36.7l-3-3" class="gi-thin"/> <circle class="gi-fill" cx="24" cy="24" r="2.4"/> </svg>'
 };
 function gameIcon(key) {
   return GAME_ICONS[key] || '';
@@ -1434,7 +1434,7 @@ async function screenPlayer(id) {
   const s64 = steam64(p.steam);
   view.innerHTML = `
     <a class="back" href="#/players">${ICON_BACK}All players</a>
-    <section class="profile-head" aria-label="Player">
+    <section class="profile-head" aria-label="Player" data-steamid="${esc(p.steam)}">
       ${avatar(p.name, true, p.avatar)}
       <div class="titles">
         <div class="name-line"><h1>${esc(p.name)}</h1>${p.online ? '<span class="pill on"><span class="dot"></span>On the server</span>' : ''}</div>
