@@ -40,7 +40,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "4.8"
+#define VERSION "4.9"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -266,6 +266,7 @@ new bool:g_third[33];            // third person camera (/3rd)
 // speed meter (/speed): horizontal speed now, and the "pre" (speed when the last jump started)
 new bool:g_speedOn[33], Float:g_pre[33], bool:g_wasGround[33], g_hudSpeed;
 #define TASK_SPEED    59100
+#define TASK_HINT     59200         // + player
 new g_camEnt[33];
 #define CAM_MODEL     "models/w_usp.mdl"   // any model the game always has; the camera itself is invisible
 #define CAM_BACK      110.0
@@ -365,6 +366,7 @@ public plugin_init()
 	register_clcmd("say", "cmd_Say");
 	register_clcmd("say_team", "cmd_Say");
 	register_clcmd("tj_menu", "cmd_Menu");
+	register_clcmd("nightvision", "cmd_Menu");   // N (CS default bind) opens the menu
 	register_clcmd("tj_cp", "cmd_Cp");      // bind a key: bind f "tj_cp"
 	register_clcmd("tj_3rd", "cmd_Third");
 	register_clcmd("tj_speed", "cmd_Speed");
@@ -2502,6 +2504,8 @@ public client_putinserver(id)
 	if (is_user_bot(id) || is_user_hltv(id))
 		return;
 	reset_player(id);
+	remove_task(id + TASK_HINT);
+	set_task(12.0, "task_MenuHint", id + TASK_HINT);
 	if (g_rec[id] == Invalid_Array)
 		g_rec[id] = ArrayCreate(REC_CELLS, REC_MAX);
 	ArrayResize(g_rec[id], REC_MAX);
@@ -2510,8 +2514,16 @@ public client_putinserver(id)
 	set_task(1.0, "task_LoadPB", TASK_LOADPB + id);
 }
 
+public task_MenuHint(tid)
+{
+	new id = tid - TASK_HINT;
+	if (is_user_connected(id))
+		client_print_color(id, print_team_default, "^4[TJ]^1 Press ^4N^1 for the menu (or ^4/menu^1). Own key: ^4bind <key> tj_menu^1");
+}
+
 public client_disconnected(id)
 {
+	remove_task(id + TASK_HINT);
 	hat_remove(id);
 	cape_remove(id);
 	g_speedOn[id] = false;
