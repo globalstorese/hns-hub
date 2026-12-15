@@ -41,7 +41,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.2"
+#define VERSION "5.3"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -242,6 +242,9 @@ new Float:g_cpPos[33][3];
 new Float:g_cpAng[33][3];
 new bool:g_cpDuck[33];
 new bool:g_god[33];
+new bool:g_specList[33];         // /speclist HUD on
+new bool:g_tjAdmin[33];          // has rights from the KAYTOS admin list
+new g_hudSpec;
 new bool:g_hook[33];             // +hook held and attached
 new bool:g_hookAir[33];          // let go of the hook, not landed yet: tricks still don't count
 new Float:g_hookPos[33][3];
@@ -273,6 +276,7 @@ new bool:g_speedOn[33], Float:g_pre[33], bool:g_wasGround[33], g_hudSpeed;
 #define TASK_SPEED    59100
 #define TASK_HINT     59200         // + player
 #define TASK_AD       59300
+#define TASK_SPECLIST 59400
 new g_camEnt[33];
 #define CAM_MODEL     "models/w_usp.mdl"   // any model the game always has; the camera itself is invisible
 #define CAM_BACK      110.0
@@ -372,6 +376,7 @@ public plugin_init()
 	register_clcmd("say", "cmd_Say");
 	register_clcmd("say_team", "cmd_Say");
 	register_clcmd("tj_menu", "cmd_Menu");
+	register_clcmd("tj_speclist", "cmd_SpecList");
 	register_clcmd("+hook", "cmd_HookOn");     // bind a key: bind mouse3 +hook
 	register_clcmd("-hook", "cmd_HookOff");
 	register_clcmd("nightvision", "cmd_Menu");   // N (CS default bind) opens the menu
@@ -407,6 +412,7 @@ public plugin_init()
 
 	register_forward(FM_PlayerPostThink, "fw_PostThink", 1);
 	register_forward(FM_StartFrame, "fw_StartFrame", 1);
+	register_forward(FM_EmitSound, "fw_EmitSound");
 	RegisterHam(Ham_Spawn, "player", "fw_Spawn_Post", 1);
 	RegisterHam(Ham_Killed, "player", "fw_Killed_Post", 1);
 	RegisterHam(Ham_Item_Deploy, "weapon_usp", "fw_UspDeploy", 1);
@@ -427,6 +433,11 @@ public plugin_init()
 
 public plugin_cfg()
 {
+	if (!g_hudSpec)
+	{
+		g_hudSpec = CreateHudSyncObj();
+		set_task(1.0, "task_SpecList", TASK_SPECLIST, _, _, "b");
+	}
 	remove_task(TASK_AD);
 	set_task(120.0, "task_Ad", TASK_AD, _, _, "b");
 	if (!g_cvHookSpeed)
@@ -812,6 +823,21 @@ public sql_LoadAdmins(failstate, Handle:query, error[], errnum, data[], size, Fl
 		TrieSetCell(g_tAdmins, steam, SQL_ReadResult(query, 1));
 		SQL_NextRow(query);
 	}
+	// someone removed on the admin page while online: reload users.ini (resets
+	// everyone's flags to their normal admin rights), then give the TJ rights again
+	new bool:removed;
+	for (new id = 1; id <= 32; id++)
+		if (g_tjAdmin[id] && is_user_connected(id) && !TrieKeyExists(g_tAdmins, g_steam[id]))
+		{
+			g_tjAdmin[id] = false;
+			removed = true;
+			client_print_color(id, print_team_default, "^4[TJ]^1 Your Trick Jump admin rights were removed.");
+		}
+	if (removed)
+	{
+		server_cmd("amx_reloadadmins");
+		server_exec();
+	}
 	for (new id = 1; id <= 32; id++)
 		if (is_user_connected(id))
 			apply_admin(id);
@@ -824,6 +850,7 @@ apply_admin(id)
 	new role;
 	if (!TrieGetCell(g_tAdmins, g_steam[id], role))
 		return;
+	g_tjAdmin[id] = true;
 	if (role == 2)
 		set_user_flags(id, read_flags("abcdefghijklmnopqrstu"));
 	else
@@ -2549,6 +2576,78 @@ public client_putinserver(id)
 	set_task(1.0, "task_LoadPB", TASK_LOADPB + id);
 }
 
+// ---------------------------------------------------------------- /speclist
+public cmd_SpecList(id)
+{
+	toggle_speclist(id);
+	return PLUGIN_HANDLED;
+}
+
+toggle_speclist(id)
+{
+	g_specList[id] = !g_specList[id];
+	client_print_color(id, print_team_default, "^4[TJ]^1 Spectator list %s^1 - shows who is watching you (or the player you watch).", g_specList[id] ? "^4ON" : "^3OFF");
+	if (g_specList[id])
+		task_SpecList();
+	else
+		ClearSyncHud(id, g_hudSpec);
+}
+
+public task_SpecList()
+{
+	for (new id = 1; id <= 32; id++)
+	{
+		if (!g_specList[id] || !is_user_connected(id))
+			continue;
+		new target = id;
+		if (!is_user_alive(id))
+		{
+			target = pev(id, pev_iuser2);
+			if (target < 1 || target > 32 || !is_user_alive(target))
+			{
+				ClearSyncHud(id, g_hudSpec);
+				continue;
+			}
+		}
+		new list[512], len, n, name[32];
+		for (new pl = 1; pl <= 32; pl++)
+		{
+			if (pl == target || !is_user_connected(pl) || is_user_alive(pl) || is_user_bot(pl) || is_user_hltv(pl))
+				continue;
+			if (pev(pl, pev_iuser2) != target)
+				continue;
+			new mode = pev(pl, pev_iuser1);
+			if (mode < 1 || mode > 4)        // free look / overview don't follow anyone
+				continue;
+			get_user_name(pl, name, charsmax(name));
+			if (n < 12)
+				len += formatex(list[len], charsmax(list) - len, "^n%s", name);
+			n++;
+		}
+		if (n > 12)
+			len += formatex(list[len], charsmax(list) - len, "^n+%d more", n - 12);
+		set_hudmessage(200, 200, 200, 0.80, 0.18, 0, 0.0, 1.1, 0.0, 0.0, -1);
+		if (target == id)
+			ShowSyncHudMsg(id, g_hudSpec, "Spectating you (%d):%s", n, list);
+		else
+		{
+			get_user_name(target, name, charsmax(name));
+			ShowSyncHudMsg(id, g_hudSpec, "Spectating %s (%d):%s", name, n, list);
+		}
+	}
+}
+
+// ------------------------------------------------- no fall / hurt sounds
+public fw_EmitSound(ent, channel, const sample[], Float:vol, Float:attn, flags, pitch)
+{
+	if (ent < 1 || ent > 32)
+		return FMRES_IGNORED;
+	if (equal(sample, "player/pl_fallpain", 18) || equal(sample, "player/pl_pain", 14)
+	 || equal(sample, "player/bhit_", 12) || equal(sample, "player/headshot", 15))
+		return FMRES_SUPERCEDE;
+	return FMRES_IGNORED;
+}
+
 public task_Ad()
 {
 	client_print_color(0, print_team_default, "^4[KAYTOS]^1 Stats, tricks, replays and the KAYTOS client: ^4www.kaytos.xyz");
@@ -2563,6 +2662,8 @@ public task_MenuHint(tid)
 
 public client_disconnected(id)
 {
+	g_specList[id] = false;
+	g_tjAdmin[id] = false;
 	g_hook[id] = false;
 	g_hookAir[id] = false;
 	remove_task(id + TASK_HINT);
@@ -3048,6 +3149,8 @@ public cmd_Say(id)
 		show_main(id);
 	else if (equali(cmd, "tricks") || equali(cmd, "trick"))
 		open_tricks(id);
+	else if (equali(cmd, "speclist") || equali(cmd, "specs") || equali(cmd, "spectators"))
+		toggle_speclist(id);
 	else if (equali(cmd, "hook"))
 		client_print_color(id, print_team_default, "^4[TJ]^1 Hook: hold a key bound to ^4+hook^1 - type in console: ^4bind mouse3 +hook^1 (or any key). Tricks don't count while hooking.");
 	else if (equali(cmd, "spec") || equali(cmd, "spectate") || equali(cmd, "afk"))
