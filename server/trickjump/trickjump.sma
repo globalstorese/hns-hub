@@ -2840,7 +2840,7 @@ hook_stop(id)
 {
 	if (!g_hook[id])
 		return;
-	g_hookAir[id] = false;
+	g_hook[id] = false;
 	g_hookAir[id] = is_user_alive(id) != 0;
 	clear_history(id);
 	if (is_user_connected(id))
