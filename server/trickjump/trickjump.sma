@@ -41,7 +41,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.8.1"
+#define VERSION "5.9"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -103,6 +103,7 @@
 #define DM_SERIES     2             // several tricks, first to finish them all
 
 // replays
+#define HOOK_STILL    0.5           // seconds of standing still after a hook before tricks count
 #define REC_RATE      0.0095        // record ~100 frames a second
 #define REC_MAX       6000          // 60 s of frames kept per player
 #define REC_CELLS     7             // time x y z pitch yaw state
@@ -248,6 +249,7 @@ new g_hudSpec;
 new bool:g_hook[33];             // +hook held and attached
 new bool:g_hookAir[33];          // let go of the hook, not landed yet: tricks still don't count
 new Float:g_hookPos[33][3];
+new Float:g_hookStill[33];        // since when the player has stood still after a hook (0 = moving)
 new g_cvHookSpeed;
 new bool:g_hideKnife[33];
 new bool:g_showName[33];
@@ -432,6 +434,7 @@ public plugin_init()
 
 	register_forward(FM_PlayerPostThink, "fw_PostThink", 1);
 	register_forward(FM_PlayerPreThink, "fw_SemiPre");
+	register_forward(FM_PlayerPreThink, "fw_HookPre");
 	register_forward(FM_PlayerPostThink, "fw_SemiPost");
 	register_forward(FM_AddToFullPack, "fw_SemiPack", 1);
 	register_forward(FM_StartFrame, "fw_StartFrame", 1);
@@ -2165,7 +2168,6 @@ public fw_PostThink(id)
 			hook_stop(id);
 		else
 		{
-			hook_pull(id);
 			g_cur[id] = 0;
 			g_hCount[id] = 0;
 			return FMRES_IGNORED;
@@ -2174,8 +2176,23 @@ public fw_PostThink(id)
 
 	if (g_hookAir[id])
 	{
-		if (pev(id, pev_flags) & FL_ONGROUND || pev(id, pev_movetype) == MOVETYPE_FLY)
-			g_hookAir[id] = false;
+		// after a hook, tricks only count again once you have stood completely still
+		new Float:hv[3];
+		pev(id, pev_velocity, hv);
+		if ((pev(id, pev_flags) & FL_ONGROUND) && xs_vec_len(hv) < 1.0)
+		{
+			new Float:tnow = get_gametime();
+			if (g_hookStill[id] == 0.0)
+				g_hookStill[id] = tnow;
+			else if (tnow - g_hookStill[id] >= HOOK_STILL)
+			{
+				g_hookAir[id] = false;
+				g_hookStill[id] = 0.0;
+				client_print(id, print_center, "Tricks count again");
+			}
+		}
+		else
+			g_hookStill[id] = 0.0;
 		g_cur[id] = 0;
 		g_hCount[id] = 0;
 		return FMRES_IGNORED;
@@ -3243,6 +3260,7 @@ public client_disconnected(id)
 	g_tjAdmin[id] = false;
 	g_hook[id] = false;
 	g_hookAir[id] = false;
+	g_hookStill[id] = 0.0;
 	remove_task(id + TASK_HINT);
 	hat_remove(id);
 	cape_remove(id);
@@ -3494,10 +3512,21 @@ public cmd_HookOn(id)
 	get_tr2(tr, TR_flFraction, frac);
 	get_tr2(tr, TR_vecEndPos, g_hookPos[id]);
 	free_tr2(tr);
-	if (frac >= 1.0 || engfunc(EngFunc_PointContents, g_hookPos[id]) == CONTENTS_SKY)
-		return PLUGIN_HANDLED;
+	if (frac >= 1.0)
+		xs_vec_copy(end, g_hookPos[id]);       // nothing hit: pull toward the far point anyway
 
+	if (g_hook[id] && is_user_connected(id))   // re-hook while still hooked: drop the old beam
+	{
+		message_begin(MSG_BROADCAST, SVC_TEMPENTITY);
+		write_byte(TE_KILLBEAM);
+		write_short(id);
+		message_end();
+	}
 	g_hook[id] = true;
+	g_hookAir[id] = false;
+	g_hookStill[id] = 0.0;
+	set_pev(id, pev_flags, pev(id, pev_flags) & ~FL_ONGROUND);
+	hook_pull(id);
 	clear_history(id);
 	// beam from the player to the hook point; killed on release
 	message_begin(MSG_BROADCAST, SVC_TEMPENTITY);
@@ -3533,6 +3562,9 @@ hook_stop(id)
 		return;
 	g_hook[id] = false;
 	g_hookAir[id] = is_user_alive(id) != 0;
+	g_hookStill[id] = 0.0;
+	if (g_hookAir[id])
+		client_print(id, print_center, "Stand still to start tricks again");
 	clear_history(id);
 	if (is_user_connected(id))
 	{
@@ -3558,7 +3590,17 @@ hook_pull(id)
 	if (speed > dist * 10.0)
 		speed = dist * 10.0;                                  // ease in, don't overshoot
 	xs_vec_mul_scalar(vel, speed / dist, vel);
+	if ((pev(id, pev_flags) & FL_ONGROUND) && vel[2] < 200.0 && g_hookPos[id][2] > org[2] - 16.0)
+		vel[2] = 200.0;                                       // unstick from the floor
 	set_pev(id, pev_velocity, vel);
+}
+
+// pull before the player's movement runs, so it acts this frame and beats ground friction
+public fw_HookPre(id)
+{
+	if (g_hook[id] && is_user_alive(id) && g_inDuel[id] < 0)
+		hook_pull(id);
+	return FMRES_IGNORED;
 }
 
 toggle_noclip(id)
@@ -3738,7 +3780,7 @@ public cmd_Say(id)
 	else if (equali(cmd, "speclist") || equali(cmd, "specs") || equali(cmd, "spectators"))
 		toggle_speclist(id);
 	else if (equali(cmd, "hook"))
-		client_print_color(id, print_team_default, "^4[TJ]^1 Hook: hold a key bound to ^4+hook^1 - type in console: ^4bind mouse3 +hook^1 (or any key). Tricks don't count while hooking.");
+		client_print_color(id, print_team_default, "^4[TJ]^1 Hook: hold a key bound to ^4+hook^1 - type in console: ^4bind mouse3 +hook^1 (or any key). After hooking, stand still to start tricks again.");
 	else if (equali(cmd, "spec") || equali(cmd, "spectate") || equali(cmd, "afk"))
 		go_spec(id);
 	else if (equali(cmd, "back") || equali(cmd, "unspec") || equali(cmd, "join"))
