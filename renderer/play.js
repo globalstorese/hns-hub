@@ -303,7 +303,7 @@ function renderPlay() {
   } else {
     html = `
       <div class="page-head"><div class="titles"><h1>Play</h1>
-        <div class="sub">5v5 Hide'n'Seek mixes: two random captains pick, maps get banned, a coin flip decides who starts as T.</div></div></div>
+        <div class="sub">5v5 Hide'n'Seek mixes: the two highest-rated players captain and pick, maps get banned, a coin flip decides who starts as T.</div></div></div>
       ${queueHero(d.queue, m)}
       ${d.recent ? recentCard(d.recent) : ''}
       ${m ? `<section class="spectate" aria-label="Mix on the server now"><div class="overline">On the server now</div>${matchRoom(m, false)}</section>` : howItWorks()}`;
@@ -373,8 +373,8 @@ function queueHero(q, active) {
 function howItWorks() {
   const steps = [
     ['Queue', 'Press Find match. When 10 players are in, the mix starts.'],
-    ['Captains', 'Two of the 10 become captains. A coin flip decides who picks first.'],
-    ['Picks', 'Captains take turns picking players, 30 seconds per pick.'],
+    ['Captains', 'The two highest-rated of the 10 become captains. A coin flip decides who picks first.'],
+    ['Picks', 'Captains take turns picking one of the 2 lowest-rated players left, 30 seconds per pick.'],
     ['Map bans', 'Captains ban maps in turn until one is left. That map is played.'],
     ['Sides', 'A second coin flip decides which team starts as T.'],
     ['Play', 'Join the server. Only the picked players get in. Both captains type /ready to start.']
@@ -514,11 +514,11 @@ function matchRoom(m, mine) {
     const first = m.firstPick === 1 ? capA : capB;
     body = `
       <section class="card draw" aria-label="Captains">
-        <div class="cap-card t1">${avatar(capA.name, 'big', capA.avatar)}<span class="overline">Captain · Team A</span><b>${esc(capA.name)}</b></div>
+        <div class="cap-card t1">${avatar(capA.name, 'big', capA.avatar)}<span class="overline">Captain · Team A</span><b>${esc(capA.name)}</b><span class="cap-elo">${esc(capA.elo || '')} Elo</span></div>
         ${coin(m.firstPick, `<b>${esc(first.name)}</b> picks first`)}
-        <div class="cap-card t2">${avatar(capB.name, 'big', capB.avatar)}<span class="overline">Captain · Team B</span><b>${esc(capB.name)}</b></div>
+        <div class="cap-card t2">${avatar(capB.name, 'big', capB.avatar)}<span class="overline">Captain · Team B</span><b>${esc(capB.name)}</b><span class="cap-elo">${esc(capB.elo || '')} Elo</span></div>
       </section>
-      <p class="room-hint">Picks start in <span data-deadline="${esc(m.deadline)}">0:00</span>.</p>`;
+      <p class="room-hint">The two highest-rated players are captains. Picks start in <span data-deadline="${esc(m.deadline)}">0:00</span>.</p>`;
   } else if (m.state === 'picking') {
     const pool = m.players.filter((p) => !p.team);
     body = `
@@ -527,11 +527,14 @@ function matchRoom(m, mine) {
         ${teamCol(m, 1, half)}
         <section class="pool" aria-label="Players to pick">
           <div class="overline">Not picked yet · ${pool.length}</div>
-          <div class="pool-grid">${pool.map((p) => {
-            const inner = `${avatar(p.name, 'big', p.avatar)}<span class="pc-name ellipsis">${esc(p.name)}</span>${elo(p)}${m.myTurn ? '<span class="pc-cta">Pick</span>' : ''}`;
-            return m.myTurn
+          <p class="pool-rule">To keep teams even, captains pick one of the <b>2 lowest-rated</b> players left. Higher-rated players open up as the pool shrinks.</p>
+          <div class="pool-grid">${pool.slice().sort((a, b) => (a.elo || 0) - (b.elo || 0)).map((p) => {
+            const can = m.myTurn && p.pickable;
+            const cta = p.pickable ? (m.myTurn ? '<span class="pc-cta">Pick</span>' : '<span class="pc-next">Up next</span>') : '<span class="pc-later">Later</span>';
+            const inner = `${avatar(p.name, 'big', p.avatar)}<span class="pc-name ellipsis">${esc(p.name)}</span><span class="pc-avg">${esc(p.elo)} Elo</span>${elo(p)}${cta}`;
+            return can
               ? `<button class="pcard can" type="button" data-pick="${esc(p.steamid)}" aria-label="Pick ${esc(p.name)}">${inner}</button>`
-              : `<div class="pcard">${inner}</div>`;
+              : `<div class="pcard${p.pickable ? ' next' : ' locked'}">${inner}</div>`;
           }).join('')}</div>
         </section>
         ${teamCol(m, 2, half)}

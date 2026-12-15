@@ -26,7 +26,7 @@
 #include "kaytos_schema.inc"
 
 #define PLUGIN  "KAYTOS Core"
-#define VERSION "1.4"
+#define VERSION "1.5"
 #define AUTHOR  "KAYTOS"
 
 #define TASK_CHECK    71000
@@ -42,6 +42,16 @@
 #define TASK_QPLACE   71300   // + player id
 #define TASK_QRESPAWN 71400   // + player id
 #define TASK_QGRACE   71500   // + player id
+#define TASK_QLEAVE   71600   // leave timers (data carries the SteamID)
+#define TASK_QBONUS   71700
+#define TASK_QLIFE    71800   // + player id
+
+// Leaving a queue mix: 2 minutes to come back, then a ban that doubles each time
+// (30 min, 1 h, 2 h ... up to 7 days) and starts over after 7 days without leaving.
+#define LEAVE_GRACE      120.0
+#define LEAVE_BASE_MIN   30
+#define LEAVE_MAX_MIN    10080
+#define LEAVE_RESET_DAYS 7
 
 #define LIVE_EVERY     10.0
 #define LIVEMIX_EVERY  2.0   // live mix view (players, round clock) while a mix runs
@@ -117,6 +127,10 @@ new g_szQMap[64];
 new g_iQTTeam;                  // queue team (1/2) that starts as T
 new g_szQCap[2][STEAM_LEN];     // captains of team 1 and team 2
 new Trie:g_tQTeam;              // SteamID -> queue team 1/2 (only picked players)
+new Array:g_aQLeave;            // players who left a running queue mix and may still come back
+new g_iQShort[3];               // queue team 1/2 -> players gone for good (banned)
+new g_iQLifeTeam;               // queue team whose first T death this round gets an extra life
+new bool:g_bQAutoUnpause;       // unpause once HnsMatchSystem has paused for the missing player
 new Trie:g_tQSpec;              // SteamIDs that pressed Spectate in the client: spectator only
 new bool:g_bQSpecPolling;
 new bool:g_bQLoaded;
@@ -164,6 +178,8 @@ public plugin_init() {
 	g_tLiveStats = TrieCreate();
 	g_tQTeam = TrieCreate();
 	g_tQSpec = TrieCreate();
+	g_aQLeave = ArrayCreate(STEAM_LEN + 32);
+	RegisterHookChain(RG_CBasePlayer_Killed, "OnQKilled", true);
 
 	RegisterHookChain(RG_CBasePlayer_Killed, "OnPlayerKilledLive", true);
 
@@ -556,6 +572,7 @@ public hns_round_start() {
 
 public hns_round_freezeend() {
 	if (!mix_running()) return;
+	q_round_bonus();
 	live_round_reset(PH_RUNNING);
 	g_fRunStart = get_gametime();
 	live_event("round_start", 0, 0, "");
@@ -588,6 +605,9 @@ public hns_match_finished(iWinTeam) {
 }
 
 public hns_match_canceled() {
+	// A stopped mix bans nobody who was still on the clock.
+	ArrayClear(g_aQLeave);
+	remove_task(TASK_QLEAVE);
 	live_mix_end("Cancelled");
 	g_iMixRound = 0;
 	if (g_iQId && g_bQStarted) {
@@ -1060,8 +1080,268 @@ q_clear(const szMsg[]) {
 	g_bQReady[0] = g_bQReady[1] = false;
 	TrieClear(g_tQTeam);
 	TrieClear(g_tQSpec);
+	g_iQShort[1] = g_iQShort[2] = 0;
+	g_iQLifeTeam = 0;
+	g_bQAutoUnpause = false;
 	remove_task(TASK_QSTART);
+	remove_task(TASK_QBONUS);
 	chat_all("%s", szMsg);
+}
+
+/* ------------------------------------------------------------------ */
+/* Leaving a queue mix, and help for the team that is a player short   */
+/* ------------------------------------------------------------------ */
+
+q_team_of(id) {
+	new szSteam[STEAM_LEN], iTeam;
+	get_user_authid(id, szSteam, charsmax(szSteam));
+	if (!TrieGetCell(g_tQTeam, szSteam, iTeam)) {
+		return 0;
+	}
+	return iTeam;
+}
+
+q_leave_find(const szSteam[]) {
+	new szE[STEAM_LEN + 32];
+	for (new i = 0, n = ArraySize(g_aQLeave); i < n; i++) {
+		ArrayGetString(g_aQLeave, i, szE, charsmax(szE));
+		if (equal(szE, szSteam, strlen(szSteam)) && szE[strlen(szSteam)] == '|') {
+			return i;
+		}
+	}
+	return -1;
+}
+
+fmt_ban_time(iMinutes, szOut[], iLen) {
+	if (iMinutes >= 1440 && iMinutes % 1440 == 0) {
+		formatex(szOut, iLen, "%d day%s", iMinutes / 1440, iMinutes == 1440 ? "" : "s");
+	} else if (iMinutes >= 60 && iMinutes % 60 == 0) {
+		formatex(szOut, iLen, "%d hour%s", iMinutes / 60, iMinutes == 60 ? "" : "s");
+	} else {
+		formatex(szOut, iLen, "%d minutes", iMinutes);
+	}
+}
+
+// HnsMatchSystem: a player of the running match left.
+public hns_player_leave_inmatch(id) {
+	if (!g_iQId || !g_bQStarted || is_user_bot(id) || is_user_hltv(id)) {
+		return;
+	}
+	new iTeam = q_team_of(id);
+	if (!iTeam) {
+		return;
+	}
+	new szSteam[STEAM_LEN], szName[32], szE[STEAM_LEN + 32];
+	get_user_authid(id, szSteam, charsmax(szSteam));
+	get_user_name(id, szName, charsmax(szName));
+	if (q_leave_find(szSteam) >= 0) {
+		return;
+	}
+	formatex(szE, charsmax(szE), "%s|%s", szSteam, szName);
+	ArrayPushString(g_aQLeave, szE);
+	set_task(LEAVE_GRACE, "taskQLeaveExpire", TASK_QLEAVE, szSteam, sizeof(szSteam));
+	chat_all("^3%s^1 left the mix. They have ^42 minutes^1 to come back, or they get banned.", szName);
+}
+
+// Back in time: HnsMatchSystem puts them on their team again.
+public hns_player_join_inmatch(id, bool:bReplaced) {
+	if (!g_iQId) {
+		return;
+	}
+	new szSteam[STEAM_LEN];
+	get_user_authid(id, szSteam, charsmax(szSteam));
+	new i = q_leave_find(szSteam);
+	if (i < 0) {
+		return;
+	}
+	ArrayDeleteItem(g_aQLeave, i);
+	chat_all("^3%n^1 is back in the mix.", id);
+	if (!ArraySize(g_aQLeave) && hns_get_state() == STATE_PAUSED) {
+		chat_all("Everyone is back - the mix goes on in ^43 seconds^1.");
+		set_task(3.0, "taskQUnpause");
+	}
+}
+
+public taskQAutoUnpause() {
+	if (g_bQAutoUnpause && hns_get_state() == STATE_PAUSED) {
+		g_bQAutoUnpause = false;
+		taskQUnpause();
+	}
+}
+
+public taskQUnpause() {
+	if (mix_running() && hns_get_state() == STATE_PAUSED && callfunc_begin("mix_unpause", "HnsMatchSystem.amxx") == 1) {
+		callfunc_end();
+	}
+}
+
+public taskQLeaveExpire(const szSteam[], taskid) {
+	new i = q_leave_find(szSteam);
+	if (i < 0) {
+		return;   // came back, or the mix was stopped
+	}
+	new szE[STEAM_LEN + 32], szName[32];
+	ArrayGetString(g_aQLeave, i, szE, charsmax(szE));
+	copy(szName, charsmax(szName), szE[strlen(szSteam) + 1]);
+	ArrayDeleteItem(g_aQLeave, i);
+
+	new iTeam;
+	if (g_iQId && TrieGetCell(g_tQTeam, szSteam, iTeam) && iTeam) {
+		g_iQShort[iTeam]++;
+		chat_all("^3%s^1 did not come back. ^3Team %s^1 plays a player short and gets help: an extra life on T, flashbangs on CT.",
+			szName, iTeam == 1 ? "A" : "B");
+		// Go on without them: unpausing makes HnsMatchSystem count the smaller team.
+		if (mix_running()) {
+			if (hns_get_state() == STATE_PAUSED) {
+				set_task(2.0, "taskQUnpause");
+			} else {
+				g_bQAutoUnpause = true;
+			}
+		}
+	}
+	q_leave_ban(szSteam, szName);
+}
+
+q_leave_ban(const szSteam[], const szName[]) {
+	if (!g_bDb) {
+		return;
+	}
+	new szQ[200], szEsc[80], data[STEAM_LEN + 32 + 8];
+	sql_escape(szSteam, szEsc, charsmax(szEsc));
+	data[0] = g_iQId;
+	formatex(data[1], charsmax(data) - 1, "%s|%s", szSteam, szName);
+	formatex(szQ, charsmax(szQ), "SELECT strikes, last_at FROM kt_leave_strikes WHERE steamid = '%s'", szEsc);
+	SQL_ThreadQuery(g_hTuple, "qhLeaveStrikes", szQ, data, sizeof(data));
+}
+
+public qhLeaveStrikes(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime) {
+	if (failstate != TQUERY_SUCCESS) {
+		log_amx("[KAYTOS] leave strikes: %s", error);
+		return;
+	}
+	new szSteam[STEAM_LEN], szName[32];
+	new iBar = contain(data[1], "|");
+	if (iBar < 1) {
+		return;
+	}
+	copy(szSteam, min(iBar, charsmax(szSteam)), data[1]);
+	copy(szName, charsmax(szName), data[1 + iBar + 1]);
+
+	new t = get_systime(), iStrikes = 0;
+	if (SQL_NumResults(query) > 0) {
+		new iLast = SQL_ReadResult(query, 1);
+		iStrikes = (t - iLast > LEAVE_RESET_DAYS * 86400) ? 0 : SQL_ReadResult(query, 0);
+	}
+	iStrikes++;
+	new iMinutes = LEAVE_BASE_MIN;
+	for (new i = 1; i < iStrikes && iMinutes < LEAVE_MAX_MIN; i++) {
+		iMinutes *= 2;
+	}
+	if (iMinutes > LEAVE_MAX_MIN) {
+		iMinutes = LEAVE_MAX_MIN;
+	}
+
+	new szEsc[80], szQ[300];
+	sql_escape(szSteam, szEsc, charsmax(szEsc));
+	formatex(szQ, charsmax(szQ),
+		"INSERT INTO kt_leave_strikes (steamid, strikes, last_at) VALUES ('%s', %d, %d) ON DUPLICATE KEY UPDATE strikes = VALUES(strikes), last_at = VALUES(last_at)",
+		szEsc, iStrikes, t);
+	SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+
+	new szTime[24], szReason[128];
+	fmt_ban_time(iMinutes, szTime, charsmax(szTime));
+	formatex(szReason, charsmax(szReason), "Left queue mix #%d (leave %d in a row): %s", data[0], iStrikes, szTime);
+	mirror_ban(szSteam, szName, szReason, "KAYTOS", iMinutes);
+	log_action("KAYTOS", "leave_ban", szSteam, szName, szReason);
+	chat_all("^3%s^1 is banned for ^4%s^1 for leaving the mix.", szName, szTime);
+}
+
+// Current side (T/CT) of a queue team, from its players on the server.
+TeamName:q_team_side(iTeam) {
+	new iPlayers[MAX_PLAYERS], iNum;
+	get_players(iPlayers, iNum, "ch");
+	for (new i = 0; i < iNum; i++) {
+		if (q_team_of(iPlayers[i]) == iTeam) {
+			new TeamName:side = TeamName:get_member(iPlayers[i], m_iTeam);
+			if (side == TEAM_TERRORIST || side == TEAM_CT) {
+				return side;
+			}
+		}
+	}
+	return TEAM_UNASSIGNED;
+}
+
+// Each round of a running queue mix: the team that is a player short gets its help.
+q_round_bonus() {
+	g_iQLifeTeam = 0;
+	if (!g_iQId || !g_bQStarted) {
+		return;
+	}
+	// HnsMatchSystem pauses about a second after freeze time for the missing player:
+	// look a bit later and go on without them.
+	if (g_bQAutoUnpause) {
+		remove_task(TASK_QBONUS);
+		set_task(2.5, "taskQAutoUnpause", TASK_QBONUS);
+	}
+	for (new iTeam = 1; iTeam <= 2; iTeam++) {
+		if (g_iQShort[iTeam] <= 0) {
+			continue;
+		}
+		new TeamName:side = q_team_side(iTeam);
+		if (side == TEAM_TERRORIST) {
+			g_iQLifeTeam = iTeam;
+			chat_all("^3Team %s^1 is a player short: the first of them to die this round gets an ^4extra life^1.", iTeam == 1 ? "A" : "B");
+		} else if (side == TEAM_CT) {
+			set_task(0.5, "taskQFlashes", TASK_QBONUS + iTeam);
+		}
+	}
+}
+
+public taskQFlashes(taskid) {
+	new iTeam = taskid - TASK_QBONUS;
+	if (!mix_running()) {
+		return;
+	}
+	new iPlayers[MAX_PLAYERS], iNum, iPool[MAX_PLAYERS], iCount;
+	get_players(iPlayers, iNum, "ach");
+	for (new i = 0; i < iNum; i++) {
+		if (q_team_of(iPlayers[i]) == iTeam && TeamName:get_member(iPlayers[i], m_iTeam) == TEAM_CT) {
+			iPool[iCount++] = iPlayers[i];
+		}
+	}
+	for (new g = 0; g < 2 && iCount > 0; g++) {
+		new k = random(iCount);
+		new id = iPool[k];
+		iPool[k] = iPool[--iCount];
+		rg_give_item(id, "weapon_flashbang");
+		client_print_color(id, print_team_default, "^4[KAYTOS]^1 Your team is a player short: you get a ^4flashbang^1 this round.");
+	}
+	chat_all("^3Team %s^1 is a player short: two of their CTs got a flashbang this round.", iTeam == 1 ? "A" : "B");
+}
+
+public OnQKilled(victim, killer, gib) {
+	if (!g_iQLifeTeam || !mix_running() || !is_user_connected(victim)) {
+		return HC_CONTINUE;
+	}
+	if (TeamName:get_member(victim, m_iTeam) != TEAM_TERRORIST || q_team_of(victim) != g_iQLifeTeam) {
+		return HC_CONTINUE;
+	}
+	g_iQLifeTeam = 0;   // only the first one
+	remove_task(TASK_QLIFE + victim);
+	set_task(1.5, "taskQExtraLife", TASK_QLIFE + victim);
+	return HC_CONTINUE;
+}
+
+public taskQExtraLife(taskid) {
+	new id = taskid - TASK_QLIFE;
+	if (!is_user_connected(id) || is_user_alive(id) || !mix_running()) {
+		return;
+	}
+	if (TeamName:get_member(id, m_iTeam) != TEAM_TERRORIST) {
+		return;
+	}
+	rg_round_respawn(id);
+	chat_all("^3%n^1 gets an ^4extra life^1 - their team is a player short.", id);
 }
 
 /* ------------------------------------------------------------------ */

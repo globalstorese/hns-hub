@@ -1032,3 +1032,14 @@ body.web .nav[data-nav="settings"] { display: none !important; }
 .game-tile svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .game-tile svg .gi-fill { fill: currentColor; stroke: none; }
 .game-tile.big svg { width: 44px; height: 44px; stroke-width: 1.8; }
+
+/* Elo-balanced picks */
+.pool-rule { margin: 4px 0 12px; font-size: 13px; color: #aab1bd; }
+.pool-rule b { color: #e8eaee; }
+.pc-avg { font-size: 13px; font-weight: 700; color: #e8eaee; }
+.pc-next, .pc-later { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+.pc-next { color: #2ae4f8; }
+.pc-later { color: #6c7380; }
+.pcard.locked { opacity: .45; }
+.pcard.next { border-color: #17505a; }
+.cap-elo { font-size: 12px; color: #aab1bd; }

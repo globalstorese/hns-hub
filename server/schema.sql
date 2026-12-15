@@ -540,3 +540,10 @@ CREATE TABLE IF NOT EXISTS kt_presence (
   steamid  VARCHAR(32)  NOT NULL PRIMARY KEY,
   seen     INT UNSIGNED NOT NULL DEFAULT 0
 ) DEFAULT CHARSET=utf8mb4;
+
+-- Leaving queue mixes: strikes in a row (reset after 7 days without leaving), for doubling bans.
+CREATE TABLE IF NOT EXISTS kt_leave_strikes (
+  steamid   VARCHAR(32)  NOT NULL PRIMARY KEY,
+  strikes   INT UNSIGNED NOT NULL DEFAULT 0,
+  last_at   INT UNSIGNED NOT NULL DEFAULT 0
+) DEFAULT CHARSET=utf8mb4;

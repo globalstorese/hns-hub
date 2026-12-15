@@ -148,6 +148,36 @@ async function startSide(db, m, map) {
   await save(db, m, { state: 'side', map, t_team: 1 + rand(2), turn: 0, deadline: now() + SIDE_S });
 }
 
+// Balance: Elo is the average of a player's T and CT Elo (1000 for a new player).
+// The two highest become captains, and a captain may only pick one of the two
+// lowest-rated players still left, so strong players are spread over both teams.
+const BASE_ELO = 1000;
+const PICK_CHOICES = 2;
+
+function avgElo(r) {
+  if (!r) return BASE_ELO;
+  const t = r.t_elo == null ? BASE_ELO : Number(r.t_elo);
+  const c = r.ct_elo == null ? BASE_ELO : Number(r.ct_elo);
+  return Math.round((t + c) / 2);
+}
+
+async function elosFor(db, ids) {
+  const out = new Map(ids.map((id) => [id, BASE_ELO]));
+  if (!ids.length) return out;
+  const [rows] = await db.query(
+    `SELECT steamid, t_elo, ct_elo FROM kt_ratings WHERE steamid IN (${ids.map(() => '?').join(',')})`, ids);
+  for (const r of rows) out.set(r.steamid, avgElo(r));
+  return out;
+}
+
+// The players the captain may pick now: the PICK_CHOICES lowest-rated left.
+function pickableIds(players, elos) {
+  return players.filter((p) => !p.team)
+    .sort((a, b) => (elos.get(a.steamid) - elos.get(b.steamid)) || (a.steamid < b.steamid ? -1 : 1))
+    .slice(0, PICK_CHOICES)
+    .map((p) => p.steamid);
+}
+
 async function formMatch(db, env) {
   const size = queueSize(env);
   const [queued] = await db.query(
@@ -157,7 +187,9 @@ async function formMatch(db, env) {
        LEFT JOIN kt_players p ON p.steamid = q.steamid
       ORDER BY q.joined, q.steamid LIMIT ?`, [size]);
   if (queued.length < size) return null;
-  const players = shuffle(queued);
+  // Highest Elo first; the shuffle settles ties at random.
+  const elos = await elosFor(db, queued.map((p) => p.steamid));
+  const players = shuffle(queued).sort((a, b) => elos.get(b.steamid) - elos.get(a.steamid));
   const t = now();
   const pool = shuffle(await mapPool(db)).sort();
   const [res] = await db.query(
@@ -191,8 +223,9 @@ async function tick(db, env) {
     } else if (m.state === 'picking') {
       const players = await roster(db, m.id);
       const left = players.filter((p) => !p.team);
+      // Time is up: the captain gets the lowest-rated player left.
       if (!left.length) await startBans(db, m);
-      else await doPick(db, m, left[rand(left.length)].steamid, players);
+      else await doPick(db, m, pickableIds(players, await elosFor(db, players.map((p) => p.steamid)))[0], players);
     } else if (m.state === 'banning') {
       const pool = parse(m.pool, []);
       await doBan(db, m, pool[rand(pool.length)]);
@@ -224,6 +257,8 @@ async function matchView(db, m, me) {
   const accBy = new Map(accs.map((a) => [a.steamid, a]));
   const [rates] = await db.query(`SELECT steamid, t_elo, ct_elo, t_matches, ct_matches FROM kt_ratings WHERE steamid IN (${ids.map(() => '?').join(',')})`, ids);
   const rateBy = new Map(rates.map((r) => [r.steamid, r]));
+  const elos = new Map(ids.map((id) => [id, avgElo(rateBy.get(id))]));
+  const canPick = m.state === 'picking' ? new Set(pickableIds(players, elos)) : new Set();
   let online = new Set();
   if (m.state === 'server' || m.state === 'playing') {
     const [live] = await db.query('SELECT steamid FROM kt_live_players WHERE updated > ?', [now() - 40]);
@@ -263,6 +298,8 @@ async function matchView(db, m, me) {
         pick: p.pick_no,
         captain: Boolean(p.captain),
         online: online.has(p.steamid),
+        elo: elos.get(p.steamid),
+        pickable: canPick.has(p.steamid),
         tElo: r ? r.t_elo : null,
         ctElo: r ? r.ct_elo : null,
         rated: Boolean(r && (r.t_matches || r.ct_matches))
@@ -313,11 +350,21 @@ export async function state(db, env, me) {
   });
 }
 
+function banMessage(ban) {
+  let left = '';
+  if (ban.expires) {
+    const min = Math.max(1, Math.ceil((ban.expires - now()) / 60));
+    left = min >= 120 ? ` (${Math.round(min / 60)} hours left)` : ` (${min} minutes left)`;
+  }
+  return 'You are banned' + (ban.reason ? ': ' + ban.reason : '') + left + '.';
+}
+
 export async function join(db, env, me) {
   return withLock(db, async () => {
     const [[ban]] = await db.query(
-      'SELECT reason FROM kt_bans WHERE steamid = ? AND active = 1 AND (expires = 0 OR expires > UNIX_TIMESTAMP()) LIMIT 1', [me.steamid]);
-    if (ban) throw new HttpError(403, 'You are banned' + (ban.reason ? ': ' + ban.reason : '.'));
+      `SELECT reason, expires FROM kt_bans WHERE steamid = ? AND active = 1 AND (expires = 0 OR expires > UNIX_TIMESTAMP())
+        ORDER BY expires = 0 DESC, expires DESC LIMIT 1`, [me.steamid]);
+    if (ban) throw new HttpError(403, banMessage(ban));
     const m = await activeMatch(db);
     if (m && (await roster(db, m.id)).some((p) => p.steamid === me.steamid)) {
       throw new HttpError(409, 'You are already in a mix.');
@@ -352,6 +399,10 @@ export async function pick(db, env, me, id, body) {
     const players = await roster(db, m.id);
     const p = players.find((x) => x.steamid === target);
     if (!p || p.team) throw new HttpError(409, 'That player is already picked.');
+    const allowed = pickableIds(players, await elosFor(db, players.map((x) => x.steamid)));
+    if (!allowed.includes(target)) {
+      throw new HttpError(409, `You can only pick one of the ${PICK_CHOICES} lowest-rated players left.`);
+    }
     await doPick(db, m, target, players);
     return { ok: true };
   });
