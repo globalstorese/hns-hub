@@ -41,7 +41,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.3"
+#define VERSION "5.4"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -414,6 +414,8 @@ public plugin_init()
 	register_forward(FM_StartFrame, "fw_StartFrame", 1);
 	register_forward(FM_EmitSound, "fw_EmitSound");
 	RegisterHam(Ham_Spawn, "player", "fw_Spawn_Post", 1);
+	RegisterHam(Ham_TakeDamage, "player", "fw_TakeDamage");
+	RegisterHookChain(RH_SV_StartSound, "fw_StartSound");
 	RegisterHam(Ham_Killed, "player", "fw_Killed_Post", 1);
 	RegisterHam(Ham_Item_Deploy, "weapon_usp", "fw_UspDeploy", 1);
 	RegisterHam(Ham_Item_Deploy, "weapon_knife", "fw_KnifeDeploy_Post", 1);
@@ -2638,14 +2640,35 @@ public task_SpecList()
 }
 
 // ------------------------------------------------- no fall / hurt sounds
+bool:quiet_sound(const sample[])
+{
+	return equal(sample, "player/pl_fallpain", 18) || equal(sample, "player/pl_pain", 14)
+	    || equal(sample, "player/bhit_", 12) || equal(sample, "player/headshot", 15)
+	    || equal(sample, "player/die", 10) || equal(sample, "player/death", 12)
+	    || equal(sample, "common/bodysplat", 16);
+}
+
 public fw_EmitSound(ent, channel, const sample[], Float:vol, Float:attn, flags, pitch)
 {
 	if (ent < 1 || ent > 32)
 		return FMRES_IGNORED;
-	if (equal(sample, "player/pl_fallpain", 18) || equal(sample, "player/pl_pain", 14)
-	 || equal(sample, "player/bhit_", 12) || equal(sample, "player/headshot", 15))
-		return FMRES_SUPERCEDE;
-	return FMRES_IGNORED;
+	return quiet_sound(sample) ? FMRES_SUPERCEDE : FMRES_IGNORED;
+}
+
+// sounds the engine sends directly (player movement, e.g. the hard-landing grunt others hear)
+public fw_StartSound(const recipients, const entity, const channel, const sample[], const volume, Float:attenuation, const fFlags, const pitch)
+{
+	if (entity < 1 || entity > 32)
+		return HC_CONTINUE;
+	return quiet_sound(sample) ? HC_SUPERCEDE : HC_CONTINUE;
+}
+
+// no fall damage at all (no fall deaths, no punch)
+public fw_TakeDamage(victim, inflictor, attacker, Float:damage, damagebits)
+{
+	if (damagebits & DMG_FALL)
+		return HAM_SUPERCEDE;
+	return HAM_IGNORED;
 }
 
 public task_Ad()
