@@ -1663,6 +1663,7 @@ async function loadPage(quiet) {
     if (page === 'home' || !page) { location.hash = '#/tj-home'; return; }
     setGame('cs16');
   }
+  document.body.dataset.page = page || 'home';
   const navKey = page === 'match' ? 'matches' : page === 'player' ? (game === 'tj' ? '' : 'players') : page === 'login' ? 'admin' : page === 'trick' ? 'tj' : page;
   document.querySelectorAll('[data-nav]').forEach((a) => {
     a.classList.toggle('active', a.dataset.nav === navKey);
