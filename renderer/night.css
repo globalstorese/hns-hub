@@ -324,3 +324,16 @@ button.fr-row:hover { background: linear-gradient(90deg, rgba(42, 228, 248, .09)
 /* desktop client: keep the friends header below the window buttons (top-right) */
 body:not(.web) .fr { padding-top: 40px; }
 body:not(.web) .fr.collapsed { padding-top: 52px; }
+
+/* HNS + Trick Jump: the real pictures instead of drawn logos */
+.game-card.cs16 .game-art { --art: url(img/game-hns.jpg); }
+.game-card.tj .game-art { --art: url(img/game-tj.jpg); }
+.game-card.cs16 .game-art::before, .game-card.tj .game-art::before { opacity: 1; background-position: center; }
+.game-card.tj .game-art::before { background-size: cover; background-position: center 40%; }
+.game-card.cs16 .game-art::after, .game-card.tj .game-art::after { background: linear-gradient(180deg, transparent 55%, rgba(5, 8, 15, .75)); }
+.game-card.cs16 .game-art .game-tile, .game-card.tj .game-art .game-tile { display: none; }
+.game-card:hover .game-art::before { opacity: 1; }
+.game-tile.cs16, .game-tile.tj { background: var(--pic) center / cover no-repeat; }
+.game-tile.cs16 { --pic: url(img/tile-hns.jpg); }
+.game-tile.tj { --pic: url(img/tile-tj.jpg); }
+.game-tile.cs16 svg, .game-tile.tj svg { display: none; }
