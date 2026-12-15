@@ -3,15 +3,23 @@
 // items in, both press Ready, then both Accept; the swap then happens in one transaction.
 // Any change to the offer clears Ready/Accept on both sides, so nobody can switch an item
 // out at the last second.
-import { HttpError, now } from './db.js';
+import { HttpError, now, getSetting, setSetting } from './db.js';
 import { normalSteam } from './player.js';
 import { signPayload } from './auth.js';
 
 // ------------------------------------------------------------------ catalog
+// regular = drop while playing / 100 tricks; white = a trick in every tier 1-7;
+// black = 10 Tier 7 tricks; rainbow + gold = 0.01 % drop
 const HATS = {
-  red: ['Red Party Hat', 'rare'], yellow: ['Yellow Party Hat', 'rare'], green: ['Green Party Hat', 'rare'],
-  blue: ['Blue Party Hat', 'rare'], purple: ['Purple Party Hat', 'rare'], white: ['White Party Hat', 'rare'],
-  black: ['Black Party Hat', 'epic'], rainbow: ['Rainbow Party Hat', 'legendary'], gold: ['Gold Party Hat', 'mythic']
+  red: ['Red Party Hat', 'common'], yellow: ['Yellow Party Hat', 'common'], green: ['Green Party Hat', 'common'],
+  blue: ['Blue Party Hat', 'common'], purple: ['Purple Party Hat', 'common'], white: ['White Party Hat', 'epic'],
+  black: ['Black Party Hat', 'legendary'], rainbow: ['Rainbow Party Hat', 'mythic'], gold: ['Gold Party Hat', 'mythic']
+};
+const HOW = {
+  red: 'Drops while you play · all five regular hats for 100 tricks', yellow: 'Drops while you play · all five regular hats for 100 tricks',
+  green: 'Drops while you play · all five regular hats for 100 tricks', blue: 'Drops while you play · all five regular hats for 100 tricks',
+  purple: 'Drops while you play · all five regular hats for 100 tricks', white: 'Finish a trick in every tier from 1 to 7',
+  black: 'Finish 10 Tier 7 tricks', rainbow: '0.01 % drop while playing', gold: '0.01 % drop while playing'
 };
 const CAPE_COLORS = { blue: 'Blue', red: 'Red', green: 'Green' };
 const CAPE_EMBLEMS = { knife: 'Knife', nade: 'Grenade', jumper: 'Jumper' };
@@ -19,10 +27,10 @@ const CAPE_EMBLEMS = { knife: 'Knife', nade: 'Grenade', jumper: 'Jumper' };
 export const RARITY = ['common', 'rare', 'epic', 'legendary', 'mythic'];
 
 export function itemInfo(kind, variant) {
-  if (kind === 'hat' && HATS[variant]) return { name: HATS[variant][0], rarity: HATS[variant][1], icon: `hat-${variant}` };
+  if (kind === 'hat' && HATS[variant]) return { name: HATS[variant][0], rarity: HATS[variant][1], icon: `hat-${variant}`, how: HOW[variant] };
   if (kind === 'cape') {
     const [c, e] = String(variant).split('-');
-    if (CAPE_COLORS[c] && CAPE_EMBLEMS[e]) return { name: `${CAPE_COLORS[c]} ${CAPE_EMBLEMS[e]} Cape`, rarity: 'epic', icon: `cape-${variant}` };
+    if (CAPE_COLORS[c] && CAPE_EMBLEMS[e]) return { name: `${CAPE_COLORS[c]} ${CAPE_EMBLEMS[e]} Cape`, rarity: 'legendary', icon: `cape-${variant}`, how: 'Skill cape: only given out by admins' };
   }
   return null;
 }
@@ -69,13 +77,14 @@ export async function migrateOld(db) {
   if (migrated) return;
   migrated = true;
   try {
+    if (await getSetting(db, 'items_migrated')) return;     // only ever once
     const [rows] = await db.query(
       `SELECT h.steamid, h.color, h.reason FROM tj_hats h
        LEFT JOIN kt_items i ON i.mig_key = CONCAT('tjhat:', h.steamid, ':', h.color)
        WHERE i.id IS NULL AND h.color <> 'all'`);
     const [alls] = await db.query("SELECT steamid, reason FROM tj_hats WHERE color = 'all'");
     for (const a of alls) for (const v of Object.keys(HATS)) rows.push({ steamid: a.steamid, color: v, reason: a.reason, all: true });
-    if (!rows.length) return;
+    if (!rows.length) { await setSetting(db, 'items_migrated', String(now())); return; }
     const [worn] = await db.query('SELECT steamid, color FROM tj_hat_worn');
     const [capes] = await db.query('SELECT steamid, cape FROM tj_cape_worn');
     const wornHat = new Map(worn.map((w) => [w.steamid, w.color]));
@@ -87,6 +96,7 @@ export async function migrateOld(db) {
       const on = t.kind === 'hat' ? wornHat.get(r.steamid) === t.variant : wornCape.get(r.steamid) === r.color;
       await createItem(db, r.steamid, t.kind, t.variant, 'migrated', r.reason || '', key, on ? 1 : 0);
     }
+    await setSetting(db, 'items_migrated', String(now()));
   } catch (err) {
     migrated = false;               // old tables missing on a fresh install: nothing to move
     if (!/doesn't exist/i.test(String(err && err.message))) throw err;
@@ -110,7 +120,7 @@ async function names(db, ids) {
 function itemOut(r, inTrade) {
   const info = itemInfo(r.kind, r.variant) || { name: r.variant, rarity: 'common', icon: '' };
   return {
-    id: Number(r.id), kind: r.kind, variant: r.variant, serial: Number(r.serial), name: info.name, rarity: info.rarity, icon: info.icon,
+    id: Number(r.id), kind: r.kind, variant: r.variant, serial: Number(r.serial), name: info.name, rarity: info.rarity, icon: info.icon, how: info.how || '', note: r.note || '',
     equipped: Boolean(Number(r.equipped)), tradable: Boolean(Number(r.tradable)), source: r.source, created: Number(r.created),
     inTrade: inTrade ? Number(inTrade) : null
   };
@@ -267,8 +277,8 @@ function mustBeOpen(t) {
 
 // POST /trades/:id/items {add: [ids], remove: [ids]}
 export async function tradeItems(db, me, id, body) {
-  const add = [...new Set((body && body.add || []).map(Number).filter((x) => x > 0))].slice(0, 30);
-  const remove = [...new Set((body && body.remove || []).map(Number).filter((x) => x > 0))].slice(0, 30);
+  const add = [...new Set((body && body.add || []).map(Number).filter((x) => x > 0))].slice(0, 200);
+  const remove = [...new Set((body && body.remove || []).map(Number).filter((x) => x > 0))].slice(0, 200);
   await inTx(db, async () => {
     const t = await tradeRow(db, me, id, true);
     mustBeOpen(t);
@@ -281,7 +291,7 @@ export async function tradeItems(db, me, id, body) {
         "SELECT ti.item_id FROM kt_trade_items ti JOIN kt_trades t ON t.id = ti.trade_id WHERE t.status = 'open' AND t.id <> ? AND ti.item_id IN (?)", [t.id, add]);
       if (busy.length) throw new HttpError(409, 'One of those items is already in another trade.');
       const [[cnt]] = await db.query('SELECT COUNT(*) AS n FROM kt_trade_items WHERE trade_id = ? AND side = ?', [t.id, side]);
-      if (Number(cnt.n) + add.length > 30) throw new HttpError(400, 'A trade can hold up to 30 items per side.');
+      if (Number(cnt.n) + add.length > 200) throw new HttpError(400, 'A trade can hold up to 200 items per side.');
       for (const itemId of add) await db.query('INSERT IGNORE INTO kt_trade_items (trade_id, item_id, side) VALUES (?, ?, ?)', [t.id, itemId, side]);
     }
     if (remove.length) await db.query('DELETE FROM kt_trade_items WHERE trade_id = ? AND side = ? AND item_id IN (?)', [t.id, side, remove]);
@@ -378,7 +388,7 @@ export async function adminGrant(db, byName, body) {
   if (!owner) throw new HttpError(400, 'That is not a SteamID.');
   const kind = String(body.kind || '');
   const variant = String(body.variant || '');
-  const count = Math.max(1, Math.min(9, Number(body.count) || 1));
+  const count = Math.max(1, Math.min(50, Number(body.count) || 1));
   if (!itemInfo(kind, variant)) throw new HttpError(400, 'Pick an item.');
   const ids = [];
   for (let i = 0; i < count; i++) ids.push(await createItem(db, owner, kind, variant, 'grant', `by ${byName}${body.reason ? ': ' + String(body.reason).slice(0, 120) : ''}`));

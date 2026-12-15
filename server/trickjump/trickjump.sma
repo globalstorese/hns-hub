@@ -41,7 +41,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.6"
+#define VERSION "5.7"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -280,6 +280,14 @@ new bool:g_speedOn[33], Float:g_pre[33], bool:g_wasGround[33], g_hudSpeed;
 #define TASK_ITEMS    59500
 #define INV_URL       "https://kaytos.xyz/inv.html"
 new g_invCode[33][33], g_invWith[33][35], g_tradeSince, g_tradeSeen[24], g_tradeSeenPos;
+// drops: minutes of real play (moving or doing tricks) on this connection
+#define TASK_DROPS    59600
+#define DROP_EVERY    20          // active minutes between rolls for a regular party hat
+#define DROP_CHANCE   10          // % chance at each of those rolls
+#define DROP_WEEK     3           // regular hats a player can get from drops per 7 days
+#define RARE_IN       10000       // 1 in 10000 per active minute = 0.01 %, rainbow and gold each
+new Float:g_dropPos[33][3], bool:g_didTrick[33], g_actMin[33];
+new const g_regular[][] = { "red", "yellow", "green", "blue", "purple" };
 new g_camEnt[33];
 #define CAM_MODEL     "models/w_usp.mdl"   // any model the game always has; the camera itself is invisible
 #define CAM_BACK      110.0
@@ -438,6 +446,8 @@ public plugin_init()
 	set_task(POLL_EVERY, "task_Poll", TASK_POLL, _, _, "b");
 	set_task(60.0, "task_LoadAdmins", TASK_ADMINS, _, _, "b");
 	set_task(8.0, "task_Items", TASK_ITEMS, _, _, "b");
+	set_task(60.0, "task_Drops", TASK_DROPS, _, _, "b");
+	register_srvcmd("kt_give", "srv_Give");
 	g_tradeSince = get_systime() - 5;
 	g_tAdmins = TrieCreate();
 }
@@ -1195,11 +1205,6 @@ hat_load(id)
 	get_pcvar_string(g_cvHatOwner, owner, charsmax(owner));
 	g_capeOwned[id] = 0;
 	g_capeWear[id] = -1;
-	if (owner[0] && equal(owner, g_steam[id]))
-	{
-		g_hatOwned[id] = HAT_ALL;
-		g_capeOwned[id] = CAPE_ALL;
-	}
 	if (g_tuple == Empty_Handle)
 		return;
 	if (!g_mysql)
@@ -2282,6 +2287,7 @@ db_init()
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_hat_worn (steamid VARCHAR(32) NOT NULL PRIMARY KEY, color VARCHAR(16) NOT NULL DEFAULT '') DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_cape_worn (steamid VARCHAR(32) NOT NULL PRIMARY KEY, cape VARCHAR(24) NOT NULL DEFAULT '') DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS kt_items (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, owner VARCHAR(32) NOT NULL, kind VARCHAR(16) NOT NULL, variant VARCHAR(24) NOT NULL, serial INT UNSIGNED NOT NULL DEFAULT 0, equipped TINYINT NOT NULL DEFAULT 0, tradable TINYINT NOT NULL DEFAULT 1, source VARCHAR(24) NOT NULL DEFAULT '', note VARCHAR(160) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0, mig_key VARCHAR(96) NULL, UNIQUE KEY uq_mig (mig_key), KEY idx_owner (owner), KEY idx_type (kind, variant)) DEFAULT CHARSET=utf8mb4");
+		sql_exec("CREATE TABLE IF NOT EXISTS kt_rewards (steamid VARCHAR(32) NOT NULL, reward VARCHAR(32) NOT NULL, created INT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (steamid, reward)) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS kt_inv_codes (code CHAR(32) NOT NULL PRIMARY KEY, steamid VARCHAR(32) NOT NULL, name VARCHAR(64) NOT NULL DEFAULT '', expires INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS kt_trades (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, a VARCHAR(32) NOT NULL, b VARCHAR(32) NOT NULL, status VARCHAR(12) NOT NULL DEFAULT 'open', a_ready TINYINT NOT NULL DEFAULT 0, b_ready TINYINT NOT NULL DEFAULT 0, a_accept TINYINT NOT NULL DEFAULT 0, b_accept TINYINT NOT NULL DEFAULT 0, version INT UNSIGNED NOT NULL DEFAULT 0, ended_by VARCHAR(32) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0, updated INT UNSIGNED NOT NULL DEFAULT 0, KEY idx_a (a, status), KEY idx_b (b, status), KEY idx_updated (updated)) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_admins (steamid VARCHAR(32) NOT NULL PRIMARY KEY, name VARCHAR(64) NOT NULL DEFAULT '', role TINYINT NOT NULL DEFAULT 1, added_by VARCHAR(64) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
@@ -2535,6 +2541,8 @@ finish_trick(id, t, ms)
 	formatex(query, charsmax(query), "INSERT INTO tj_times (trick_id, map, steamid, name, time_ms, finished_at) VALUES (%d, '%s', '%s', '%s', %d, %d)",
 		g_trickDbId[t], g_zoneName[g_trickZone[t]], g_steam[id], ename, ms, get_systime());
 	SQL_ThreadQuery(g_tuple, "sql_Ignore", query);
+	g_didTrick[id] = true;
+	reward_check(id);
 
 	save_player(id);
 
@@ -2879,13 +2887,11 @@ public sql_Items(failstate, Handle:query, error[], errnum, data[], size, Float:q
 		}
 		SQL_NextRow(query);
 	}
-	new ownerSteam[35];
-	get_pcvar_string(g_cvHatOwner, ownerSteam, charsmax(ownerSteam));
 	for (new pl = 1; pl <= 32; pl++)
 	{
 		if (!(data[0] & (1 << (pl - 1))) || !is_user_connected(pl))
 			continue;
-		new bool:boss = ownerSteam[0] && equal(ownerSteam, g_steam[pl]);
+		new bool:boss = false;
 		// the owner can wear everything; a colour he has no item of is not in the database,
 		// so only follow the database for him when it names something
 		g_hatOwned[pl] = boss ? HAT_ALL : hat[pl];
@@ -2905,6 +2911,199 @@ public sql_Items(failstate, Handle:query, error[], errnum, data[], size, Float:q
 			if (g_capeWear[pl] >= 0) cape_apply(pl); else cape_remove(pl);
 		}
 	}
+}
+
+// =====================================================================
+// Getting items
+//  - Rainbow and Gold party hat: 0.01 % each, every minute you actually play
+//  - regular party hats (red, yellow, green, blue, purple): a roll every
+//    20 active minutes, 10 %, at most 3 a week
+//  - 100 finished tricks: all five regular party hats (once)
+//  - a trick finished in every tier 1-7: White party hat (once)
+//  - 10 Tier 7 tricks finished: Black party hat (once)
+//  - capes: only from admins (client admin page, or kt_give in the console)
+// =====================================================================
+item_grant(id, const steam[], const kind[], const variant[], const source[], const note[], announce)
+{
+	if (!g_mysql || g_tuple == Empty_Handle)
+		return;
+	new q[700], enote[200], data[4];
+	sql_escape(note, enote, charsmax(enote));
+	new t = get_systime();
+	if (equal(source, "drop") && announce == 1)     // regular drop: weekly cap
+		formatex(q, charsmax(q), "INSERT INTO kt_items (owner, kind, variant, serial, source, note, created) SELECT '%s', '%s', '%s', COALESCE(MAX(serial), 0) + 1, '%s', '%s', %d FROM kt_items WHERE kind = '%s' AND variant = '%s' HAVING (SELECT COUNT(*) FROM kt_items WHERE owner = '%s' AND source = 'drop' AND variant IN ('red','yellow','green','blue','purple') AND created > %d) < %d",
+			steam, kind, variant, source, enote, t, kind, variant, steam, t - 7 * 86400, DROP_WEEK);
+	else
+		formatex(q, charsmax(q), "INSERT INTO kt_items (owner, kind, variant, serial, source, note, created) SELECT '%s', '%s', '%s', COALESCE(MAX(serial), 0) + 1, '%s', '%s', %d FROM kt_items WHERE kind = '%s' AND variant = '%s'",
+			steam, kind, variant, source, enote, t, kind, variant);
+	data[0] = id;
+	data[1] = id ? get_user_userid(id) : 0;
+	data[2] = announce;
+	data[3] = hat_index(variant);
+	SQL_ThreadQuery(g_tuple, "sql_ItemGrant", q, data, sizeof(data));
+}
+
+public sql_ItemGrant(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+	{
+		log_amx("[TJ] Giving an item failed: %s", error);
+		return;
+	}
+	new id = data[0];
+	if (!SQL_AffectedRows(query) || !id || !is_user_connected(id) || get_user_userid(id) != data[1] || data[3] < 0)
+		return;
+	new name[32], title[16];
+	get_user_name(id, name, charsmax(name));
+	hat_title(data[3], title, charsmax(title));
+	switch (data[2])
+	{
+		case 1: client_print_color(0, id, "^4[KAYTOS]^3 %s^1 found a ^4%s Party Hat^1 while playing!", name, title);
+		case 2:
+		{
+			client_print_color(0, id, "^4[KAYTOS] ^3%s^4 FOUND A %s PARTY HAT!^1 (0.01%% drop)", name, title);
+			client_cmd(0, "spk ^"buttons/bell1^"");
+		}
+		case 3: client_print_color(0, id, "^4[KAYTOS]^3 %s^1 unlocked the ^4%s Party Hat^1!", name, title);
+	}
+	if (data[2])
+		client_print_color(id, print_team_default, "^4[TJ]^1 It is in your ^4/inventory^1 - put it on there.");
+}
+
+public task_Drops()
+{
+	for (new id = 1; id <= 32; id++)
+	{
+		if (!is_user_alive(id) || is_user_bot(id) || g_isReplayBot[id] || !g_steam[id][0] || g_steam[id][0] != 'S')
+			continue;
+		new Float:o[3];
+		pev(id, pev_origin, o);
+		new bool:moved = get_distance_f(o, g_dropPos[id]) > 150.0;
+		g_dropPos[id] = o;
+		if (!moved && !g_didTrick[id])
+			continue;                       // AFK minutes do not count
+		g_didTrick[id] = false;
+		g_actMin[id]++;
+		if (random_num(1, RARE_IN) == 1)
+			item_grant(id, g_steam[id], "hat", "rainbow", "drop", "0.01% drop while playing", 2);
+		if (random_num(1, RARE_IN) == 1)
+			item_grant(id, g_steam[id], "hat", "gold", "drop", "0.01% drop while playing", 2);
+		if (g_actMin[id] % DROP_EVERY == 0 && random_num(1, 100) <= DROP_CHANCE)
+			item_grant(id, g_steam[id], "hat", g_regular[random(sizeof(g_regular))], "drop", "Dropped while playing", 1);
+	}
+}
+
+public task_RewardJoin(tid)
+{
+	new id = tid - TASK_DROPS;
+	if (is_user_connected(id))
+		reward_check(id);
+}
+
+reward_check(id)
+{
+	if (!g_mysql || g_tuple == Empty_Handle || !g_steam[id][0] || g_steam[id][0] != 'S')
+		return;
+	new q[700], data[2];
+	formatex(q, charsmax(q), "SELECT (SELECT COUNT(*) FROM tj_times WHERE steamid = '%s'), (SELECT COUNT(DISTINCT k.tier) FROM tj_times x JOIN tj_tricks k ON k.id = x.trick_id WHERE x.steamid = '%s' AND k.tier BETWEEN 1 AND 7), (SELECT COUNT(*) FROM tj_times x JOIN tj_tricks k ON k.id = x.trick_id WHERE x.steamid = '%s' AND k.tier = 7), (SELECT GROUP_CONCAT(reward) FROM kt_rewards WHERE steamid = '%s')",
+		g_steam[id], g_steam[id], g_steam[id], g_steam[id]);
+	data[0] = id;
+	data[1] = get_user_userid(id);
+	SQL_ThreadQuery(g_tuple, "sql_RewardCheck", q, data, sizeof(data));
+}
+
+public sql_RewardCheck(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	new id = data[0];
+	if (failstate != TQUERY_SUCCESS || !is_user_connected(id) || get_user_userid(id) != data[1] || !SQL_MoreResults(query))
+		return;
+	new runs = SQL_ReadResult(query, 0), tiers = SQL_ReadResult(query, 1), t7 = SQL_ReadResult(query, 2), have[200];
+	SQL_ReadResult(query, 3, have, charsmax(have));
+	if (runs >= 100 && containi(have, "runs100") == -1)
+		reward_give(id, "runs100");
+	if (tiers >= 7 && containi(have, "white") == -1)
+		reward_give(id, "white");
+	if (t7 >= 10 && containi(have, "black") == -1)
+		reward_give(id, "black");
+}
+
+// mark the reward first (only once per player), then hand out the items
+reward_give(id, const reward[])
+{
+	new q[300], data[3];
+	formatex(q, charsmax(q), "INSERT IGNORE INTO kt_rewards (steamid, reward, created) VALUES ('%s', '%s', %d)", g_steam[id], reward, get_systime());
+	data[0] = id;
+	data[1] = get_user_userid(id);
+	data[2] = equal(reward, "runs100") ? 0 : equal(reward, "white") ? 1 : 2;
+	SQL_ThreadQuery(g_tuple, "sql_RewardGive", q, data, sizeof(data));
+}
+
+public sql_RewardGive(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	new id = data[0];
+	if (failstate != TQUERY_SUCCESS || !SQL_AffectedRows(query) || !is_user_connected(id) || get_user_userid(id) != data[1])
+		return;
+	new name[32];
+	get_user_name(id, name, charsmax(name));
+	switch (data[2])
+	{
+		case 0:
+		{
+			for (new i = 0; i < sizeof(g_regular); i++)
+				item_grant(id, g_steam[id], "hat", g_regular[i], "reward", "100 tricks done", 0);
+			client_print_color(0, id, "^4[KAYTOS]^3 %s^1 has done ^4100 tricks^1 and got all five regular ^4Party Hats^1!", name);
+			client_print_color(id, print_team_default, "^4[TJ]^1 They are in your ^4/inventory^1.");
+		}
+		case 1: item_grant(id, g_steam[id], "hat", "white", "reward", "A trick in every tier 1-7", 3);
+		case 2: item_grant(id, g_steam[id], "hat", "black", "reward", "10 Tier 7 tricks", 3);
+	}
+}
+
+// server console: kt_give <steamid> <hat|cape|all> [variant] [count]
+//   kt_give STEAM_0:0:123 all 20          every hat and cape, 20 of each
+//   kt_give STEAM_0:0:123 hat gold 2      two gold party hats
+//   kt_give STEAM_0:0:123 cape blue-knife
+public srv_Give()
+{
+	new steam[35], kind[8], a3[32], a4[8];
+	read_argv(1, steam, charsmax(steam));
+	read_argv(2, kind, charsmax(kind));
+	read_argv(3, a3, charsmax(a3));
+	read_argv(4, a4, charsmax(a4));
+	if (!equal(steam, "STEAM_", 6) || containi(steam, "'") != -1)
+	{
+		server_print("[TJ] kt_give <steamid> <hat|cape|all> [variant] [count]");
+		return PLUGIN_HANDLED;
+	}
+	new made;
+	if (equali(kind, "all"))
+	{
+		new count = clamp(str_to_num(a3), 1, 50);
+		for (new n = 0; n < count; n++)
+		{
+			for (new c = 0; c < sizeof(g_hatName); c++) { item_grant(0, steam, "hat", g_hatName[c], "grant", "Server console", 0); made++; }
+			for (new c = 0; c < sizeof(g_capeColor); c++)
+				for (new e = 0; e < sizeof(g_capeEmb); e++)
+				{
+					new v[24];
+					formatex(v, charsmax(v), "%s-%s", g_capeColor[c], g_capeEmb[e]);
+					item_grant(0, steam, "cape", v, "grant", "Server console", 0);
+					made++;
+				}
+		}
+	}
+	else
+	{
+		new isCape, count = clamp(str_to_num(a4), 1, 50);
+		if (item_index(kind, a3, isCape) < 0)
+		{
+			server_print("[TJ] Unknown item: %s %s", kind, a3);
+			return PLUGIN_HANDLED;
+		}
+		for (new n = 0; n < count; n++) { item_grant(0, steam, isCape ? "cape" : "hat", a3, "grant", "Server console", 0); made++; }
+	}
+	server_print("[TJ] Giving %d item(s) to %s.", made, steam);
+	return PLUGIN_HANDLED;
 }
 
 bool:trade_seen(key)
@@ -2970,6 +3169,7 @@ public task_MenuHint(tid)
 
 public client_disconnected(id)
 {
+	remove_task(id + TASK_DROPS);
 	g_specList[id] = false;
 	g_tjAdmin[id] = false;
 	g_hook[id] = false;
@@ -3064,6 +3264,9 @@ public task_LoadPB(taskid)
 	formatex(query, charsmax(query), "SELECT trick_id, MIN(time_ms) FROM tj_times WHERE steamid='%s' AND map IN (%s) GROUP BY trick_id", g_steam[id], g_mapList);
 	SQL_ThreadQuery(g_tuple, "sql_LoadPB", query, data, sizeof(data));
 	hat_load(id);
+	g_actMin[id] = 0;
+	g_didTrick[id] = false;
+	set_task(15.0, "task_RewardJoin", id + TASK_DROPS);
 }
 
 public sql_LoadPB(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
@@ -3477,10 +3680,11 @@ public cmd_Say(id)
 		open_inventory(id, "");
 	else if (equali(cmd, "trade") || equali(cmd, "trades"))
 		show_trade_menu(id);
-	else if (equali(cmd, "cape") || equali(cmd, "capes"))
-		show_capes(id);
-	else if (equali(cmd, "hat") || equali(cmd, "hats") || equali(cmd, "partyhat"))
-		show_hats(id);
+	else if (equali(cmd, "cape") || equali(cmd, "capes") || equali(cmd, "hat") || equali(cmd, "hats") || equali(cmd, "partyhat"))
+	{
+		client_print_color(id, print_team_default, "^4[TJ]^1 Hats and capes are put on in your ^4/inventory^1 now.");
+		open_inventory(id, "");
+	}
 	else if (equali(cmd, "hub") || equali(cmd, "lobby"))
 		go_hub(id);
 	else if (equali(cmd, "maps") || equali(cmd, "world") || equali(cmd, "zones"))

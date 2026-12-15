@@ -523,7 +523,8 @@ async function tabTj(body) {
         <div class="field"><label for="tjhat-color">Item</label><select id="tjhat-color" name="color">
           <optgroup label="Party hats">${colors.map((c) => `<option value="${c}">${itemName(c)}</option>`).join('')}</optgroup>
           <optgroup label="Capes">${(d.capes || []).map((c) => `<option value="${c}">${itemName(c)}</option>`).join('')}</optgroup>
-          <option value="all">Everything (all hats and capes)</option></select></div>
+          <option value="all">Everything (every hat and cape)</option></select></div>
+        <div class="field" style="max-width:90px"><label for="tjhat-count">How many</label><input id="tjhat-count" name="count" type="number" min="1" max="50" value="1"></div>
         <div class="field grow"><label for="tjhat-reason">For what</label><input id="tjhat-reason" name="reason" maxlength="160" placeholder="Landed impossi first try"></div>
         <button class="btn primary" type="submit">Give</button>
       </form>` : '';
@@ -533,7 +534,7 @@ async function tabTj(body) {
     const rows = [...by.entries()].map(([steam, list]) => `
       <div class="row arow arow-hats">
         <span class="who-sm"><a class="ellipsis" href="#/player/${encodeURIComponent(steam)}" style="font-weight:600">${esc(list[0].name || steam)}</a><span class="steam">${esc(steam)}</span></span>
-        <span class="hat-list">${list.map((h) => `<span class="hat-chip">${hatDot(h.color)}${esc(itemName(h.color))} <b class="muted">#${esc(h.serial || '')}</b>${perm('admins') ? `<button type="button" class="hat-x" title="Take this hat back" data-hatrm="${esc(steam)}" data-color="${esc(h.color)}" data-name="${esc(list[0].name || steam)}">×</button>` : ''}</span>`).join('')}</span>
+        <span class="hat-list">${[...list.reduce((m, h) => m.set(h.color, (m.get(h.color) || 0) + 1), new Map())].map(([color, n]) => `<span class="hat-chip">${hatDot(color)}${esc(itemName(color))}${n > 1 ? ` <b class="muted">×${n}</b>` : ''}${perm('admins') ? `<button type="button" class="hat-x" title="Take one back" data-hatrm="${esc(steam)}" data-color="${esc(color)}" data-name="${esc(list[0].name || steam)}">×</button>` : ''}</span>`).join('')}</span>
         <span class="muted ellipsis" title="${esc(list.map((h) => h.reason).filter(Boolean).join(' · '))}">${esc(list.map((h) => h.reason).filter(Boolean).join(' · ') || '')}</span>
       </div>`).join('') || emptyRow('Nobody has a hat or cape yet. Give one to someone who did something sick.');
     return `${form}

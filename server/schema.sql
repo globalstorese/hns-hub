@@ -611,3 +611,11 @@ CREATE TABLE IF NOT EXISTS kt_inv_codes (
   name      VARCHAR(64)  NOT NULL DEFAULT '',
   expires   INT UNSIGNED NOT NULL DEFAULT 0
 ) DEFAULT CHARSET=utf8mb4;
+
+-- One-time rewards (100 tricks, every tier, 10 Tier 7 tricks) so they are only given once.
+CREATE TABLE IF NOT EXISTS kt_rewards (
+  steamid  VARCHAR(32)  NOT NULL,
+  reward   VARCHAR(32)  NOT NULL,
+  created  INT UNSIGNED NOT NULL DEFAULT 0,
+  PRIMARY KEY (steamid, reward)
+) DEFAULT CHARSET=utf8mb4;

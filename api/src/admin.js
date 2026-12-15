@@ -313,11 +313,12 @@ export async function tjHatAdd(db, user, body) {
   need(user, 'admins');
   const steam = requireSteam(body.steamid);
   const color = String(body.color || '').toLowerCase();
-  const types = color === 'all' ? HAT_COLORS.map((c) => items.typeFromColor(c)) : [items.typeFromColor(color)];
+  const types = color === 'all' ? [...HAT_COLORS, ...CAPES].map((c) => items.typeFromColor(c)) : [items.typeFromColor(color)];
+  const count = Math.max(1, Math.min(50, Number(body.count) || 1));
   if (!types[0]) throw new HttpError(400, 'Pick a hat or a cape.');
   const name = cleanText(body.name, 64) || (await onlineName(db, steam));
   const reason = cleanText(body.reason, 160);
-  for (const t of types) await items.createItem(db, steam, t.kind, t.variant, 'grant', `by ${user.username}${reason ? ': ' + reason : ''}`);
+  for (const t of types) for (let n = 0; n < count; n++) await items.createItem(db, steam, t.kind, t.variant, 'grant', `by ${user.username}${reason ? ': ' + reason : ''}`);
   await log(db, user, 'tj_hat-add', steam, name, color);
   return { ok: true };
 }

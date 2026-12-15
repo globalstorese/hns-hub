@@ -31,15 +31,37 @@
     root.classList.add('inv-root');
     if (opts.compact) root.classList.add('compact');
 
-    const icon = (it, cls = '') => `<span class="inv-ic r-${H(it.rarity)} ${cls}"><img src="${H(img + it.icon)}.png" alt="" loading="lazy" draggable="false"></span>`;
-    const card = (it, extra = '', attrs = '') => `
-      <button class="inv-card r-${H(it.rarity)}${it.equipped ? ' on' : ''}" type="button" ${attrs} title="${H(it.name)} #${it.serial}">
-        ${icon(it)}
-        <span class="inv-name">${H(it.name)}</span>
-        <span class="inv-serial">#${it.serial}</span>
-        ${it.equipped ? '<span class="inv-flag eq">Equipped</span>' : it.inTrade ? `<span class="inv-flag tr">${IC.lock}In trade</span>` : ''}
+    // identical items (same hat colour / cape) show as one stack with a count
+    const stacks = (items) => {
+      const out = [];
+      const by = new Map();
+      for (const it of items) {
+        const key = it.kind + ':' + it.variant;
+        let g = by.get(key);
+        if (!g) { g = { key, kind: it.kind, variant: it.variant, name: it.name, rarity: it.rarity, icon: it.icon, how: it.how, items: [] }; by.set(key, g); out.push(g); }
+        g.items.push(it);
+      }
+      for (const g of out) {
+        g.items.sort((a, b) => a.serial - b.serial);
+        g.count = g.items.length;
+        g.equipped = g.items.find((i) => i.equipped) || null;
+        g.free = g.items.filter((i) => !i.inTrade && i.tradable);
+      }
+      return out;
+    };
+    const serials = (g) => {
+      const n = g.items.map((i) => i.serial);
+      return n.length > 6 ? `#${n[0]}, #${n[1]}, #${n[2]} … #${n[n.length - 1]}` : n.map((x) => '#' + x).join(', ');
+    };
+    const stackCard = (g, extra = '', attrs = '') => `
+      <button class="inv-card r-${H(g.rarity)}${g.equipped ? ' on' : ''}" type="button" ${attrs} title="${H(g.name)}${g.count > 1 ? ' ×' + g.count : ' #' + g.items[0].serial}">
+        ${icon(g)}
+        <span class="inv-name">${H(g.name)}</span>
+        ${g.count > 1 ? `<span class="inv-count">×${g.count}</span>` : `<span class="inv-serial">#${g.items[0].serial}</span>`}
+        ${g.equipped ? '<span class="inv-flag eq">Equipped</span>' : ''}
         ${extra}
       </button>`;
+    const icon = (it, cls = '') => `<span class="inv-ic r-${H(it.rarity)} ${cls}"><img src="${H(img + it.icon)}.png" alt="" loading="lazy" draggable="false"></span>`;
     const person = (p) => p ? `<span class="inv-person">${(typeof avatar === 'function') ? avatar(p.name, 'sm', p.avatar) : ''}<b class="ellipsis">${H(p.name)}</b></span>` : '';
     const err = (e) => (typeof cleanError === 'function' ? cleanError(e) : (e && e.message) || 'Something went wrong.');
 
@@ -86,9 +108,9 @@
     }
 
     function itemsView() {
-      const items = st.inv.items.filter((i) => st.filter === 'all' || i.kind === st.filter);
+      const groups = stacks(st.inv.items.filter((i) => st.filter === 'all' || i.kind === st.filter));
       const counts = { all: st.inv.items.length, hat: st.inv.items.filter((i) => i.kind === 'hat').length, cape: st.inv.items.filter((i) => i.kind === 'cape').length };
-      const sel = st.inv.items.find((i) => i.id === st.picked);
+      const sel = stacks(st.inv.items).find((g) => g.key === st.picked);
       const chips = [['all', 'All'], ['hat', 'Hats'], ['cape', 'Capes']].map(([k, n]) =>
         `<button type="button" class="inv-chip" data-iv-filter="${k}" aria-pressed="${st.filter === k}">${n} <span>${counts[k]}</span></button>`).join('');
       if (!st.inv.items.length) {
@@ -98,28 +120,31 @@
         <div class="inv-body${sel ? ' with-detail' : ''}">
           <div class="inv-main">
             <div class="inv-chips">${chips}</div>
-            <div class="inv-grid">${items.map((i) => card(i, '', `data-iv-pick="${i.id}" aria-pressed="${i.id === st.picked}"`)).join('')}</div>
+            <div class="inv-grid">${groups.map((g) => stackCard(g, '', `data-iv-pick="${H(g.key)}" aria-pressed="${g.key === st.picked}"`)).join('')}</div>
           </div>
           ${sel ? detail(sel) : ''}
         </div>`;
     }
 
-    function detail(it) {
+    function detail(g) {
+      const it = g.equipped || g.items[0];
+      const inTrade = g.items.filter((i) => i.inTrade).length;
       return `
-        <aside class="inv-detail r-${H(it.rarity)}">
+        <aside class="inv-detail r-${H(g.rarity)}">
           <button class="inv-x" type="button" data-iv="close-detail" title="Close">${IC.x}</button>
-          ${icon(it, 'big')}
-          <div class="inv-rarity r-${H(it.rarity)}">${H(RARITY_NAME[it.rarity] || it.rarity)} ${H(it.kind === 'hat' ? 'hat' : 'cape')}</div>
-          <h3>${H(it.name)}</h3>
-          <div class="inv-sub">#${it.serial} of its kind${it.created ? ` · got ${H(new Date(it.created * 1000).toLocaleDateString())}` : ''}</div>
+          ${icon(g, 'big')}
+          <div class="inv-rarity r-${H(g.rarity)}">${H(RARITY_NAME[g.rarity] || g.rarity)} ${H(g.kind === 'hat' ? 'hat' : 'cape')}</div>
+          <h3>${H(g.name)}</h3>
+          <div class="inv-sub">${g.count > 1 ? `You have <b>${g.count}</b> · ` : ''}${H(serials(g))}</div>
           <div class="inv-actions">
-            ${it.equipped
-              ? `<button class="btn ghost" type="button" data-iv-equip="${it.id}" data-on="0">Take off</button>`
+            ${g.equipped
+              ? `<button class="btn ghost" type="button" data-iv-equip="${g.equipped.id}" data-on="0">Take off</button>`
               : `<button class="btn primary" type="button" data-iv-equip="${it.id}" data-on="1">Wear it</button>`}
-            ${it.tradable ? `<button class="btn ghost" type="button" data-iv="trade-item" data-item="${it.id}">${IC.swap}Trade</button>` : '<span class="inv-sub">Can not be traded</span>'}
+            ${g.free.length ? `<button class="btn ghost" type="button" data-iv="trade-item" data-item="${H(g.key)}">${IC.swap}Trade</button>` : ''}
           </div>
-          ${it.inTrade ? `<div class="inv-note">${IC.lock}This item is in an open trade.</div>` : ''}
-          <div class="inv-note dim">Your hat and cape show in-game on the Trick Jump server.</div>
+          ${inTrade ? `<div class="inv-note">${IC.lock}${inTrade === g.count ? 'In an open trade.' : `${inTrade} of them in an open trade.`}</div>` : ''}
+          ${g.how ? `<div class="inv-how">${H(g.how)}</div>` : ''}
+          <div class="inv-note dim">You wear it on the Trick Jump server. Items can only be put on from here.</div>
         </aside>`;
     }
 
@@ -159,7 +184,7 @@
       const t = st.trade;
       const open = t.status === 'open';
       const myIds = new Set(t.me.items.map((i) => i.id));
-      const avail = st.inv.items.filter((i) => !myIds.has(i.id));
+      const availStacks = stacks(st.inv.items.filter((i) => !myIds.has(i.id) && i.tradable && (!i.inTrade || i.inTrade === t.id)));
       const bothReady = t.me.ready && t.them.ready;
       let action = '';
       if (t.status === 'done') action = `<div class="inv-done">${IC.check}Trade complete!</div>`;
@@ -181,7 +206,7 @@
         <section class="inv-side ${mine ? 'mine' : 'theirs'}${s.ready ? ' ready' : ''}">
           <div class="inv-side-head">${person(s.player)}<span class="inv-side-tag">${mine ? 'You give' : 'You get'}</span>
             ${s.accepted ? '<span class="inv-st ok">Accepted</span>' : s.ready ? '<span class="inv-st ok">Ready</span>' : '<span class="inv-st">Not ready</span>'}</div>
-          <div class="inv-grid small">${s.items.map((i) => card(i, mine && open ? '<span class="inv-rm">' + IC.x + '</span>' : '', mine && open ? `data-iv-remove="${i.id}"` : 'disabled')).join('')
+          <div class="inv-grid small">${stacks(s.items).map((g) => stackCard(g, mine && open ? '<span class="inv-rm">' + IC.x + '</span>' : '', mine && open ? `data-iv-remove="${H(g.key)}" title="Click to take one out"` : 'disabled')).join('')
             || `<div class="inv-empty">${mine ? (open ? 'Click your items below to put them in.' : 'Nothing.') : 'Nothing yet.'}</div>`}</div>
         </section>`;
       root.innerHTML = `
@@ -197,11 +222,10 @@
         </div>
         <div class="inv-bar">${action}</div>
         ${open ? `
-          <div class="inv-group">Your items <span>${avail.length}</span></div>
-          <div class="inv-grid small">${avail.map((i) => {
-            const blocked = i.inTrade && i.inTrade !== t.id;
-            return card(i, blocked ? '' : '<span class="inv-add">' + IC.plus + '</span>', blocked || !i.tradable ? 'disabled' : `data-iv-add="${i.id}"`);
-          }).join('') || '<div class="inv-empty">You have no items to put in.</div>'}</div>` : ''}`;
+          <div class="inv-group">Your items <span>click: put one in · All: the whole stack</span></div>
+          <div class="inv-grid small">${availStacks.map((g) => stackCard(g,
+            `<span class="inv-add">${IC.plus}</span>${g.count > 1 ? `<span class="inv-all" data-iv-addall="${H(g.key)}">All</span>` : ''}`,
+            `data-iv-add="${H(g.key)}"`)).join('') || '<div class="inv-empty">You have no items to put in.</div>'}</div>` : ''}`;
     }
 
     async function openTrade(id) {
@@ -258,7 +282,10 @@
         st.picker = null;
         st.view = 'trade';
         setTrade(r.trade, true);
-        if (itemId && r.trade.status === 'open' && !r.trade.me.items.some((i) => i.id === itemId)) await tradeAct('items', { add: [itemId] });
+        if (itemId && r.trade.status === 'open' && !r.trade.me.items.some((i) => i.kind + ':' + i.variant === itemId)) {
+          const one = st.inv.items.filter((i) => i.kind + ':' + i.variant === itemId && !i.inTrade && i.tradable).sort((x, y) => y.serial - x.serial)[0];
+          if (one) await tradeAct('items', { add: [one.id] });
+        }
         pollTrade();
       } catch (e) { toast(err(e), 'bad'); }
     }
@@ -287,13 +314,13 @@
 
     // -------------------------------------------------------------- events
     root.addEventListener('click', async (e) => {
-      const b = e.target.closest('[data-iv],[data-iv-pick],[data-iv-filter],[data-iv-equip],[data-iv-open],[data-iv-with],[data-iv-add],[data-iv-remove]');
+      const b = e.target.closest('[data-iv],[data-iv-pick],[data-iv-filter],[data-iv-equip],[data-iv-open],[data-iv-with],[data-iv-addall],[data-iv-add],[data-iv-remove]');
       if (!b || b.disabled) return;
       const k = b.dataset.iv;
       if (k === 'tab-items') { st.view = 'items'; render(); }
       else if (k === 'tab-trades') { st.view = 'trades'; render(); }
       else if (k === 'close-detail') { st.picked = null; render(); }
-      else if (b.dataset.ivPick) { st.picked = Number(b.dataset.ivPick) === st.picked ? null : Number(b.dataset.ivPick); render(); }
+      else if (b.dataset.ivPick) { st.picked = b.dataset.ivPick === st.picked ? null : b.dataset.ivPick; render(); }
       else if (b.dataset.ivFilter) { st.filter = b.dataset.ivFilter; render(); }
       else if (b.dataset.ivEquip) {
         try {
@@ -304,7 +331,7 @@
       }
       else if (k === 'new-trade' || k === 'trade-item') {
         st.view = 'trades';
-        st.picker = { q: '', suggest: [], loading: true, item: k === 'trade-item' ? Number(b.dataset.item) : null };
+        st.picker = { q: '', suggest: [], loading: true, item: k === 'trade-item' ? b.dataset.item : null };
         render();
         const s = await suggestions();
         if (st.picker) { st.picker.suggest = s; st.picker.loading = false; render(); }
@@ -313,8 +340,17 @@
       else if (b.dataset.ivWith) startTrade(b.dataset.ivWith, st.picker && st.picker.item);
       else if (b.dataset.ivOpen) openTrade(b.dataset.ivOpen);
       else if (k === 'back') { st.view = 'trades'; st.trade = null; st.tradeJson = ''; clearTimeout(tradeTimer); await loadInv(); render(); }
-      else if (b.dataset.ivAdd) tradeAct('items', { add: [Number(b.dataset.ivAdd)] });
-      else if (b.dataset.ivRemove) tradeAct('items', { remove: [Number(b.dataset.ivRemove)] });
+      else if (b.dataset.ivAddall || b.dataset.ivAdd) {
+        const key = b.dataset.ivAddall || b.dataset.ivAdd;
+        const inThis = new Set(st.trade.me.items.map((i) => i.id));
+        const free = st.inv.items.filter((i) => i.kind + ':' + i.variant === key && !inThis.has(i.id) && !i.inTrade && i.tradable).sort((x, y) => y.serial - x.serial);
+        if (!free.length) { toast('None of those left to put in.', 'bad'); return; }
+        tradeAct('items', { add: (b.dataset.ivAddall ? free : free.slice(0, 1)).map((i) => i.id) });
+      }
+      else if (b.dataset.ivRemove) {
+        const mine = st.trade.me.items.filter((i) => i.kind + ':' + i.variant === b.dataset.ivRemove).sort((x, y) => x.serial - y.serial);
+        if (mine.length) tradeAct('items', { remove: [mine[mine.length - 1].id] });
+      }
       else if (k === 'ready') tradeAct('ready', { ready: !st.trade.me.ready, version: st.trade.version });
       else if (k === 'accept') tradeAct('accept', { version: st.trade.version });
       else if (k === 'cancel-trade') tradeAct('cancel');
