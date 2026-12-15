@@ -40,7 +40,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "4.9"
+#define VERSION "5.0"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -419,6 +419,7 @@ public plugin_init()
 
 public plugin_cfg()
 {
+	server_cmd("sv_alltalk 1");      // voice: everyone hears everyone
 	if (!g_hudSpeed)
 	{
 		g_hudSpeed = CreateHudSyncObj();
@@ -2900,7 +2901,7 @@ public cmd_Say(id)
 	trim(msg);
 
 	if (msg[0] != '/' && msg[0] != '!')
-		return PLUGIN_CONTINUE;
+		return all_chat(id);
 
 	new cmd[32], rest[32];
 	strtok(msg[1], cmd, charsmax(cmd), rest, charsmax(rest), ' ');
@@ -2966,8 +2967,61 @@ public cmd_Say(id)
 			client_print_color(id, print_team_default, "^4[TJ]^1 Only TAdmins can create tricks.");
 	}
 	else
-		return PLUGIN_CONTINUE;
+		return all_chat(id);
 
+	return PLUGIN_HANDLED;
+}
+
+// All chat: alive, dead and spectators all see each other's messages.
+// say_team still goes only to your own team.
+all_chat(id)
+{
+	new msg[192];
+	read_args(msg, charsmax(msg));
+	remove_quotes(msg);
+	trim(msg);
+	if (!msg[0])
+		return PLUGIN_HANDLED;
+	if (msg[0] == '@')
+		return PLUGIN_CONTINUE;      // admin chat (adminchat.amxx)
+	for (new i = 0; msg[i]; i++)
+		if (msg[i] < 32) msg[i] = ' ';
+
+	new cmd[12];
+	read_argv(0, cmd, charsmax(cmd));
+	new bool:team = equali(cmd, "say_team") != 0;
+	new myteam = get_user_team(id);
+	new bool:spec = myteam != 1 && myteam != 2;
+
+	new name[32];
+	get_user_name(id, name, charsmax(name));
+	new pre[24];
+	if (spec)
+		copy(pre, charsmax(pre), "*SPEC* ");
+	else if (!is_user_alive(id))
+		copy(pre, charsmax(pre), "*DEAD* ");
+	if (team)
+		format(pre, charsmax(pre), "%s(Team) ", pre);
+
+	new players[32], num;
+	get_players(players, num, "ch");
+	for (new i = 0; i < num; i++)
+	{
+		new pl = players[i];
+		if (team)
+		{
+			new t = get_user_team(pl);
+			new bool:tspec = t != 1 && t != 2;
+			if (spec ? !tspec : t != myteam)
+				continue;
+		}
+		client_print_color(pl, id, "^1%s^3%s^1 :  %s", pre, name, msg);
+	}
+
+	new auth[35], tname[16];
+	get_user_authid(id, auth, charsmax(auth));
+	copy(tname, charsmax(tname), myteam == 1 ? "TERRORIST" : myteam == 2 ? "CT" : "SPECTATOR");
+	log_message("^"%s<%d><%s><%s>^" %s ^"%s^"", name, get_user_userid(id), auth, tname, team ? "say_team" : "say", msg);
 	return PLUGIN_HANDLED;
 }
 
