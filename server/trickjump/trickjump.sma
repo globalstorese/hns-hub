@@ -41,7 +41,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.1"
+#define VERSION "5.2"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -272,6 +272,7 @@ new bool:g_third[33];            // third person camera (/3rd)
 new bool:g_speedOn[33], Float:g_pre[33], bool:g_wasGround[33], g_hudSpeed;
 #define TASK_SPEED    59100
 #define TASK_HINT     59200         // + player
+#define TASK_AD       59300
 new g_camEnt[33];
 #define CAM_MODEL     "models/w_usp.mdl"   // any model the game always has; the camera itself is invisible
 #define CAM_BACK      110.0
@@ -426,6 +427,8 @@ public plugin_init()
 
 public plugin_cfg()
 {
+	remove_task(TASK_AD);
+	set_task(120.0, "task_Ad", TASK_AD, _, _, "b");
 	if (!g_cvHookSpeed)
 		g_cvHookSpeed = register_cvar("tj_hook_speed", "1800");
 	server_cmd("sv_alltalk 1");      // voice: everyone hears everyone
@@ -2546,6 +2549,11 @@ public client_putinserver(id)
 	set_task(1.0, "task_LoadPB", TASK_LOADPB + id);
 }
 
+public task_Ad()
+{
+	client_print_color(0, print_team_default, "^4[KAYTOS]^1 Stats, tricks, replays and the KAYTOS client: ^4www.kaytos.xyz");
+}
+
 public task_MenuHint(tid)
 {
 	new id = tid - TASK_HINT;
@@ -2800,10 +2808,7 @@ public cmd_HookOn(id)
 	get_tr2(tr, TR_vecEndPos, g_hookPos[id]);
 	free_tr2(tr);
 	if (frac >= 1.0 || engfunc(EngFunc_PointContents, g_hookPos[id]) == CONTENTS_SKY)
-	{
-		client_cmd(id, "spk buttons/button10");
 		return PLUGIN_HANDLED;
-	}
 
 	g_hook[id] = true;
 	clear_history(id);
@@ -2826,7 +2831,6 @@ public cmd_HookOn(id)
 	write_byte(200);      // brightness
 	write_byte(0);        // scroll
 	message_end();
-	client_cmd(id, "spk weapons/xbow_hit1");
 	return PLUGIN_HANDLED;
 }
 
