@@ -332,6 +332,7 @@ ipcMain.handle('data:duel', () => dataSource().duel());
 ipcMain.handle('data:tj', () => dataSource().tj());
 ipcMain.handle('data:tjRanked', () => (dataSource().tjRanked ? dataSource().tjRanked() : { players: [], duels: 0, recent: [] }));
 ipcMain.handle('data:tjTrick', (_e, id) => dataSource().tjTrick(String(id)));
+ipcMain.handle('data:tjReplay', (_e, id) => (dataSource().tjReplay ? dataSource().tjReplay(String(id)) : Promise.reject(new Error('Replays need the KAYTOS service.'))));
 
 ipcMain.handle('server:query', async () => {
   const server = serverAddress();

@@ -56,6 +56,7 @@ async function route(request, env, db) {
   if (method === 'GET' && a === 'live' && !b) return pub.liveMix(db);
   if (method === 'GET' && a === 'tj' && !b) return tj.overview(db);
   if (method === 'GET' && a === 'tj' && b === 'tricks' && c) return tj.trick(db, decodeURIComponent(c));
+  if (method === 'GET' && a === 'tj' && b === 'replay' && c) return tj.replay(db, decodeURIComponent(c));
   if (method === 'GET' && a === 'tj' && b === 'ranked' && !c) return tj.ranked(db);
 
   // Steam sign-in for players (the client opens /auth/steam/start in a window)

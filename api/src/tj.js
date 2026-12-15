@@ -7,6 +7,25 @@ const LIVE_STALE = 90; // seconds without an update = server not reporting
 
 const iso = (t) => (t ? new Date(t * 1000).toISOString() : null);
 
+// Run stats columns and replay frames come from trickjump.amxx 5.12; make sure they exist
+// even before the game server has run it, so these queries never fail.
+let statsReady = false;
+async function ensureStats(db) {
+  if (statsReady) return;
+  const [cols] = await db.query(
+    "SELECT COLUMN_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tj_times'");
+  const have = new Set(cols.map((r) => r.c));
+  for (const [c, type] of [['max_speed', 'SMALLINT UNSIGNED'], ['avg_speed', 'SMALLINT UNSIGNED'], ['strafes', 'SMALLINT UNSIGNED'], ['sync_pct', 'TINYINT UNSIGNED']]) {
+    if (!have.has(c)) await db.query(`ALTER TABLE tj_times ADD COLUMN ${c} ${type} NULL`).catch(() => {});
+  }
+  await db.query(`CREATE TABLE IF NOT EXISTS tj_replay_frames (trick_id INT UNSIGNED NOT NULL, chunk SMALLINT UNSIGNED NOT NULL,
+    data TEXT NOT NULL, PRIMARY KEY (trick_id, chunk)) DEFAULT CHARSET=ascii`).catch(() => {});
+  statsReady = true;
+}
+const statsOf = (r) => (r && r.max_speed != null
+  ? { maxSpeed: Number(r.max_speed), avgSpeed: Number(r.avg_speed), strafes: r.strafes == null ? null : Number(r.strafes), sync: r.sync_pct == null ? null : Number(r.sync_pct) }
+  : null);
+
 function routeOf(t) {
   return String(t.route_names || '').split(' > ').map((s) => s.trim()).filter(Boolean);
 }
@@ -132,6 +151,7 @@ export async function overview(db) {
 
 // One trick: top 10 (best run per player), everyone who completed it, latest runs.
 export async function trick(db, id) {
+  await ensureStats(db);
   const [[t]] = await db.query('SELECT * FROM tj_tricks WHERE id = ? AND deleted = 0', [Number(id) || 0]);
   if (!t) throw new HttpError(404, 'Trick not found.');
 
@@ -147,9 +167,23 @@ export async function trick(db, id) {
     [t.id, t.id]
   );
   const [recent] = await db.query(
-    'SELECT steamid, name, time_ms, finished_at FROM tj_times WHERE trick_id = ? ORDER BY id DESC LIMIT 20',
+    'SELECT steamid, name, time_ms, finished_at, max_speed, avg_speed, strafes, sync_pct FROM tj_times WHERE trick_id = ? ORDER BY id DESC LIMIT 20',
     [t.id]
   );
+  // stats of each top-10 player's best run (the first time they set it)
+  const topIds = best.slice(0, 10).map((b) => b.steamid);
+  const topStats = new Map();
+  if (topIds.length) {
+    const [rows] = await db.query(
+      `SELECT x.steamid, x.max_speed, x.avg_speed, x.strafes, x.sync_pct FROM tj_times x
+        JOIN (SELECT steamid, MIN(time_ms) AS best FROM tj_times WHERE trick_id = ? AND steamid IN (${topIds.map(() => '?').join(',')}) GROUP BY steamid) b
+          ON b.steamid = x.steamid AND b.best = x.time_ms
+        WHERE x.trick_id = ? ORDER BY x.finished_at DESC`, [t.id, ...topIds, t.id]);
+    for (const r of rows) topStats.set(r.steamid, statsOf(r));
+  }
+  const [[rep]] = await db.query(
+    `SELECT r.time_ms, r.name, (SELECT COUNT(*) FROM tj_replay_frames f WHERE f.trick_id = r.trick_id) AS chunks
+       FROM tj_replays r WHERE r.trick_id = ?`, [t.id]);
 
   const people = [...best.map((b) => b.steamid), ...recent.map((r) => r.steamid)];
   const names = await namesFor(db, people);
@@ -166,8 +200,10 @@ export async function trick(db, id) {
       ...who(b.steamid),
       timeMs: Number(b.best),
       date: iso(b.best_at),
-      runs: Number(b.runs)
+      runs: Number(b.runs),
+      stats: topStats.get(b.steamid) || null
     })),
+    replay: rep ? { timeMs: Number(rep.time_ms), name: rep.name, watchable: Number(rep.chunks) > 0 } : null,
     completedBy: best
       .map((b) => ({
         ...who(b.steamid),
@@ -178,7 +214,32 @@ export async function trick(db, id) {
         last: iso(b.last_at)
       }))
       .sort((a, b) => (a.first < b.first ? -1 : a.first > b.first ? 1 : 0)),
-    recent: recent.map((r) => ({ ...who(r.steamid, r.name), timeMs: Number(r.time_ms), date: iso(r.finished_at), rank: rankOf.get(r.steamid) || null }))
+    recent: recent.map((r) => ({ ...who(r.steamid, r.name), timeMs: Number(r.time_ms), date: iso(r.finished_at), rank: rankOf.get(r.steamid) || null, stats: statsOf(r) }))
+  };
+}
+
+// The #1 replay of a trick for the 3D viewer: frames as "ms,x,y,z,pitch,yaw,state;" (x10),
+// in the map's own coordinates (the viewer adds the map's offset inside kaytos_tj).
+export async function replay(db, id) {
+  await ensureStats(db);
+  const [[t]] = await db.query('SELECT * FROM tj_tricks WHERE id = ? AND deleted = 0', [Number(id) || 0]);
+  if (!t) throw new HttpError(404, 'Trick not found.');
+  const [[r]] = await db.query('SELECT map, time_ms, name, saved_at FROM tj_replays WHERE trick_id = ?', [t.id]);
+  if (!r) throw new HttpError(404, 'This trick has no replay yet.');
+  const [chunks] = await db.query('SELECT data FROM tj_replay_frames WHERE trick_id = ? ORDER BY chunk', [t.id]);
+  if (!chunks.length) throw new HttpError(404, 'This replay is not on the website yet. It shows up after the next map change.');
+  const [[run]] = await db.query(
+    'SELECT steamid, max_speed, avg_speed, strafes, sync_pct FROM tj_times WHERE trick_id = ? AND time_ms = ? ORDER BY finished_at LIMIT 1',
+    [t.id, r.time_ms]);
+  return {
+    trick: shapeTrick(t),
+    map: r.map,
+    timeMs: Number(r.time_ms),
+    name: r.name,
+    player: run ? run.steamid : null,
+    saved: iso(r.saved_at),
+    stats: statsOf(run),
+    frames: chunks.map((c) => c.data).join('')
   };
 }
 

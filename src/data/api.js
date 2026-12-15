@@ -51,6 +51,7 @@ function makeApi(baseUrl) {
     duel: () => request('GET', '/duel'),
     tj: () => request('GET', '/tj'),
     tjTrick: (id) => request('GET', '/tj/tricks/' + encodeURIComponent(id)),
+    tjReplay: (id) => request('GET', '/tj/replay/' + encodeURIComponent(id)),
     tjRanked: () => request('GET', '/tj/ranked')
   };
 }

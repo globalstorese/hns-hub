@@ -179,7 +179,7 @@ function gameIcon(key) {
 }
 
 // Pages that belong to one section; opening one switches to that section.
-const TJ_PAGES = ['tj-home', 'tj', 'trick', 'tj-leaders', 'tj-ranked', 'inventory'];
+const TJ_PAGES = ['tj-home', 'tj', 'trick', 'replay', 'tj-leaders', 'tj-ranked', 'inventory'];
 const HNS_PAGES = ['play', 'home', 'matches', 'match', 'ranked', 'duel'];
 let lastTj = null; // latest Trick Jump overview (sidebar status)
 function savedGame() {
@@ -259,6 +259,14 @@ function screenComingSoon(page) {
       <div class="actions"><button class="btn primary" type="button" data-game="cs16">Back to HNS Matches</button><a class="btn ghost" href="#/games">All games</a></div>
     </section>`;
 }
+
+// the small play button inside a Top 10 row (the row itself links to the player)
+document.addEventListener('click', (e) => {
+  const w = e.target.closest && e.target.closest('.tj-watch');
+  if (!w) return;
+  e.preventDefault(); e.stopPropagation();
+  location.hash = w.dataset.href;
+}, true);
 
 document.addEventListener('click', (e) => {
   const g = e.target.closest('[data-game]');
@@ -1244,6 +1252,67 @@ async function screenTjRanked() {
     </div>`;
 }
 
+
+// Run stats (speed, strafes, sync) saved with each run since TrickJump 5.12.
+function runStats(st, compact) {
+  if (!st) return compact ? '' : '<span class="muted">–</span>';
+  const parts = [`<span title="Top speed">${esc(st.maxSpeed)} u/s</span>`];
+  if (st.strafes != null) parts.push(`<span title="Strafes">${esc(st.strafes)} strafes</span>`);
+  if (st.sync != null) parts.push(`<span title="Sync: turning the same way as the strafe key">${esc(st.sync)}% sync</span>`);
+  return `<span class="run-stats${compact ? ' compact' : ''}">${parts.join('')}</span>`;
+}
+
+// 3D replay of a trick's #1 run (renderer/replay.js, loaded the first time it is needed).
+let replayView = null;
+function stopReplay() {
+  if (replayView) { try { replayView.destroy(); } catch { /* already gone */ } replayView = null; }
+}
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    if (document.querySelector(`script[data-src="${src}"]`)) return resolve();
+    const s = document.createElement('script');
+    s.src = src; s.dataset.src = src; s.onload = resolve; s.onerror = () => reject(new Error('Could not load the replay viewer.'));
+    document.head.appendChild(s);
+  });
+}
+async function screenReplay(id) {
+  const back = `<a class="back" href="#/trick/${encodeURIComponent(id)}">${ICON_BACK}Back to the trick</a>`;
+  let rep;
+  try {
+    rep = await hns.tjReplay(id);
+  } catch (err) {
+    view.innerHTML = `${back}<div class="empty">${esc(cleanError(err))}</div>`;
+    return;
+  }
+  const st = rep.stats;
+  const chips = [
+    ['Time', tjTime(rep.timeMs)],
+    ...(st ? [['Top speed', st.maxSpeed + ' u/s'], ['Average', st.avgSpeed + ' u/s']] : []),
+    ...(st && st.strafes != null ? [['Strafes', st.strafes]] : []),
+    ...(st && st.sync != null ? [['Sync', st.sync + '%']] : [])
+  ].map(([k, v]) => `<div class="rv-chip"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join('');
+  view.innerHTML = `
+    <a class="back" href="#/trick/${encodeURIComponent(id)}">${ICON_BACK}${esc(rep.trick.name)}</a>
+    <section class="tj-head rv-head" style="--tc:${tjColor(rep.trick.tier)}">
+      <div class="titles">
+        <div class="name-line">${tjTier(rep.trick.tier, true)}<h1>${esc(rep.trick.name)}</h1></div>
+        <div class="sub">#1 run by <b>${esc(rep.name)}</b> · ${esc(rep.map)}</div>
+      </div>
+      <div class="rv-chips">${chips}</div>
+    </section>
+    <section class="card rv" id="rv-root"><div class="loading">Loading the replay…</div></section>
+    <p class="rv-help">Space plays and pauses · ← → skip half a second · In Free view, drag to turn and scroll to zoom</p>`;
+  try {
+    await loadScript('replay.js');
+    const box = document.getElementById('rv-root');
+    if (!box) return;                     // left the page while loading
+    replayView = await window.KTReplay.mount(box, rep);
+  } catch (err) {
+    const box = document.getElementById('rv-root');
+    if (box) box.innerHTML = `<div class="empty">${esc(cleanError(err))}</div>`;
+  }
+}
+
 async function screenTrick(id) {
   const t = await hns.tjTrick(id);
   if (!t) {
@@ -1261,10 +1330,9 @@ async function screenTrick(id) {
   const top = t.top.map((r) => `
     <a class="row tj-top${placeCls(r.rank)}" href="#/player/${encodeURIComponent(r.id)}">
       <span class="rank-no">${esc(r.rank)}</span>
-      <span class="who">${avatar(r.name, false, r.avatar)}<span class="names"><span class="ellipsis" style="font-weight:600">${esc(r.name)}</span><span class="steam">${esc(r.runs)} ${r.runs === 1 ? 'run' : 'runs'}</span></span></span>
-      <span class="right tj-time big">${esc(tjTime(r.timeMs))}</span>
+      <span class="who">${avatar(r.name, false, r.avatar)}<span class="names"><span class="ellipsis" style="font-weight:600">${esc(r.name)}</span><span class="steam">${esc(when(r.date))} · ${esc(r.runs)} ${r.runs === 1 ? 'run' : 'runs'}</span></span></span>
+      <span class="right tj-time big"><span class="tj-time-line">${esc(tjTime(r.timeMs))}${r.rank === 1 && t.replay && t.replay.watchable ? `<span class="tj-watch" data-href="#/replay/${encodeURIComponent(t.id)}" title="Watch the #1 run in 3D">▶</span>` : ''}</span>${runStats(r.stats, true)}</span>
       <span class="right muted">${r.rank > 1 && rec ? '+' + esc(tjTime(r.timeMs - rec.timeMs)) : ''}</span>
-      <span class="right muted" style="font-size:13px">${esc(when(r.date))}</span>
     </a>`).join('');
 
   const done = t.completedBy.map((p) => `
@@ -1279,7 +1347,7 @@ async function screenTrick(id) {
   const recent = t.recent.map((r) => `
     <a class="row tj-run" href="#/player/${encodeURIComponent(r.id)}">
       <span class="who who-inline">${avatar(r.name, 'sm', r.avatar)}<span class="ellipsis">${esc(r.name)}</span></span>
-      <span class="right tj-time">${esc(tjTime(r.timeMs))}</span>
+      <span class="right tj-time">${esc(tjTime(r.timeMs))}${runStats(r.stats, true)}</span>
       <span class="right muted" style="font-size:13px">${esc(when(r.date))}</span>
     </a>`).join('');
 
@@ -1296,6 +1364,7 @@ async function screenTrick(id) {
         <div class="name-line">${tjTier(t.tier, true)}<h1>${esc(t.name)}</h1></div>
         <div class="sub">${esc(t.map)}${t.creator ? ' · made by ' + esc(t.creator) : ''}${t.created ? ' · ' + esc(dayFmt.format(new Date(t.created))) : ''}</div>
       </div>
+      ${t.replay && t.replay.watchable ? `<a class="btn primary rv-watch" href="#/replay/${encodeURIComponent(t.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Watch the #1 run</a>` : ''}
     </section>
     <section class="card tj-path" aria-label="Route">
       <div class="overline">Route · touch every trigger in this order</div>
@@ -1304,7 +1373,7 @@ async function screenTrick(id) {
     <section class="tiles" aria-label="Stats">${tiles}</section>
     <div class="cols">
       <section class="card list wide" aria-label="Top 10">
-        <div class="card-head"><h2>Top 10</h2><span class="small">Best run per player</span></div>
+        <div class="card-head"><h2>Top 10</h2><span class="small">Best run per player, with its speed, strafes and sync</span></div>
         ${top || '<div class="empty">Nobody has done this trick yet. Be the first!</div>'}
       </section>
       <section class="card list narrow" aria-label="Latest runs">
@@ -1679,6 +1748,7 @@ async function loadPage(quiet) {
   stopLiveMix();
   stopPlayView();
   stopInventory();
+  stopReplay();
   const hash = location.hash || (play.account && game === 'cs16' ? '#/play' : '#/home');
   const [, page, arg, arg2] = hash.split('/');
   // Each section (HNS Matches / Trick Jump) has its own pages: follow the page.
@@ -1688,7 +1758,7 @@ async function loadPage(quiet) {
     setGame('cs16');
   }
   document.body.dataset.page = page || 'home';
-  const navKey = page === 'match' ? 'matches' : page === 'player' ? (game === 'tj' ? '' : 'players') : page === 'login' ? 'admin' : page === 'trick' ? 'tj' : page;
+  const navKey = page === 'match' ? 'matches' : page === 'player' ? (game === 'tj' ? '' : 'players') : page === 'login' ? 'admin' : (page === 'trick' || page === 'replay') ? 'tj' : page;
   document.querySelectorAll('[data-nav]').forEach((a) => {
     a.classList.toggle('active', a.dataset.nav === navKey);
     if (a.dataset.nav === navKey) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
@@ -1712,6 +1782,7 @@ async function loadPage(quiet) {
       case 'tj-home': await screenTjHome(); break;
       case 'tj-leaders': await screenTjLeaders(); break;
       case 'trick': await screenTrick(decodeURIComponent(arg || '')); break;
+      case 'replay': await screenReplay(decodeURIComponent(arg || '')); break;
       case 'player': await screenPlayer(decodeURIComponent(arg || '')); break;
       case 'settings': await screenSettings(); break;
       case 'login': await screenLogin(); break;

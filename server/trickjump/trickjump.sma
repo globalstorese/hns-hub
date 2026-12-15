@@ -41,7 +41,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.11"
+#define VERSION "5.12"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -110,6 +110,8 @@
 #define REC_PRE       0.5           // seconds kept before the run starts
 #define REC_POST      0.6           // and after the landing
 #define REP_MAGIC     0x31524A54    // "TJR1"
+#define STAT_MAX      3000          // per-frame run stats kept per player (~30 s)
+#define REP_CHUNK     3200          // characters of replay frames per database row (for the web viewer)
 #define ST_DUCK       1
 #define ST_GROUND     2
 #define POLL_EVERY    3.0
@@ -164,6 +166,9 @@ new g_repName[MAX_TRICKS][32];           // who did it
 
 // recording (ring buffer of the last REC_MAX frames per player)
 new Array:g_rec[33] = { Invalid_Array, ... };
+// run stats: a ring of samples (time, horizontal speed, packed keys/sync/air) per player
+new Float:g_stT[33][STAT_MAX], Float:g_stV[33][STAT_MAX], g_stK[33][STAT_MAX];
+new g_stHead[33], g_stCount[33], Float:g_stLast[33], Float:g_stYaw[33];
 new g_recHead[33], g_recCount[33];
 new Float:g_recLast[33];
 // a #1 run waiting for its last frames before it is saved
@@ -2200,6 +2205,7 @@ public fw_PostThink(id)
 		return FMRES_IGNORED;
 
 	record_frame(id);
+	stat_frame(id);
 	{
 		new bool:ground = bool:(pev(id, pev_flags) & FL_ONGROUND);
 		if (g_wasGround[id] && !ground)
@@ -2415,6 +2421,12 @@ db_init()
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_admins (steamid VARCHAR(32) NOT NULL PRIMARY KEY, name VARCHAR(64) NOT NULL DEFAULT '', role TINYINT NOT NULL DEFAULT 1, added_by VARCHAR(64) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_duels (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, map VARCHAR(64) NOT NULL DEFAULT '', mode TINYINT NOT NULL DEFAULT 1, a_steamid VARCHAR(32) NOT NULL DEFAULT '', a_name VARCHAR(64) NOT NULL DEFAULT '', b_steamid VARCHAR(32) NOT NULL DEFAULT '', b_name VARCHAR(64) NOT NULL DEFAULT '', winner TINYINT NOT NULL DEFAULT -1, time_ms INT UNSIGNED NOT NULL DEFAULT 0, tricks VARCHAR(255) NOT NULL DEFAULT '', reason VARCHAR(32) NOT NULL DEFAULT '', played_at INT UNSIGNED NOT NULL DEFAULT 0, KEY idx_a (a_steamid), KEY idx_b (b_steamid)) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_replays (trick_id INT UNSIGNED NOT NULL PRIMARY KEY, map VARCHAR(64) NOT NULL DEFAULT '', time_ms INT UNSIGNED NOT NULL DEFAULT 0, name VARCHAR(64) NOT NULL DEFAULT '', saved_at INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_replay_frames (trick_id INT UNSIGNED NOT NULL, chunk SMALLINT UNSIGNED NOT NULL, data TEXT NOT NULL, PRIMARY KEY (trick_id, chunk)) DEFAULT CHARSET=ascii");
+		// run stats (columns that already exist fail quietly)
+		sql_exec_quiet("ALTER TABLE tj_times ADD COLUMN max_speed SMALLINT UNSIGNED NULL");
+		sql_exec_quiet("ALTER TABLE tj_times ADD COLUMN avg_speed SMALLINT UNSIGNED NULL");
+		sql_exec_quiet("ALTER TABLE tj_times ADD COLUMN strafes SMALLINT UNSIGNED NULL");
+		sql_exec_quiet("ALTER TABLE tj_times ADD COLUMN sync_pct TINYINT UNSIGNED NULL");
 	}
 	else
 	{
@@ -2439,6 +2451,11 @@ db_init()
 		sql_exec_quiet("ALTER TABLE tj_tricks ADD COLUMN route TEXT NOT NULL DEFAULT ''");
 		sql_exec_quiet("ALTER TABLE tj_tricks ADD COLUMN route_names TEXT NOT NULL DEFAULT ''");
 		sql_exec_quiet("ALTER TABLE tj_players ADD COLUMN first_seen INTEGER NOT NULL DEFAULT 0");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_replay_frames (trick_id INTEGER NOT NULL, chunk INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (trick_id, chunk))");
+		sql_exec_quiet("ALTER TABLE tj_times ADD COLUMN max_speed INTEGER NULL");
+		sql_exec_quiet("ALTER TABLE tj_times ADD COLUMN avg_speed INTEGER NULL");
+		sql_exec_quiet("ALTER TABLE tj_times ADD COLUMN strafes INTEGER NULL");
+		sql_exec_quiet("ALTER TABLE tj_times ADD COLUMN sync_pct INTEGER NULL");
 	}
 }
 
@@ -2626,6 +2643,8 @@ save_trick_route(t)
 finish_trick(id, t, ms)
 {
 	duel_finish(id, t, ms);
+	new maxV, avgV, strafes, sync;
+	run_stats(id, ms, maxV, avgV, strafes, sync);
 
 	new name[32], timestr[16];
 	get_user_name(id, name, charsmax(name));
@@ -2653,6 +2672,10 @@ finish_trick(id, t, ms)
 		client_print_color(0, id, "^4[TJ]^3 %s^1 did ^4%s^1 (Tier %d) in ^4%s^1 - first time!", name, g_trickName[t], g_trickTier[t], timestr);
 	else
 		client_print_color(0, id, "^4[TJ]^3 %s^1 did ^4%s^1 (Tier %d) in ^4%s", name, g_trickName[t], g_trickTier[t], timestr);
+	if (sync >= 0)
+		client_print_color(id, print_team_default, "^4[TJ]^1 Max ^4%d^1 u/s - avg ^4%d^1 - ^4%d^1 strafes - ^4%d%%^1 sync", maxV, avgV, strafes, sync);
+	else
+		client_print_color(id, print_team_default, "^4[TJ]^1 Max ^4%d^1 u/s - avg ^4%d^1 u/s", maxV, avgV);
 
 	if (g_tuple == Empty_Handle || !g_steam[id][0])
 		return;
@@ -2660,8 +2683,10 @@ finish_trick(id, t, ms)
 	new ename[72], query[512];
 	sql_escape(name, ename, charsmax(ename));
 
-	formatex(query, charsmax(query), "INSERT INTO tj_times (trick_id, map, steamid, name, time_ms, finished_at) VALUES (%d, '%s', '%s', '%s', %d, %d)",
-		g_trickDbId[t], g_zoneName[g_trickZone[t]], g_steam[id], ename, ms, get_systime());
+	new syncs[8];
+	if (sync >= 0) num_to_str(sync, syncs, charsmax(syncs)); else copy(syncs, charsmax(syncs), "NULL");
+	formatex(query, charsmax(query), "INSERT INTO tj_times (trick_id, map, steamid, name, time_ms, finished_at, max_speed, avg_speed, strafes, sync_pct) VALUES (%d, '%s', '%s', '%s', %d, %d, %d, %d, %d, %s)",
+		g_trickDbId[t], g_zoneName[g_trickZone[t]], g_steam[id], ename, ms, get_systime(), maxV, avgV, strafes, syncs);
 	SQL_ThreadQuery(g_tuple, "sql_Ignore", query);
 	g_didTrick[id] = true;
 	reward_check(id);
@@ -5152,6 +5177,142 @@ draw_line(id, Float:x1, Float:y1, Float:z1, Float:x2, Float:y2, Float:z2, r, g, 
 // entity (first person: the runner's own eyes and aim; third person: behind
 // a ghost model). The ghost and camera are only sent to the viewer.
 
+// ---------------------------------------------------------------------
+// Run stats: sampled about 100 times a second. Sync counts air frames where
+// exactly one strafe key is held and the view turns that way (A + turn left,
+// D + turn right). Strafes = switches between the A and D side in the air.
+// ---------------------------------------------------------------------
+stat_frame(id)
+{
+	new Float:now = get_gametime();
+	if (now - g_stLast[id] < 0.0095)
+		return;
+	g_stLast[id] = now;
+	new Float:v[3], Float:a[3];
+	pev(id, pev_velocity, v);
+	pev(id, pev_v_angle, a);
+	new btn = pev(id, pev_button);
+	new air = !(pev(id, pev_flags) & FL_ONGROUND) && pev(id, pev_movetype) != MOVETYPE_FLY;
+	new l = (btn & IN_MOVELEFT) != 0, r = (btn & IN_MOVERIGHT) != 0;
+	new dir = (l && !r) ? -1 : (r && !l) ? 1 : 0;
+	new Float:dy = a[1] - g_stYaw[id];
+	while (dy > 180.0) dy -= 360.0;
+	while (dy < -180.0) dy += 360.0;
+	g_stYaw[id] = a[1];
+	new sync = -1;
+	if (air && dir != 0 && floatabs(dy) > 0.001)
+		sync = ((dir < 0 && dy > 0.0) || (dir > 0 && dy < 0.0)) ? 1 : 0;
+	new h = g_stHead[id];
+	g_stT[id][h] = now;
+	g_stV[id][h] = floatsqroot(v[0] * v[0] + v[1] * v[1]);
+	g_stK[id][h] = (dir + 1) | ((sync + 1) << 2) | (air << 4);
+	g_stHead[id] = (h + 1) % STAT_MAX;
+	if (g_stCount[id] < STAT_MAX)
+		g_stCount[id]++;
+}
+
+// stats over the last ms milliseconds; sync is -1 when nothing was strafed in the air
+run_stats(id, ms, &maxV, &avgV, &strafes, &sync)
+{
+	maxV = 0; avgV = 0; strafes = 0; sync = -1;
+	new count = g_stCount[id];
+	if (!count)
+		return;
+	new Float:from = get_gametime() - float(ms) / 1000.0 - 0.02;
+	new first = (g_stHead[id] - count + STAT_MAX) % STAT_MAX;
+	new k0 = count;
+	for (new k = count - 1; k >= 0; k--)           // newest back to the run start
+	{
+		if (g_stT[id][(first + k) % STAT_MAX] < from) break;
+		k0 = k;
+	}
+	new Float:mx, Float:sum, n, good, all, last;
+	for (new k = k0; k < count; k++)
+	{
+		new i = (first + k) % STAT_MAX;
+		new Float:sp = g_stV[id][i];
+		if (sp > mx) mx = sp;
+		sum += sp; n++;
+		new pk = g_stK[id][i];
+		new dir = (pk & 3) - 1, sy = ((pk >> 2) & 3) - 1, air = (pk >> 4) & 1;
+		if (sy >= 0) { all++; good += sy; }
+		if (air && dir != 0 && dir != last)
+		{
+			strafes++;
+			last = dir;
+		}
+	}
+	maxV = floatround(mx);
+	avgV = n ? floatround(sum / float(n)) : 0;
+	if (all >= 5)
+		sync = floatround(100.0 * float(good) / float(all));
+}
+
+// ---------------------------------------------------------------------
+// Replays for the website: the #1 replay file is copied into the database
+// as text ("ms,x,y,z,pitch,yaw,state;" with positions and angles x10),
+// every recorded frame, in rows of REP_CHUNK characters.
+// ---------------------------------------------------------------------
+rep_upload(t)
+{
+	if (g_tuple == Empty_Handle || t < 0 || t >= g_trickCount)
+		return;
+	new file[192];
+	replay_file(t, file, charsmax(file));
+	new f = fopen(file, "rb");
+	if (!f)
+		return;
+	new magic, ms, frames, when, nm[32], st[32];
+	fread(f, magic, BLOCK_INT);
+	fread(f, ms, BLOCK_INT);
+	fread(f, frames, BLOCK_INT);
+	fread(f, when, BLOCK_INT);
+	fread_blocks(f, nm, 32, BLOCK_INT);
+	fread_blocks(f, st, 32, BLOCK_INT);
+	if (magic != REP_MAGIC || frames < 2 || frames > REC_MAX)
+	{
+		fclose(f);
+		return;
+	}
+	static q[REP_CHUNK + 200], data[REP_CHUNK + 80];
+	formatex(q, charsmax(q), "DELETE FROM tj_replay_frames WHERE trick_id=%d", g_trickDbId[t]);
+	SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
+	new Float:fr[REC_CELLS], len, chunk;
+	data[0] = 0;
+	for (new k = 0; k < frames; k++)
+	{
+		if (fread_blocks(f, fr, REC_CELLS, BLOCK_INT) != REC_CELLS)
+			break;
+		len += formatex(data[len], charsmax(data) - len, "%d,%d,%d,%d,%d,%d,%d;",
+			floatround(fr[0] * 1000.0), floatround(fr[1] * 10.0), floatround(fr[2] * 10.0), floatround(fr[3] * 10.0),
+			floatround(fr[4] * 10.0), floatround(fr[5] * 10.0), floatround(fr[6]));
+		if (len >= REP_CHUNK)
+		{
+			formatex(q, charsmax(q), "INSERT INTO tj_replay_frames (trick_id, chunk, data) VALUES (%d, %d, '%s')", g_trickDbId[t], chunk++, data);
+			SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
+			len = 0; data[0] = 0;
+		}
+	}
+	fclose(f);
+	if (len)
+	{
+		formatex(q, charsmax(q), "INSERT INTO tj_replay_frames (trick_id, chunk, data) VALUES (%d, %d, '%s')", g_trickDbId[t], chunk++, data);
+		SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
+	}
+}
+
+// on map start: upload replays the website does not have yet
+public sql_RepHave(failstate, Handle:query, error[], errnum, data[], size, Float:qtime)
+{
+	if (failstate != TQUERY_SUCCESS)
+		return;
+	new t = data[0];
+	if (t < 0 || t >= g_trickCount || !g_repMs[t])
+		return;
+	if (!SQL_MoreResults(query) || SQL_ReadResult(query, 0) == 0)
+		rep_upload(t);
+}
+
 record_frame(id)
 {
 	if (g_rec[id] == Invalid_Array)
@@ -5259,6 +5420,7 @@ save_replay(id)
 	g_repMs[t] = g_saveMs[id];
 	copy(g_repName[t], charsmax(g_repName[]), name);
 	replay_row(t);
+	rep_upload(t);
 	client_print_color(0, id, "^4[TJ]^1 The #1 run of ^4%s^1 by ^3%s^1 is saved - watch it with ^4/replay", g_trickName[t], name);
 }
 
@@ -5314,6 +5476,16 @@ load_replays()
 		for (new t = 0; t < g_trickCount; t++)
 			if (g_repMs[t])
 				replay_row(t);
+		// frames of replays that are gone, then upload any the website is missing
+		SQL_ThreadQuery(g_tuple, "sql_Ignore", "DELETE FROM tj_replay_frames WHERE trick_id NOT IN (SELECT trick_id FROM tj_replays)");
+		new d[1];
+		for (new t = 0; t < g_trickCount; t++)
+			if (g_repMs[t])
+			{
+				d[0] = t;
+				formatex(q, charsmax(q), "SELECT COUNT(*) FROM tj_replay_frames WHERE trick_id=%d", g_trickDbId[t]);
+				SQL_ThreadQuery(g_tuple, "sql_RepHave", q, d, 1);
+			}
 	}
 }
 
@@ -5824,6 +5996,8 @@ delete_replay(t)
 	{
 		new q[128];
 		formatex(q, charsmax(q), "DELETE FROM tj_replays WHERE trick_id=%d", g_trickDbId[t]);
+		SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
+		formatex(q, charsmax(q), "DELETE FROM tj_replay_frames WHERE trick_id=%d", g_trickDbId[t]);
 		SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
 	}
 }
