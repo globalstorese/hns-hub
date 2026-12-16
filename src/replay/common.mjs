@@ -165,11 +165,13 @@ export function dir(pitch, yaw) {
   const p = THREE.MathUtils.degToRad(pitch), y = THREE.MathUtils.degToRad(yaw);
   return toThree(Math.cos(p) * Math.cos(y), Math.cos(p) * Math.sin(y), -Math.sin(p));
 }
-export function buildGhost(tint) {
+// model 't' is the Terrorist (leet), anything else the Counter-Terrorist (gign)
+export async function ensureTModel() { if (!window.KT_GHOST_T) await loadScript('maps/ghost_t.js'); }
+export function buildGhost(tint, model) {
   const group = new THREE.Group();
   const meshes = [];
   const loader = new THREE.TextureLoader();
-  for (const m of window.KT_GHOST) {
+  for (const m of (model === 't' && window.KT_GHOST_T) || window.KT_GHOST) {
     const geo = new THREE.BufferGeometry();
     const first = m.poses.idle[0];
     const pos = new THREE.Float32BufferAttribute(first.slice(), 3);

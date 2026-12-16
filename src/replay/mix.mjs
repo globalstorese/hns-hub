@@ -2,12 +2,12 @@
 // and round replays. One scene with the map and every player; each window is a
 // camera into it, and all windows draw the same moment every frame.
 import * as THREE from 'three';
-import { ST_DUCK, ST_GROUND, toThree, ensureMap, buildMap, buildGhost, dir } from './common.mjs';
+import { ST_DUCK, ST_GROUND, toThree, ensureMap, ensureTModel, buildMap, buildGhost, dir } from './common.mjs';
 
 const POLL_MS = 500;
 const MARGIN = 1.0;            // live: seconds of buffer on top of the slowest recent delivery
 const KEEP = 8;                // live: seconds of positions kept per player
-const SIDE_TINT = { 1: 0xffc2a8, 2: 0xb4dcff };
+const SIDE_TINT = { 1: 0xfff0e6, 2: 0xeef6ff };   // a light touch on top of the real T and CT models
 const SIDE_NAME = { 1: 'T', 2: 'CT' };
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -146,6 +146,7 @@ function makeWorld() {
     async setMap(name, renderer) {
       if (mapName === name) return;
       await ensureMap(name);
+      await ensureTModel();
       for (const ch of [...scene.children]) scene.remove(ch);
       for (const p of players.values()) { scene.add(p.ghost.group); scene.add(p.tag); }
       for (const n of nades.values()) { scene.add(n.mesh); scene.add(n.trail); }
@@ -157,7 +158,7 @@ function makeWorld() {
     player(key, name, side) {
       let p = players.get(key);
       if (!p) {
-        const ghost = buildGhost(SIDE_TINT[side] || 0xd8f6ff);
+        const ghost = buildGhost(SIDE_TINT[side] || 0xd8f6ff, side === 1 ? 't' : 'ct');
         const tag = nameTag(name, side);
         scene.add(ghost.group); scene.add(tag);
         // sides: when the player changed team (live: a stab swaps the T and the CT), so the
@@ -174,7 +175,12 @@ function makeWorld() {
     look(p, side) {
       if (p.side === side) return;
       p.side = side;
-      p.ghost.group.traverse((o) => { if (o.material && o.material.color) o.material.color.set(SIDE_TINT[side] || 0xd8f6ff); });
+      // a new team means the other model: T (leet) or CT (gign)
+      const old = p.ghost.group;
+      p.ghost = buildGhost(SIDE_TINT[side] || 0xd8f6ff, side === 1 ? 't' : 'ct');
+      p.ghost.group.position.copy(old.position); p.ghost.group.rotation.copy(old.rotation); p.ghost.group.visible = old.visible;
+      scene.remove(old); scene.add(p.ghost.group);
+      old.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
       scene.remove(p.tag); p.tag.material.map.dispose(); p.tag.material.dispose();
       p.tag = nameTag(p.name, side); scene.add(p.tag);
     },
