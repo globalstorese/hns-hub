@@ -1871,7 +1871,11 @@ window.addEventListener('DOMContentLoaded', async function start() {
       if (GAMES[game].soon || (location.hash || '').startsWith('#/games')) return;
       const h = location.hash || '#/home';
       if (document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) return; // don't redraw while typing
-      if (h.startsWith('#/home') || h.startsWith('#/tj')) {
+      if (h.startsWith('#/tj-live')) {
+        // Live Gameplay keeps itself up to date: redrawing it would reset the view and camera
+        try { lastTj = await hns.tj(); } catch { /* keep the last one */ }
+        renderSideStatus();
+      } else if (h.startsWith('#/home') || h.startsWith('#/tj')) {
         // Light refresh of the home card without losing scroll position.
         const y = window.scrollY;
         await route(true);

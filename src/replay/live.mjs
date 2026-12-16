@@ -84,7 +84,10 @@ export async function mountLive(root, opts) {
 
   const players = new Map();        // uid -> { info, frames[], ghost, tag, seen }
   let selected = opts.watch || null; // uid, or a SteamID until we find them
-  let camMode = 'chase', renderT = null, newest = 0, lastServer = 0, state = { online: false, map: null, server: null };
+  const CAM_KEY = 'kt_live_cam';
+  let saved = null;
+  try { saved = localStorage.getItem(CAM_KEY); } catch { /* no storage */ }
+  let camMode = ['fp', 'chase', 'free'].includes(saved) ? saved : 'chase', renderT = null, newest = 0, lastServer = 0, state = { online: false, map: null, server: null };
   let free = { yaw: 0.6, pitch: 0.4, dist: 280 }, dragging = null, raf = 0, timer = 0, dead = false, walk = 0;
   let last = performance.now(), listDirty = true, listAt = 0;
   // server clock: local time minus the smallest delay seen recently (the freshest arrivals)
@@ -341,10 +344,16 @@ export async function mountLive(root, opts) {
   }
   const ro = new ResizeObserver(resize); ro.observe(canvas); resize();
 
+  const setCam = (mode) => {
+    camMode = mode;
+    root.querySelectorAll('[data-cam]').forEach((x) => x.classList.toggle('on', x.dataset.cam === mode));
+    $('.lv-stage').classList.toggle('grab', mode === 'free');
+  };
   root.querySelectorAll('[data-cam]').forEach((b) => b.addEventListener('click', () => {
-    camMode = b.dataset.cam; root.querySelectorAll('[data-cam]').forEach((x) => x.classList.toggle('on', x === b));
-    $('.lv-stage').classList.toggle('grab', camMode === 'free');
+    setCam(b.dataset.cam);
+    try { localStorage.setItem(CAM_KEY, camMode); } catch { /* no storage */ }
   }));
+  setCam(camMode);
   canvas.addEventListener('pointerdown', (e) => { if (camMode === 'free') { dragging = { x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); } });
   canvas.addEventListener('pointermove', (e) => {
     if (!dragging) return;
