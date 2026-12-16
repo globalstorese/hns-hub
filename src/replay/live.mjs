@@ -50,6 +50,7 @@ export async function mountLive(root, opts) {
           </div>
           <div class="lv-done" hidden></div>
           <div class="lv-feed" aria-live="polite"></div>
+          <div class="lv-chatline"></div>
           <div class="lv-empty" hidden></div>
         </div>
         <div class="rv-bar lv-bar">
@@ -86,6 +87,21 @@ export async function mountLive(root, opts) {
   const players = new Map();        // uid -> { info, frames[], ghost, tag, seen }
   const finishes = new Map();       // every player's finished tricks, shown when the playback gets there
   let feedHtml = '';
+  // chat shown inside the view, like the game's chat corner: new messages stay 12 s
+  const chatSeen = new Set(), chatShown = [];
+  let chatHtml = '', chatFirst = true;
+  function takeChat(list) {
+    const nowMs = Date.now();
+    for (const m of list) {
+      if (chatSeen.has(m.id)) continue;
+      chatSeen.add(m.id);
+      // on opening the page, only messages from the last 12 seconds pop up
+      if (chatFirst && nowMs - Date.parse(m.at) > 12000) continue;
+      chatShown.push({ ...m, until: performance.now() + 12000 });
+    }
+    chatFirst = false;
+    while (chatShown.length > 6) chatShown.shift();
+  }
   let selected = opts.watch || null; // uid, or a SteamID until we find them
   const CAM_KEY = 'kt_live_cam';
   let saved = null;
@@ -109,6 +125,7 @@ export async function mountLive(root, opts) {
     state = feed;
     if (opts.onCompleted && feed.completed) opts.onCompleted(feed.completed);
     if (opts.onChat && feed.chat) opts.onChat(feed.chat);
+    if (feed.chat) takeChat(feed.chat);
     if (!feed.online || feed.map !== LIVE_MAP) {
       for (const uid of [...players.keys()]) dropPlayer(uid);
       renderT = null; newest = 0; lags = []; lag = null;
@@ -329,6 +346,10 @@ export async function mountLive(root, opts) {
     const showing = renderT == null ? [] : [...finishes.values()].filter((f) => renderT >= f.at && renderT < f.at + 7).sort((a, b) => b.at - a.at).slice(0, 4);
     const html = showing.map((f) => `<div class="lv-fin"><b>${esc(f.name)}</b> finished <b class="tr">${esc(f.trick)}</b><span class="t">${fmtMs(f.ms)}</span></div>`).join('');
     if (html !== feedHtml) { feedHtml = html; $('.lv-feed').innerHTML = html; }
+    const nowP = performance.now();
+    while (chatShown.length && chatShown[0].until < nowP) chatShown.shift();
+    const chtml = chatShown.map((m) => `<div class="lv-cl ${m.from}">${m.from === 'web' ? '<i>Kaytos.com</i> ' : ''}<b>${esc(m.name)}</b> : ${esc(m.text)}</div>`).join('');
+    if (chtml !== chatHtml) { chatHtml = chtml; $('.lv-chatline').innerHTML = chtml; }
     if (listDirty) renderList();
     if (now - listAt > 250) {
       listAt = now;

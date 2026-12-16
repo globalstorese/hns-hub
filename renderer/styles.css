@@ -1174,3 +1174,9 @@ body.web .nav[data-nav="settings"] { display: none !important; }
 .lv-chat-form input:focus { outline: none; border-color: var(--accent, #2ae4f8); }
 .lv-chat-note { margin: 4px 14px 12px; }
 @media (max-width: 1100px) { .lv-bottom { grid-template-columns: 1fr; } }
+/* chat inside the live view, like the game's chat corner */
+.lv-chatline { position: absolute; left: 16px; bottom: 58px; max-width: 58%; display: flex; flex-direction: column; gap: 3px; pointer-events: none; }
+.lv-cl { font: 600 14px/1.35 var(--body, sans-serif); color: #fff; text-shadow: 0 1px 2px #000, 0 0 6px rgba(0,0,0,.8); overflow-wrap: anywhere; animation: lvFin .25s ease-out; }
+.lv-cl b { color: #ffcf6b; }
+.lv-cl.web b { color: #2ae4f8; }
+.lv-cl i { font-style: normal; color: #7cf5b0; }

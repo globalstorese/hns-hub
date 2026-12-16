@@ -41,7 +41,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.16"
+#define VERSION "5.17"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -1847,6 +1847,7 @@ public mh_Maps(id, menu, item)
 	menu_destroy(menu);
 	new z = str_to_num(info);
 	if (z < 0) go_hub(id); else go_zone(id, z);
+	show_maps(id);
 	return PLUGIN_HANDLED;
 }
 
@@ -4414,7 +4415,7 @@ public mh_Trick(id, key)
 
 	switch (key)
 	{
-		case 0: { goto_trick(id, t); return PLUGIN_HANDLED; }
+		case 0: goto_trick(id, t);          // teleport, the menu stays open
 		case 1: { show_top(id, t); return PLUGIN_HANDLED; }
 		case 2: g_viewTrick[id] = (g_viewTrick[id] == t) ? -1 : t;
 		case 3:
@@ -5998,7 +5999,12 @@ public task_GotoTrick(taskid)
 {
 	new id = taskid - TASK_PUTBACK;
 	if (is_user_alive(id))
+	{
 		goto_trick(id, g_selTrick[id]);
+		new t = g_selTrick[id];
+		if (t >= 0 && t < g_trickCount && g_trickActive[t])
+			show_trick(id, t);
+	}
 }
 
 public fw_StartFrame()
@@ -7215,6 +7221,7 @@ public mh_Guns(id, menu, item)
 			give_item(id, "weapon_knife");
 		}
 		client_print_color(id, print_team_default, "^4[TJ]^1 Knife only.");
+		show_guns(id);
 		return PLUGIN_HANDLED;
 	}
 	g_gun[id][g < GUN_PISTOLS ? 0 : 1] = g;
@@ -7224,6 +7231,7 @@ public mh_Guns(id, menu, item)
 		engclient_cmd(id, GUN_CLASS[g]);
 	}
 	client_print_color(id, print_team_default, "^4[TJ]^1 You got the ^4%s^1 (speed %d, no ammo). You keep it after respawn; ^4/guns^1 -> Knife only to drop it.", GUN_NAME[g], GUN_SPEED[g]);
+	show_guns(id);
 	return PLUGIN_HANDLED;
 }
 
