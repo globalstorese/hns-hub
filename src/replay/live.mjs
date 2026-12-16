@@ -2,7 +2,7 @@
 // about a second behind the game. trickjump.amxx writes the positions (10 a second)
 // every half second; this asks /api/tj/live once a second and plays them smoothly.
 import * as THREE from 'three';
-import { ST_DUCK, ST_GROUND, toThree, ensureData, lerpAngle, buildMap, buildGhost, dir } from './common.mjs';
+import { ST_DUCK, ST_GROUND, toThree, ensureData, buildMap, buildGhost, dir } from './common.mjs';
 
 const POLL_MS = 500;
 const MARGIN = 1.0;         // buffer on top of the freshest delivery: covers the gap between two asks (0.5 s) plus the request itself
@@ -88,7 +88,7 @@ export async function mountLive(root, opts) {
   let free = { yaw: 0.6, pitch: 0.4, dist: 280 }, dragging = null, raf = 0, timer = 0, dead = false, walk = 0;
   let last = performance.now(), listDirty = true, listAt = 0;
   // server clock: local time minus the smallest delay seen recently (the freshest arrivals)
-  let lags = [], lag = null;
+  let lags = [], lag = null, eyeH = null, chaseYaw = null, chaseUid = null;
 
   function dropPlayer(uid) {
     const p = players.get(uid);
@@ -144,7 +144,7 @@ export async function mountLive(root, opts) {
       if (lags.length > 20) lags.shift();
       // the slowest recent delivery sets the buffer: grow fast, shrink slowly
       const worst = Math.max(...lags);
-      lag = lag == null || Math.abs(worst - lag) > 3 ? worst : worst > lag ? worst : lag + (worst - lag) * 0.05;
+      lag = lag == null || Math.abs(worst - lag) > 3 ? worst : worst > lag ? worst : lag + (worst - lag) * 0.02;
     }
     if (typeof selected === 'string') {
       const hit = [...players.values()].find((p) => p.info.id === selected);
@@ -167,16 +167,36 @@ export async function mountLive(root, opts) {
     let lo = 0, hi = f.length - 1;
     while (hi - lo > 1) { const m = (lo + hi) >> 1; if (f[m].t <= time) lo = m; else hi = m; }
     const a = f[lo], b = f[hi];
-    let k = b.t > a.t ? (time - a.t) / (b.t - a.t) : 0;
-    if (jump(a, b)) k = k < 1 ? 0 : 1;          // a teleport: snap, don't fly across the map
+    const h = b.t - a.t;
+    let k = h > 0 ? (time - a.t) / h : 0;
     // speed: the steps around this moment, leaving teleports out
     const segs = [];
     for (let i = Math.max(1, lo - 1); i <= Math.min(f.length - 1, hi + 1); i++) if (!jump(f[i - 1], f[i])) segs.push(hspeed(f[i - 1], f[i]));
+    const speed = segs.length ? segs.reduce((x, y) => x + y, 0) / segs.length : 0;
+    if (jump(a, b)) {                          // a teleport: snap, don't fly across the map
+      const c = k < 1 ? a : b;
+      return { ...c, speed };
+    }
+    // a smooth curve through the points (cubic Hermite with time-aware slopes), not straight lines
+    const pa = f[lo - 1] && !jump(f[lo - 1], a) ? f[lo - 1] : null;
+    const nb = f[hi + 1] && !jump(b, f[hi + 1]) ? f[hi + 1] : null;
+    const k2 = k * k, k3 = k2 * k;
+    const h00 = 2 * k3 - 3 * k2 + 1, h10 = k3 - 2 * k2 + k, h01 = -2 * k3 + 3 * k2, h11 = k3 - k2;
+    const slope = (prev, cur, next, get) => {
+      if (prev && next && next.t > prev.t) return (get(next) - get(prev)) / (next.t - prev.t);
+      if (next && next.t > cur.t) return (get(next) - get(cur)) / (next.t - cur.t);
+      if (prev && cur.t > prev.t) return (get(cur) - get(prev)) / (cur.t - prev.t);
+      return 0;
+    };
+    const curve = (get) => h00 * get(a) + h10 * h * slope(pa, a, b, get) + h01 * get(b) + h11 * h * slope(a, b, nb, get);
+    // angles: unwrap around a's yaw so 179 -> -179 is a small turn
+    const unwrap = (base, v) => { let d = v - base; while (d > 180) d -= 360; while (d < -180) d += 360; return base + d; };
+    const yawOf = (fr) => unwrap(a.yaw, fr.yaw);
     return {
-      x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k,
-      pitch: a.pitch + (b.pitch - a.pitch) * k, yaw: lerpAngle(a.yaw, b.yaw, k),
+      x: curve((fr) => fr.x), y: curve((fr) => fr.y), z: curve((fr) => fr.z),
+      pitch: Math.max(-89, Math.min(89, curve((fr) => fr.pitch))), yaw: curve(yawOf),
       st: k < 0.5 ? a.st : b.st,
-      speed: segs.length ? segs.reduce((x, y) => x + y, 0) / segs.length : 0
+      speed
     };
   }
 
@@ -227,8 +247,9 @@ export async function mountLive(root, opts) {
     if (newest > 0 && lag != null) {
       // play at real speed, steered gently towards (server time - buffer), never past the newest data
       const target = performance.now() / 1000 - lag - MARGIN;
-      if (renderT == null || Math.abs(target - renderT) > 2) renderT = target;
-      else renderT += dt + (target - renderT) * Math.min(1, dt * 0.5);
+      if (renderT == null || Math.abs(target - renderT) > 1.5) renderT = target;
+      // run at real speed, nudged at most 4% faster or slower: no visible speed-ups or slow-downs
+      else renderT += dt * (1 + Math.max(-0.04, Math.min(0.04, (target - renderT) * 0.25)));
       if (renderT > newest - 0.02) renderT = newest - 0.02;   // never guess past the data
     }
     walk = (walk + dt * 1.6) % 1;
@@ -250,12 +271,17 @@ export async function mountLive(root, opts) {
     }
     if (me) {
       const { s, origin, duck } = me;
-      const eye = origin.clone().add(new THREE.Vector3(0, duck ? 12 : 17, 0));
+      // crouching moves the eye smoothly, like in the game
+      eyeH = eyeH == null ? (duck ? 12 : 17) : eyeH + ((duck ? 12 : 17) - eyeH) * (1 - Math.exp(-dt * 14));
+      const eye = origin.clone().add(new THREE.Vector3(0, eyeH, 0));
       if (camMode === 'fp') {
         camera.position.copy(eye); camera.lookAt(eye.clone().add(dir(s.pitch, s.yaw)));
       } else if (camMode === 'chase') {
-        camera.position.copy(eye).add(dir(0, s.yaw).multiplyScalar(-150)).add(new THREE.Vector3(0, 46, 0));
-        camera.lookAt(eye.clone().add(dir(0, s.yaw).multiplyScalar(60)));
+        // the chase camera swings round behind the player smoothly instead of snapping with every mouse flick
+        chaseYaw = chaseYaw == null || me.p.info.uid !== chaseUid ? s.yaw : chaseYaw + (((s.yaw - chaseYaw + 540) % 360) - 180) * (1 - Math.exp(-dt * 6));
+        chaseUid = me.p.info.uid;
+        camera.position.copy(eye).add(dir(0, chaseYaw).multiplyScalar(-150)).add(new THREE.Vector3(0, 46, 0));
+        camera.lookAt(eye.clone().add(dir(0, chaseYaw).multiplyScalar(60)));
       } else {
         const cy = THREE.MathUtils.degToRad(s.yaw) + free.yaw;
         camera.position.copy(origin).add(new THREE.Vector3(-Math.cos(cy) * Math.cos(free.pitch), Math.sin(free.pitch), Math.sin(cy) * Math.cos(free.pitch)).multiplyScalar(free.dist));

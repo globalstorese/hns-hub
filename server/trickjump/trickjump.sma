@@ -41,7 +41,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.14"
+#define VERSION "5.15"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -114,9 +114,9 @@
 #define STAT_MAX      3000          // per-frame run stats kept per player (~30 s)
 #define REP_CHUNK     3200          // characters of replay frames per database row (for the web viewer)
 #define FEED_EVERY    0.5           // live gameplay on the website: one database write this often
-#define FEED_RATE     0.05          // a position 20 times a second
-#define FEED_MAX      48            // positions kept per player (2.4 s)
-#define FEED_WINDOW   2.2           // every write carries this many seconds, so a missed write loses nothing
+#define FEED_RATE     0.033         // a position about 30 times a second
+#define FEED_MAX      72            // positions kept per player (2.4 s)
+#define FEED_WINDOW   2.0           // every write carries this many seconds, so a missed write loses nothing
 #define FEED_DONE     12.0          // seconds a finished trick stays on the live page
 #define ST_DUCK       1
 #define ST_GROUND     2
@@ -180,7 +180,7 @@ new g_recHead[33], g_recCount[33];
 new Float:g_lvS[33][FEED_MAX][REC_CELLS], g_lvN[33], g_lvHead[33], Float:g_lvLast[33];
 new g_lvTrick[33] = { -1, ... }, g_lvMs[33], Float:g_lvAt[33];
 new bool:g_feedEmpty, Float:g_feedBeat;
-new g_feed[60000];
+new g_feed[100000];
 new Float:g_recLast[33];
 // a #1 run waiting for its last frames before it is saved
 new g_saveTrick[33] = { -1, ... };
@@ -5399,7 +5399,7 @@ public task_Feed()
 			continue;
 		if (now - g_lvLast[id] > 1.0)          // dead or spectating: nothing new to show
 			continue;
-		if (len > max - 2600)
+		if (len > max - 4000)
 			break;
 		get_user_name(id, name, charsmax(name));
 		feed_text(name, ename, charsmax(ename));
