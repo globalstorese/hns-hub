@@ -1336,11 +1336,13 @@ async function screenTjLive(watch) {
     <div class="lv-compare" id="lv-compare">
       <section class="card rv lv-card" id="lv-root"><div class="loading">Loading live gameplay…</div></section>
       <section class="card rv lv-rep" id="lv-rep" hidden>
-        <div class="lv-rep-head">
-          <label class="lv-pick"><span>Map</span><select id="lv-rep-map" aria-label="Map"></select></label>
-          <label class="lv-pick grow"><span>Trick</span><select id="lv-rep-trick" aria-label="Trick"></select></label>
+        <div class="lv-rep-top">
+          <div class="lv-rep-head">
+            <label class="lv-pick"><span>Map</span><select id="lv-rep-map" aria-label="Map"></select></label>
+            <label class="lv-pick grow"><span>Trick</span><select id="lv-rep-trick" aria-label="Trick"></select></label>
+          </div>
+          <div class="lv-rep-info" id="lv-rep-info"></div>
         </div>
-        <div class="lv-rep-info" id="lv-rep-info"></div>
         <div id="lv-rep-view"><div class="empty">Pick a map and a trick to play its #1 run next to the live game.</div></div>
       </section>
     </div>
