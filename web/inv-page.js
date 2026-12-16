@@ -3,6 +3,7 @@
 // the one-time code becomes a player token for this window only.
 (() => {
   const box = document.getElementById('inv');
+  box.innerHTML = '<div class="inv-empty big"><b>Inventory</b><span>Loading…</span></div>';
   const say = (text) => { box.innerHTML = `<div class="inv-empty big"><b>Inventory</b><span>${String(text).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}</span></div>`; };
   window.avatar = (name, size, url) => {
     const n = String(name || '?');
@@ -47,6 +48,7 @@
       }
     }
     if (!token) { say('Type /inventory in the game to open your inventory here.'); return; }
+    if (!window.KTInv) { say("Your game's browser is too old to show the inventory. Open kaytos.xyz in your normal browser and go to Inventory."); return; }
     window.KTInv.mount(box, {
       call: (m, p, b) => api(m, p, b),
       pub: (p) => api('GET', p, null, false),

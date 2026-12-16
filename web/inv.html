@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" style="background:#0b0f16">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https://*.steamstatic.com https://steamcdn-a.akamaihd.net; connect-src 'self'">
@@ -19,13 +19,18 @@
   #toasts { position: fixed; right: 14px; bottom: 14px; display: flex; flex-direction: column; gap: 8px; z-index: 99; }
 </style>
 </head>
-<body class="web inv-page">
+<body class="web inv-page" style="background:#0b0f16;color:#cfe3f5">
 <div class="inv-wrap">
   <div class="inv-top"><img src="icon.png" alt="">KAYTOS<span>press ESC to close</span></div>
-  <div id="inv"></div>
+  <div id="inv"><div id="inv-old" style="padding:28px 6px;font:15px/1.5 Arial,sans-serif;color:#cfe3f5">
+    <b style="font-size:17px">Loading your inventory...</b><br><br>
+    If this stays like this, your game's built-in browser is too old to show the inventory.<br>
+    Open <b style="color:#2ae4f8">kaytos.xyz</b> in your normal browser, sign in with Steam and go to <b>Inventory</b>.<br>
+    Everything you do there (wearing items, trading) shows up in the game.
+  </div></div>
 </div>
 <div id="toasts" role="status" aria-live="polite"></div>
-<script src="inventory.js"></script>
+<script src="inv-inventory.js"></script>
 <script src="inv-page.js"></script>
 </body>
 </html>
