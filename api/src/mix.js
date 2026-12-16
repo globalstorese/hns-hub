@@ -2,6 +2,7 @@
 // Data comes from KaytosLive.amxx: kt_mixlive_feed, kt_rec_mixes, kt_rec_rounds, kt_rec_frames.
 import { HttpError, now } from './db.js';
 import { avatarsFor } from './avatars.js';
+import { fixText } from './text.js';
 
 const FEED_STALE = 8;
 const iso = (t) => (t ? new Date(t * 1000).toISOString() : null);
@@ -36,13 +37,17 @@ export async function live(db) {
   if (!row || row.updated < t - FEED_STALE) return { online: false, server, map: row ? row.map : null, players: [], events: [] };
   const lines = String(row.data || '').split('\n');
   const h = lines[0].split('|');
-  const players = [], events = [];
+  const players = [], events = [], nades = [];
   for (const line of lines.slice(1)) {
     const f = line.split('|');
     if (f[0] === 'P' && f.length >= 8) {
-      players.push({ uid: Number(f[1]), id: f[2] || null, name: f[3] || 'Player', side: Number(f[4]), team: Number(f[5]), alive: f[6] === '1', s: nums(f[7]) });
+      players.push({ uid: Number(f[1]), id: f[2] || null, name: fixText(f[3]) || 'Player', side: Number(f[4]), team: Number(f[5]), alive: f[6] === '1', s: nums(f[7]) });
     } else if (f[0] === 'E' && f.length >= 5) {
-      events.push({ ms: Number(f[1]), kind: Number(f[2]), killer: Number(f[3]), victim: Number(f[4]) });
+      // kind: 1 kill, 2 fall, 3 died, 4 knife slash, 5 knife stab, 6 knife hit (v1 damage), 7 flashed (v1 ms, v2 0-255), 8 flash thrown (v1 number), 9 flash popped (v1 number)
+      events.push({ ms: Number(f[1]), kind: Number(f[2]), killer: Number(f[3]), victim: Number(f[4]), v1: Number(f[5]) || 0, v2: Number(f[6]) || 0 });
+    } else if (f[0] === 'G' && f.length >= 5) {
+      const s = String(f[4] || '').split(';').filter(Boolean).map((x) => x.split(',').map(Number)).filter((v) => v.length === 4 && v.every(Number.isFinite));
+      if (s.length) nades.push({ no: Number(f[1]), thrower: Number(f[2]), popMs: Number(f[3]) || 0, s });
     }
   }
   const pics = await avatarsFor(db, players.map((p) => p.id).filter(Boolean), 4);
@@ -51,7 +56,7 @@ export async function live(db) {
     online: true, server, map: row.map, age: Math.max(0, t - row.updated),
     serverMs: Number(h[1]) || 0, round: Number(h[2]) || 0, phase: Number(h[3]) || 0,
     roundStartMs: Number(h[4]) || 0, freezeEndMs: Number(h[5]) || 0, mix: h[6] === '1',
-    scoreA: Number(h[7]) || 0, scoreB: Number(h[8]) || 0, players, events
+    scoreA: Number(h[7]) || 0, scoreB: Number(h[8]) || 0, players, events, nades
   };
 }
 
@@ -59,14 +64,15 @@ export async function live(db) {
 function parsePlayers(text) {
   return String(text || '').split('\n').filter(Boolean).map((l) => {
     const f = l.split('|');
-    return { id: f[0], name: f[1] || 'Player', side: Number(f[2]), team: Number(f[3]), surviveMs: Number(f[4]) || 0, kills: Number(f[5]) || 0, deaths: Number(f[6]) || 0, alive: f[7] === '1' };
+    return { id: f[0], name: fixText(f[1]) || 'Player', side: Number(f[2]), team: Number(f[3]), surviveMs: Number(f[4]) || 0, kills: Number(f[5]) || 0, deaths: Number(f[6]) || 0, alive: f[7] === '1' };
   });
 }
+const KINDS = { 1: 'kill', 2: 'fall', 3: 'died', 4: 'slash', 5: 'stab', 6: 'hit', 7: 'flashed', 8: 'throw', 9: 'pop' };
 function parseEvents(text) {
-  const kinds = { 1: 'kill', 2: 'fall', 3: 'died' };
   return String(text || '').split('\n').filter(Boolean).map((l) => {
     const f = l.split('|');
-    return { ms: Number(f[0]) || 0, kind: kinds[f[1]] || 'died', killer: f[2] || null, victim: f[3] || null };
+    // killer/victim: who did it and who it happened to (for a hit or a flash too)
+    return { ms: Number(f[0]) || 0, kind: KINDS[f[1]] || 'died', killer: f[2] || null, victim: f[3] || null, v1: Number(f[4]) || 0, v2: Number(f[5]) || 0 };
   });
 }
 
@@ -107,15 +113,26 @@ export async function round(db, key, no) {
   const [[r]] = await db.query('SELECT r.*, m.map FROM kt_rec_rounds r JOIN kt_rec_mixes m ON m.mix_key = r.mix_key WHERE r.mix_key = ? AND r.round_no = ?', [key, no]);
   if (!r) throw new HttpError(404, 'This round could not be found. Only the last 15 mixes are kept.');
   const [chunks] = await db.query('SELECT steamid, chunk, data FROM kt_rec_frames WHERE mix_key = ? AND round_no = ? ORDER BY steamid, chunk', [key, no]);
-  const frames = {};
-  for (const c of chunks) frames[c.steamid] = (frames[c.steamid] || '') + c.data;
+  const frames = {}, nadeFrames = {};
+  for (const c of chunks) {
+    const box = /^G\d+$/.test(c.steamid) ? nadeFrames : frames;
+    box[c.steamid] = (box[c.steamid] || '') + c.data;
+  }
   const players = parsePlayers(r.players);
+  const events = parseEvents(r.events);
+  // flashbang flights: G<number>; who threw it comes from the throw event
+  const nades = Object.entries(nadeFrames).map(([k, data]) => {
+    const no = Number(k.slice(1));
+    const thrown = events.find((e) => e.kind === 'throw' && e.v1 === no);
+    return { no, thrower: thrown ? thrown.killer : null, frames: data };
+  });
   const pics = await avatarsFor(db, players.map((p) => p.id), 6);
   return {
     key: String(r.mix_key), no: Number(r.round_no), map: r.map, started: iso(r.started),
     freezeMs: Number(r.freeze_ms), lengthMs: Number(r.length_ms), ttTeam: Number(r.tt_team), result: r.result,
     players: players.map((p) => ({ ...p, avatar: pics.get(p.id) || null })),
-    events: parseEvents(r.events),
+    events,
+    nades,
     frames
   };
 }

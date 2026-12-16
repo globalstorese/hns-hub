@@ -242,9 +242,7 @@ export async function mountLive(root, opts) {
     }
     box.innerHTML = list.map((p) => {
       const i = p.info;
-      const pic = i.avatar && /^https:\/\/[a-z0-9.-]*steamstatic\.com\//.test(i.avatar)
-        ? `<img class="avatar sm" src="${esc(i.avatar)}" alt="">`
-        : `<span class="avatar sm lv-letter">${esc(i.name.charAt(0).toUpperCase())}</span>`;
+      const pic = `<span class="avatar sm lv-letter">${esc((Array.from(i.name).find((c) => /\p{L}|\p{N}/u.test(c)) || '?').toUpperCase())}${i.avatar && /^https:\/\/[a-z0-9.-]*steamstatic\.com\//.test(i.avatar) ? `<img src="${esc(i.avatar)}" alt="" referrerpolicy="no-referrer">` : ''}</span>`;
       return `<button type="button" class="lv-pl${i.uid === selected ? ' on' : ''}" data-uid="${i.uid}">
         ${pic}<span class="lv-pl-text"><b class="ellipsis">${esc(i.name)}</b><span class="muted ellipsis">${esc(zoneLabel(i.zone) || 'Hub')}</span></span>
         <span class="lv-pl-speed" data-speed="${i.uid}">0</span>

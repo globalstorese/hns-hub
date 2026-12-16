@@ -2,6 +2,7 @@
 // and the live Trick Jump server. Data comes from trickjump.amxx (tj_ tables).
 import { HttpError, now } from './db.js';
 import { avatarsFor } from './avatars.js';
+import { fixText } from './text.js';
 
 const LIVE_STALE = 90; // seconds without an update = server not reporting
 
@@ -33,7 +34,7 @@ function routeOf(t) {
 function shapeTrick(t) {
   return {
     id: String(t.id),
-    name: t.name,
+    name: fixText(t.name),
     map: t.map,
     tier: Number(t.tier),
     route: routeOf(t),
@@ -49,9 +50,9 @@ async function namesFor(db, steamids) {
   if (!ids.length) return out;
   const marks = ids.map(() => '?').join(',');
   const [kt] = await db.query(`SELECT steamid, name FROM kt_players WHERE steamid IN (${marks})`, ids);
-  for (const r of kt) if (r.name) out.set(r.steamid, r.name);
+  for (const r of kt) if (r.name) out.set(r.steamid, fixText(r.name));
   const [tj] = await db.query(`SELECT steamid, name FROM tj_players WHERE steamid IN (${marks})`, ids);
-  for (const r of tj) if (r.name) out.set(r.steamid, r.name);
+  for (const r of tj) if (r.name) out.set(r.steamid, fixText(r.name));
   return out;
 }
 
@@ -70,7 +71,7 @@ export async function liveState(db) {
     maxPlayers: live.max_players,
     address: /^\d{1,3}(\.\d{1,3}){3}:\d{1,5}$/.test(live.address) && !live.address.startsWith('0.') ? live.address : null,
     updated: iso(live.updated),
-    online: online.map((p) => ({ id: p.steamid, name: p.name, spot: p.spot || null, avatar: pics.get(p.steamid) || null }))
+    online: online.map((p) => ({ id: p.steamid, name: fixText(p.name), spot: fixText(p.spot) || null, avatar: pics.get(p.steamid) || null }))
   };
 }
 
@@ -100,7 +101,7 @@ async function recentChat(db) {
   if (Date.now() - chatMemo.at < 900) return chatMemo.list;
   await ensureChat(db);
   const [rows] = await db.query('SELECT id, src, steamid, name, text, created FROM tj_chat WHERE created > ? ORDER BY id DESC LIMIT 40', [now() - 6 * 3600]);
-  const list = rows.reverse().map((r) => ({ id: String(r.id), from: r.src === 1 ? 'web' : 'game', player: r.steamid || null, name: r.name, text: r.text, at: iso(r.created) }));
+  const list = rows.reverse().map((r) => ({ id: String(r.id), from: r.src === 1 ? 'web' : 'game', player: r.steamid || null, name: fixText(r.name), text: fixText(r.text), at: iso(r.created) }));
   chatMemo = { at: Date.now(), list };
   return list;
 }
@@ -140,7 +141,7 @@ async function recentCompletions(db) {
     tier: Number(r.tier),
     map: r.map,
     player: r.steamid,
-    name: r.name,
+    name: fixText(r.name),
     avatar: pics.get(r.steamid) || null,
     ms: Number(r.time_ms),
     at: iso(r.finished_at),
@@ -176,10 +177,10 @@ export async function liveFeed(db) {
     players.push({
       uid: Number(f[1]),
       id: f[2] || null,
-      name: f[3] || 'Player',
+      name: fixText(f[3]) || 'Player',
       zone: f[4] || null,
-      spot: f[5] || null,
-      done: Number(f[6]) ? { trickId: String(Number(f[6])), trick: f[7], ms: Number(f[8]), agoMs: Number(f[9]) } : null,
+      spot: fixText(f[5]) || null,
+      done: Number(f[6]) ? { trickId: String(Number(f[6])), trick: fixText(f[7]), ms: Number(f[8]), agoMs: Number(f[9]) } : null,
       s
     });
   }
@@ -259,7 +260,7 @@ export async function overview(db) {
       trickId: String(r.trick_id),
       trick: r.trick,
       tier: Number(r.tier),
-      ...who(r.steamid, r.name),
+      ...who(r.steamid, fixText(r.name)),
       timeMs: Number(r.time_ms),
       date: iso(r.finished_at),
       record: (record.get(r.trick_id) || {}).time_ms === r.time_ms
@@ -321,7 +322,7 @@ export async function trick(db, id) {
       runs: Number(b.runs),
       stats: topStats.get(b.steamid) || null
     })),
-    replay: rep ? { timeMs: Number(rep.time_ms), name: rep.name, watchable: Number(rep.chunks) > 0 } : null,
+    replay: rep ? { timeMs: Number(rep.time_ms), name: fixText(rep.name), watchable: Number(rep.chunks) > 0 } : null,
     completedBy: best
       .map((b) => ({
         ...who(b.steamid),
@@ -332,7 +333,7 @@ export async function trick(db, id) {
         last: iso(b.last_at)
       }))
       .sort((a, b) => (a.first < b.first ? -1 : a.first > b.first ? 1 : 0)),
-    recent: recent.map((r) => ({ ...who(r.steamid, r.name), timeMs: Number(r.time_ms), date: iso(r.finished_at), rank: rankOf.get(r.steamid) || null, stats: statsOf(r) }))
+    recent: recent.map((r) => ({ ...who(r.steamid, fixText(r.name)), timeMs: Number(r.time_ms), date: iso(r.finished_at), rank: rankOf.get(r.steamid) || null, stats: statsOf(r) }))
   };
 }
 
@@ -353,7 +354,7 @@ export async function replay(db, id) {
     trick: shapeTrick(t),
     map: r.map,
     timeMs: Number(r.time_ms),
-    name: r.name,
+    name: fixText(r.name),
     player: run ? run.steamid : null,
     saved: iso(r.saved_at),
     stats: statsOf(run),

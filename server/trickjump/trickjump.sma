@@ -41,7 +41,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.17"
+#define VERSION "5.18"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -2409,6 +2409,7 @@ db_init()
 	}
 
 	g_tuple = SQL_MakeDbTuple(host, user, pass, db, 8);
+	SQL_SetCharset(g_tuple, "utf8mb4");      // names and chat with å ä ö arrive as they are
 
 	new err[256], errcode;
 	g_db = SQL_Connect(g_tuple, errcode, err, charsmax(err));

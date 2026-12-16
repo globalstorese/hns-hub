@@ -9,6 +9,8 @@
  *    second) and saved when the round ends, with survive times, kills and who
  *    killed whom (kt_rec_mixes, kt_rec_rounds, kt_rec_frames). The last 15 mixes
  *    are kept.
+ *  - Knife swings and stabs (with hits and damage), flashbangs (their flight and
+ *    where they pop) and who got flashed, live and in the replays.
  *
  * Uses the database settings of KaytosCore (kt_sql_* in kaytos.cfg).
  * Add to plugins.ini below KaytosCore.amxx.
@@ -18,12 +20,13 @@
 
 #include <amxmodx>
 #include <fakemeta>
+#include <hamsandwich>
 #include <sqlx>
 #include <reapi>
 #include <hns_matchsystem>
 
 #define PLUGIN  "KAYTOS Live"
-#define VERSION "1.0"
+#define VERSION "1.1"
 #define AUTHOR  "KAYTOS"
 
 #define TASK_FEED     72000
@@ -33,8 +36,12 @@
 #define FEED_RATE     0.032         // a live position about 30 times a second
 #define FEED_MAX      80            // positions kept per player (2.5 s)
 #define FEED_WINDOW   2.0           // every write carries this many seconds
-#define EV_MAX        24            // recent kills kept for the live feed
-#define EV_KEEP       15.0          // seconds a kill stays in the live feed
+#define EV_MAX        96            // recent events kept for the live feed
+#define EV_KEEP       15.0          // seconds a kill or flash stays in the live feed
+#define EV_KEEP_SWING 4.0           // seconds a knife swing stays in the live feed
+#define GN_MAX        16            // flashbangs tracked at once
+#define GN_SAMPLES    160           // positions per flashbang (5 s)
+#define GN_RATE       0.03
 #define REC_RATE      0.048         // a replay position about 20 times a second
 #define REC_CELLS     7             // ms x y z pitch yaw state
 #define CHUNK_CHARS   60000         // characters of replay frames per database row
@@ -53,7 +60,10 @@ new g_map[64];
 
 // ------------------------------------------------------------------ live feed
 new Float:g_lvS[MAX_PLAYERS + 1][FEED_MAX][REC_CELLS], g_lvN[MAX_PLAYERS + 1], g_lvHead[MAX_PLAYERS + 1], Float:g_lvLast[MAX_PLAYERS + 1];
-new Float:g_evAt[EV_MAX], g_evKind[EV_MAX], g_evActor[EV_MAX], g_evTarget[EV_MAX], g_evHead, g_evCount;
+new Float:g_evAt[EV_MAX], g_evKind[EV_MAX], g_evActor[EV_MAX], g_evTarget[EV_MAX], g_evV1[EV_MAX], g_evV2[EV_MAX], g_evHead, g_evCount;
+// flashbangs in the air: entity, number, who threw it, positions (time x y z), when it popped
+new g_gnEnt[GN_MAX], g_gnNo[GN_MAX], g_gnThrower[GN_MAX], g_gnRs[GN_MAX], g_gnN[GN_MAX], Float:g_gnS[GN_MAX][GN_SAMPLES][4], Float:g_gnPop[GN_MAX], Float:g_gnThrown[GN_MAX];
+new g_gnCounter, Float:g_gnLast;
 new g_feed[100000];
 new bool:g_feedEmpty, Float:g_feedBeat;
 
@@ -70,19 +80,34 @@ new g_rsSide[RS_MAX], g_rsTeam[RS_MAX], g_rsKills[RS_MAX], g_rsDeaths[RS_MAX], g
 new bool:g_rsUsed[RS_MAX];
 new g_slotRs[MAX_PLAYERS + 1] = { -1, ... };
 new Float:g_recLast[MAX_PLAYERS + 1];
-new Array:g_rEvents;                // round events: ms, kind, actor rs, target rs
-#define EVK_KILL 1
-#define EVK_FALL 2
-#define EVK_DIED 3
+new Array:g_rEvents;                // round events: ms, kind, actor rs, target rs, v1, v2
+new Array:g_rNades;                 // round flashbangs: number, thrower rs, frames array
+#define EVK_KILL    1
+#define EVK_FALL    2
+#define EVK_DIED    3
+#define EVK_SWING   4       // knife left click (slash)
+#define EVK_STAB    5       // knife right click (stab)
+#define EVK_HIT     6       // knife hit: v1 = damage
+#define EVK_FLASHED 7       // actor flashed target: v1 = ms blind, v2 = how white (0-255)
+#define EVK_THROW   8       // actor threw flashbang number v1
+#define EVK_POP     9       // flashbang number v1 popped
 
 public plugin_init()
 {
 	register_plugin(PLUGIN, VERSION, AUTHOR);
 	register_forward(FM_PlayerPostThink, "fw_PostThink", 1);
 	RegisterHookChain(RG_CBasePlayer_Killed, "OnKilled", true);
+	RegisterHookChain(RG_CBasePlayer_TakeDamage, "OnTakeDamage", true);
+	RegisterHookChain(RG_ThrowFlashbang, "OnThrowFlash", true);
+	RegisterHookChain(RG_CGrenade_ExplodeFlashbang, "OnFlashPop", false);
+	RegisterHookChain(RG_PlayerBlind, "OnBlind", true);
+	RegisterHam(Ham_Weapon_PrimaryAttack, "weapon_knife", "OnKnifeSlash", 1);
+	RegisterHam(Ham_Weapon_SecondaryAttack, "weapon_knife", "OnKnifeStab", 1);
+	register_forward(FM_StartFrame, "fw_StartFrame", 1);
 	get_mapname(g_map, charsmax(g_map));
 	strtolower(g_map);
-	g_rEvents = ArrayCreate(4);
+	g_rEvents = ArrayCreate(6);
+	g_rNades = ArrayCreate(3);
 	set_task(FEED_EVERY, "task_Feed", TASK_FEED, _, _, "b");
 }
 
@@ -105,6 +130,7 @@ public task_DbStart()
 		return;
 	}
 	g_tuple = SQL_MakeDbTuple(host, user, pass, db, 10);
+	SQL_SetCharset(g_tuple, "utf8mb4");
 	g_db = true;
 	SQL_ThreadQuery(g_tuple, "sql_Ignore", "CREATE TABLE IF NOT EXISTS kt_mixlive_feed (id TINYINT NOT NULL PRIMARY KEY, updated INT UNSIGNED NOT NULL DEFAULT 0, map VARCHAR(64) NOT NULL DEFAULT '', data MEDIUMTEXT NOT NULL) DEFAULT CHARSET=utf8mb4");
 	SQL_ThreadQuery(g_tuple, "sql_Ignore", "CREATE TABLE IF NOT EXISTS kt_rec_mixes (mix_key INT UNSIGNED NOT NULL PRIMARY KEY, map VARCHAR(64) NOT NULL DEFAULT '', started INT UNSIGNED NOT NULL DEFAULT 0, ended INT UNSIGNED NOT NULL DEFAULT 0, result VARCHAR(32) NOT NULL DEFAULT '', score_a FLOAT NOT NULL DEFAULT 0, score_b FLOAT NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
@@ -267,13 +293,29 @@ public task_Feed()
 		}
 		count++;
 	}
-	// recent kills: E|ms|kind|killer userid|victim userid
+	// recent events: E|ms|kind|actor userid|target userid|v1|v2
 	for (new j = 0; j < g_evCount; j++)
 	{
 		new k = (g_evHead - g_evCount + j + EV_MAX) % EV_MAX;
-		if (now - g_evAt[k] > EV_KEEP || len > cap - 200)
+		new Float:keep = (g_evKind[k] == EVK_SWING || g_evKind[k] == EVK_STAB) ? EV_KEEP_SWING : EV_KEEP;
+		if (now - g_evAt[k] > keep || len > cap - 200)
 			continue;
-		len += formatex(g_feed[len], cap - len, "^nE|%d|%d|%d|%d", floatround(g_evAt[k] * 1000.0), g_evKind[k], g_evActor[k], g_evTarget[k]);
+		len += formatex(g_feed[len], cap - len, "^nE|%d|%d|%d|%d|%d|%d", floatround(g_evAt[k] * 1000.0), g_evKind[k], g_evActor[k], g_evTarget[k], g_evV1[k], g_evV2[k]);
+	}
+	// flashbangs: G|number|thrower userid|popped ms (0 = still flying)|ms,x,y,z;...
+	for (new g = 0; g < GN_MAX; g++)
+	{
+		if (!g_gnNo[g] || !g_gnN[g] || len > cap - 6000)
+			continue;
+		if (g_gnPop[g] > 0.0 && now - g_gnPop[g] > FEED_WINDOW + 1.0)
+			continue;
+		len += formatex(g_feed[len], cap - len, "^nG|%d|%d|%d|", g_gnNo[g], g_gnThrower[g], g_gnPop[g] > 0.0 ? floatround(g_gnPop[g] * 1000.0) : 0);
+		for (new i = 0; i < g_gnN[g]; i++)
+		{
+			if (now - g_gnS[g][i][0] > FEED_WINDOW + 0.5)
+				continue;
+			len += formatex(g_feed[len], cap - len, "%d,%d,%d,%d;", floatround(g_gnS[g][i][0] * 1000.0), floatround(g_gnS[g][i][1] * 10.0), floatround(g_gnS[g][i][2] * 10.0), floatround(g_gnS[g][i][3] * 10.0));
+		}
 	}
 	len += formatex(g_feed[len], cap - len, "')");
 	if (!count)
@@ -413,15 +455,6 @@ public OnKilled(victim, killer, gib)
 		kind = EVK_FALL;
 	new Float:now = get_gametime();
 
-	// live
-	g_evAt[g_evHead] = now;
-	g_evKind[g_evHead] = kind;
-	g_evActor[g_evHead] = kind == EVK_KILL ? get_user_userid(killer) : 0;
-	g_evTarget[g_evHead] = get_user_userid(victim);
-	g_evHead = (g_evHead + 1) % EV_MAX;
-	if (g_evCount < EV_MAX) g_evCount++;
-
-	// recording
 	if (g_phase == PH_RUNNING || g_phase == PH_FREEZE)
 	{
 		new rv = g_slotRs[victim], rk = kind == EVK_KILL ? g_slotRs[killer] : -1;
@@ -433,11 +466,176 @@ public OnKilled(victim, killer, gib)
 		}
 		if (rk >= 0)
 			g_rsKills[rk]++;
-		new ev[4];
-		ev[0] = ms; ev[1] = kind; ev[2] = rk; ev[3] = rv;
+	}
+	add_event(kind, kind == EVK_KILL ? killer : 0, victim, 0, 0);
+	return HC_CONTINUE;
+}
+
+// one event for the live feed and (during a mix round) the recording
+add_event(kind, actor, target, v1, v2)
+{
+	new Float:now = get_gametime();
+	g_evAt[g_evHead] = now;
+	g_evKind[g_evHead] = kind;
+	g_evActor[g_evHead] = actor >= 1 && actor <= MaxClients && is_user_connected(actor) ? get_user_userid(actor) : 0;
+	g_evTarget[g_evHead] = target >= 1 && target <= MaxClients && is_user_connected(target) ? get_user_userid(target) : 0;
+	g_evV1[g_evHead] = v1;
+	g_evV2[g_evHead] = v2;
+	g_evHead = (g_evHead + 1) % EV_MAX;
+	if (g_evCount < EV_MAX) g_evCount++;
+	if (g_phase == PH_RUNNING || g_phase == PH_FREEZE)
+	{
+		new ev[6];
+		ev[0] = floatround((now - g_roundStart) * 1000.0);
+		ev[1] = kind;
+		ev[2] = actor >= 1 && actor <= MaxClients ? g_slotRs[actor] : -1;
+		ev[3] = target >= 1 && target <= MaxClients ? g_slotRs[target] : -1;
+		ev[4] = v1; ev[5] = v2;
 		ArrayPushArray(g_rEvents, ev);
 	}
+}
+
+// ---------------------------------------------------------------------
+// knife: every slash and stab, and hits with their damage
+// ---------------------------------------------------------------------
+public OnKnifeSlash(ent)
+{
+	new id = get_member(ent, m_pPlayer);
+	if (id >= 1 && id <= MaxClients && is_user_alive(id))
+		add_event(EVK_SWING, id, 0, 0, 0);
+	return HAM_IGNORED;
+}
+
+public OnKnifeStab(ent)
+{
+	new id = get_member(ent, m_pPlayer);
+	if (id >= 1 && id <= MaxClients && is_user_alive(id))
+		add_event(EVK_STAB, id, 0, 0, 0);
+	return HAM_IGNORED;
+}
+
+public OnTakeDamage(victim, inflictor, attacker, Float:damage, bits)
+{
+	if (attacker < 1 || attacker > MaxClients || attacker == victim || !is_user_connected(attacker) || damage <= 0.0)
+		return HC_CONTINUE;
+	if (get_user_weapon(attacker) != CSW_KNIFE || inflictor != attacker)
+		return HC_CONTINUE;
+	add_event(EVK_HIT, attacker, victim, floatround(damage), 0);
 	return HC_CONTINUE;
+}
+
+// ---------------------------------------------------------------------
+// flashbangs: the throw, the flight, the pop, and who got blinded
+// ---------------------------------------------------------------------
+public OnThrowFlash(id, Float:start[3], Float:velocity[3], Float:time)
+{
+	new ent = GetHookChainReturn(ATYPE_INTEGER);
+	if (ent <= 0 || !is_entity(ent))
+		return HC_CONTINUE;
+	// a free slot (or the oldest one)
+	new g = -1, Float:oldest = 999999.0;
+	for (new i = 0; i < GN_MAX; i++)
+	{
+		if (!g_gnNo[i]) { g = i; break; }
+		if (g_gnThrown[i] < oldest) { oldest = g_gnThrown[i]; g = i; }
+	}
+	g_gnCounter++;
+	g_gnEnt[g] = ent;
+	g_gnNo[g] = g_gnCounter;
+	g_gnThrower[g] = get_user_userid(id);
+	g_gnRs[g] = g_slotRs[id];
+	g_gnN[g] = 0;
+	g_gnPop[g] = 0.0;
+	g_gnThrown[g] = get_gametime();
+	nade_sample(g, start);
+	add_event(EVK_THROW, id, 0, g_gnCounter, 0);
+	return HC_CONTINUE;
+}
+
+public OnFlashPop(ent)
+{
+	for (new g = 0; g < GN_MAX; g++)
+	{
+		if (g_gnNo[g] && g_gnEnt[g] == ent && g_gnPop[g] <= 0.0)
+		{
+			new Float:o[3];
+			get_entvar(ent, var_origin, o);
+			nade_sample(g, o);
+			g_gnPop[g] = get_gametime();
+			g_gnEnt[g] = 0;
+			add_event(EVK_POP, 0, 0, g_gnNo[g], 0);
+			nade_store(g);
+			break;
+		}
+	}
+	return HC_CONTINUE;
+}
+
+public OnBlind(id, inflictor, attacker, Float:fadeTime, Float:fadeHold, alpha, Float:color[3])
+{
+	if (!is_user_connected(id))
+		return HC_CONTINUE;
+	add_event(EVK_FLASHED, attacker >= 1 && attacker <= MaxClients ? attacker : 0, id, floatround((fadeHold + fadeTime) * 1000.0), alpha);
+	return HC_CONTINUE;
+}
+
+// flashbang positions about 30 times a second while they fly
+public fw_StartFrame()
+{
+	new Float:now = get_gametime();
+	if (now - g_gnLast < GN_RATE)
+		return FMRES_IGNORED;
+	g_gnLast = now;
+	new Float:o[3];
+	for (new g = 0; g < GN_MAX; g++)
+	{
+		if (!g_gnNo[g] || g_gnPop[g] > 0.0)
+			continue;
+		new ent = g_gnEnt[g];
+		if (ent <= 0 || !is_entity(ent))
+		{
+			// gone without popping (round restart): stop tracking it
+			g_gnPop[g] = now;
+			g_gnEnt[g] = 0;
+			nade_store(g);
+			continue;
+		}
+		get_entvar(ent, var_origin, o);
+		nade_sample(g, o);
+	}
+	// forget flashbangs that popped long ago
+	for (new g = 0; g < GN_MAX; g++)
+		if (g_gnNo[g] && g_gnPop[g] > 0.0 && now - g_gnPop[g] > 8.0)
+			g_gnNo[g] = 0;
+	return FMRES_IGNORED;
+}
+
+nade_sample(g, const Float:o[3])
+{
+	if (g_gnN[g] >= GN_SAMPLES)
+		return;
+	new n = g_gnN[g]++;
+	g_gnS[g][n][0] = get_gametime();
+	g_gnS[g][n][1] = o[0]; g_gnS[g][n][2] = o[1]; g_gnS[g][n][3] = o[2];
+}
+
+// a finished flashbang flight goes into the round recording
+nade_store(g)
+{
+	if (g_phase != PH_RUNNING && g_phase != PH_FREEZE)
+		return;
+	new Array:fr = ArrayCreate(REC_CELLS, g_gnN[g] + 1);
+	new Float:f[REC_CELLS];
+	for (new i = 0; i < g_gnN[g]; i++)
+	{
+		f[0] = (g_gnS[g][i][0] - g_roundStart) * 1000.0;
+		f[1] = g_gnS[g][i][1]; f[2] = g_gnS[g][i][2]; f[3] = g_gnS[g][i][3];
+		f[4] = 0.0; f[5] = 0.0; f[6] = 0.0;
+		ArrayPushArray(fr, f);
+	}
+	new rec[3];
+	rec[0] = g_gnNo[g]; rec[1] = g_gnRs[g]; rec[2] = _:fr;
+	ArrayPushArray(g_rNades, rec);
 }
 
 // ---------------------------------------------------------------------
@@ -488,6 +686,14 @@ rec_clear()
 	for (new id = 1; id <= MaxClients; id++)
 		g_slotRs[id] = -1;
 	ArrayClear(g_rEvents);
+	new rec[3];
+	for (new i = 0; i < ArraySize(g_rNades); i++)
+	{
+		ArrayGetArray(g_rNades, i, rec);
+		new Array:fr = Array:rec[2];
+		ArrayDestroy(fr);
+	}
+	ArrayClear(g_rNades);
 }
 
 // Saves the round that just ended: one row with the players and events, then the frames.
@@ -500,7 +706,7 @@ rec_save()
 	new freezeMs = g_freezeEnd > 0.0 ? floatround((g_freezeEnd - g_roundStart) * 1000.0) : 0;
 
 	// players: steam|name|side|team|survive ms|kills|deaths|alive at the end  (one per line)
-	static players[6000], events[6000], q[13000];
+	static players[6000], events[24000], q[31000];
 	new pl = 0, ename[80], tAlive = 0, tCount = 0;
 	players[0] = 0;
 	for (new rs = 0; rs < RS_MAX; rs++)
@@ -522,14 +728,14 @@ rec_save()
 		if (pl < charsmax(players) - 200)
 			pl += formatex(players[pl], charsmax(players) - pl, "%s%s|%s|%d|%d|%d|%d|%d|%d", pl ? "^n" : "", g_rsSteam[rs], ename, g_rsSide[rs], g_rsTeam[rs], surv, g_rsKills[rs], g_rsDeaths[rs], alive ? 1 : 0);
 	}
-	// events: ms|kind|killer steam|victim steam
-	new el = 0, ev[4];
+	// events: ms|kind|actor steam|target steam|v1|v2
+	new el = 0, ev[6];
 	events[0] = 0;
 	for (new i = 0; i < ArraySize(g_rEvents) && el < charsmax(events) - 120; i++)
 	{
 		ArrayGetArray(g_rEvents, i, ev);
-		el += formatex(events[el], charsmax(events) - el, "%s%d|%d|%s|%s", el ? "^n" : "", ev[0], ev[1],
-			ev[2] >= 0 ? g_rsSteam[ev[2]] : "", ev[3] >= 0 ? g_rsSteam[ev[3]] : "");
+		el += formatex(events[el], charsmax(events) - el, "%s%d|%d|%s|%s|%d|%d", el ? "^n" : "", ev[0], ev[1],
+			ev[2] >= 0 ? g_rsSteam[ev[2]] : "", ev[3] >= 0 ? g_rsSteam[ev[3]] : "", ev[4], ev[5]);
 	}
 	new result[64];
 	formatex(result, charsmax(result), "%d of %d Ts survived", tAlive, tCount);
@@ -562,5 +768,22 @@ rec_save()
 				data[0] = 0;
 			}
 		}
+	}
+	// flashbang flights: saved like a player called G<number> (the thrower is in the throw event)
+	new rec[3];
+	for (new k = 0; k < ArraySize(g_rNades); k++)
+	{
+		ArrayGetArray(g_rNades, k, rec);
+		new Array:nf = Array:rec[2];
+		new n = ArraySize(nf), dl = 0;
+		if (!n) continue;
+		data[0] = 0;
+		for (new i = 0; i < n && dl < charsmax(data) - 80; i++)
+		{
+			ArrayGetArray(nf, i, fr);
+			dl += formatex(data[dl], charsmax(data) - dl, "%d,%d,%d,%d,0,0,0;", floatround(fr[0]), floatround(fr[1] * 10.0), floatround(fr[2] * 10.0), floatround(fr[3] * 10.0));
+		}
+		formatex(fq, charsmax(fq), "REPLACE INTO kt_rec_frames (mix_key, round_no, steamid, chunk, data) VALUES (%d, %d, 'G%d', 0, '%s')", g_mixKey, g_round, rec[0], data);
+		SQL_ThreadQuery(g_tuple, "sql_Ignore", fq);
 	}
 }

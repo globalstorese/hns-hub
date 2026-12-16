@@ -54,6 +54,44 @@ function sample(f, time) {
   };
 }
 
+// event kinds (live sends numbers, replays names)
+const KIND = { 1: 'kill', 2: 'fall', 3: 'died', 4: 'slash', 5: 'stab', 6: 'hit', 7: 'flashed', 8: 'throw', 9: 'pop' };
+const LISTED = new Set(['kill', 'fall', 'died', 'hit', 'flashed']);   // shown in the feed and "What happened"
+// one line of text for an event; nm(key) gives a player's name in HTML
+function eventText(e, nm) {
+  switch (e.kind) {
+    case 'kill': return `${nm(e.actor)} <span>stabbed</span> ${nm(e.target)}`;
+    case 'hit': return `${nm(e.actor)} <span>hit</span> ${nm(e.target)} <span class="mx-n">${e.v1}</span>`;
+    case 'flashed': return e.actor && e.actor !== e.target
+      ? `${nm(e.actor)} <span>flashed</span> ${nm(e.target)} <span class="mx-n">${(e.v1 / 1000).toFixed(1)}s</span>`
+      : `${nm(e.target)} <span>got flashed</span> <span class="mx-n">${(e.v1 / 1000).toFixed(1)}s</span>`;
+    case 'fall': return `${nm(e.target)} <span>fell</span>`;
+    default: return `${nm(e.target)} <span>died</span>`;
+  }
+}
+// how white a player's screen is at a moment (0..1) from the flashes that hit them
+function flashAt(events, key, time) {
+  let w = 0;
+  for (const e of events) {
+    if (e.kind !== 'flashed' || e.target !== key || time < e.t) continue;
+    const dur = e.v1 / 1000, el = time - e.t;
+    if (el > dur) continue;
+    const hold = dur * 0.55;
+    const k = el < hold ? 1 : 1 - (el - hold) / (dur - hold);
+    w = Math.max(w, k * Math.min(1, (e.v2 || 255) / 255));
+  }
+  return Math.min(0.97, w);
+}
+function glowTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.25, 'rgba(255,250,220,0.9)'); r.addColorStop(1, 'rgba(255,240,200,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 128, 128);
+  const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace;
+  return tx;
+}
+
 function nameTag(text, side) {
   const c = document.createElement('canvas');
   c.width = 512; c.height = 96;
@@ -78,15 +116,40 @@ function makeWorld() {
   scene.background = new THREE.Color(0x1d2c42);
   scene.fog = new THREE.Fog(0x5f7fa6, 4000, 14000);
   const players = new Map();     // key -> { key, name, side, ghost, tag, frames, cur }
+  const nades = new Map();       // number -> { mesh, trail, frames, popT }
   let mapName = null;
+  // knife swing effects: a pool of arcs in front of the player
+  const arcGeo = new THREE.RingGeometry(18, 34, 24, 1, -1.0, 2.0);
+  const arcs = [];
+  const arcFor = (i) => {
+    while (arcs.length <= i) {
+      const m = new THREE.Mesh(arcGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+      m.rotation.x = -Math.PI / 2 + 0.8;        // tilted, like a swipe across the body
+      const g = new THREE.Group(); g.add(m); g.visible = false; g.renderOrder = 6; scene.add(g);
+      arcs.push(g);
+    }
+    return arcs[i];
+  };
+  const glow = glowTexture();
+  const pops = [];
+  const popFor = (i) => {
+    while (pops.length <= i) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      sp.visible = false; sp.renderOrder = 7; scene.add(sp); pops.push(sp);
+    }
+    return pops[i];
+  };
   return {
-    scene, players,
+    scene, players, nades,
     get map() { return mapName; },
     async setMap(name, renderer) {
       if (mapName === name) return;
       await ensureMap(name);
       for (const ch of [...scene.children]) scene.remove(ch);
       for (const p of players.values()) { scene.add(p.ghost.group); scene.add(p.tag); }
+      for (const n of nades.values()) { scene.add(n.mesh); scene.add(n.trail); }
+      for (const a of arcs) scene.add(a);
+      for (const s of pops) scene.add(s);
       buildMap(scene, renderer, name);
       mapName = name;
     },
@@ -104,6 +167,75 @@ function makeWorld() {
         p.tag = nameTag(name, side); scene.add(p.tag); p.name = name;
       }
       return p;
+    },
+    nade(no) {
+      let n = nades.get(no);
+      if (!n) {
+        const mesh = new THREE.Mesh(new THREE.SphereGeometry(4.5, 12, 10), new THREE.MeshBasicMaterial({ color: 0xf2f8ff }));
+        const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.55 }));
+        halo.scale.setScalar(30); mesh.add(halo);
+        const trail = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xe0f0ff, transparent: true, opacity: 0.85 }));
+        scene.add(mesh); scene.add(trail);
+        n = { no, mesh, trail, frames: [], popT: null };
+        nades.set(no, n);
+      }
+      return n;
+    },
+    dropNade(no) {
+      const n = nades.get(no);
+      if (!n) return;
+      scene.remove(n.mesh); scene.remove(n.trail); n.mesh.geometry.dispose(); n.trail.geometry.dispose();
+      nades.delete(no);
+    },
+    // flashbangs in the air, their pop, and knife swings at this moment
+    effects(time, events) {
+      let pi = 0, ai = 0;
+      for (const n of nades.values()) {
+        const f = n.frames;
+        const t0 = f.length ? f[0].t : Infinity, t1 = n.popT != null ? n.popT : (f.length ? f[f.length - 1].t : -Infinity);
+        const flying = time != null && time >= t0 && time <= t1 && f.length;
+        n.mesh.visible = n.trail.visible = !!flying;
+        if (flying) {
+          let i = 0;
+          while (i < f.length - 2 && f[i + 1].t <= time) i++;
+          const a = f[i], b = f[Math.min(f.length - 1, i + 1)];
+          const k = b.t > a.t ? Math.min(1, Math.max(0, (time - a.t) / (b.t - a.t))) : 0;
+          const p = toThree(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k);
+          n.mesh.position.copy(p);
+          const pts = f.filter((q) => q.t <= time && q.t > time - 0.7).map((q) => toThree(q.x, q.y, q.z));
+          pts.push(p);
+          n.trail.geometry.setFromPoints(pts);
+        }
+        // the pop: a white burst that grows and fades
+        if (time != null && n.popT != null && time >= n.popT && time < n.popT + 0.7 && f.length) {
+          const el = time - n.popT, last = f[f.length - 1];
+          const sp = popFor(pi++);
+          sp.position.copy(toThree(last.x, last.y, last.z));
+          sp.scale.setScalar(120 + 520 * Math.min(1, el / 0.12));
+          sp.material.opacity = el < 0.12 ? 1 : Math.max(0, 1 - (el - 0.12) / 0.58);
+          sp.visible = true;
+        }
+      }
+      for (let i = pi; i < pops.length; i++) pops[i].visible = false;
+      // knife: a quick white arc for a slash, a bigger red one for a stab
+      if (time != null && events) {
+        for (const e of events) {
+          if ((e.kind !== 'slash' && e.kind !== 'stab') || time < e.t || time > e.t + (e.kind === 'stab' ? 0.35 : 0.25)) continue;
+          const p = players.get(e.actor);
+          if (!p || !p.cur) continue;
+          const g = arcFor(ai++);
+          const el = (time - e.t) / (e.kind === 'stab' ? 0.35 : 0.25);
+          g.position.copy(p.origin).add(new THREE.Vector3(0, p.duck ? 8 : 16, 0));
+          // a slash sweeps across in front; a stab is a short red thrust straight ahead
+          g.rotation.y = THREE.MathUtils.degToRad(p.cur.yaw) + (e.kind === 'slash' ? (el - 0.5) * 1.2 : 0);
+          const m = g.children[0];
+          m.material.color.set(e.kind === 'stab' ? 0xff5050 : 0xffffff);
+          m.material.opacity = (e.kind === 'stab' ? 1 : 0.9) * (1 - el * el);
+          if (e.kind === 'stab') { g.scale.set(0.9 + el * 0.9, 1, 0.45); } else g.scale.setScalar(1 + el * 0.25);
+          g.visible = true;
+        }
+      }
+      for (let i = ai; i < arcs.length; i++) arcs[i].visible = false;
     },
     drop(key) {
       const p = players.get(key);
@@ -140,6 +272,7 @@ function makeView(root, world, opts) {
       <div class="lv-who"><b class="mx-name"></b><span class="mx-where"></span></div>
       <div class="rv-speed"><b class="rv-u">0</b> u/s</div>
       <div class="mx-dead" hidden>Dead</div>
+      <div class="mx-flash"></div>
       <div class="lv-empty" hidden></div>
     </div>
     <div class="rv-bar mx-bar">
@@ -224,6 +357,7 @@ function makeView(root, world, opts) {
       }
       renderer.render(world.scene, camera);
     },
+    flash(w) { const el = $('.mx-flash'); const v = w > 0.01 ? w.toFixed(3) : '0'; if (el.style.opacity !== v) el.style.opacity = v; },
     empty(text) { const el = $('.lv-empty'); el.innerHTML = text ? `<div><b>${esc(text)}</b></div>` : ''; el.hidden = !text; },
     destroy() { ro.disconnect(); renderer.dispose(); }
   };
@@ -254,6 +388,7 @@ export async function mountMixLive(root, opts) {
   closestBtn.classList.toggle('on', closest);
   let watchT = null, watchCT = null, state = { online: false }, renderT = null, newest = 0, lastServer = 0;
   let lags = [], lag = null, timer = 0, raf = 0, dead = false, last = performance.now(), walk = 0, listsKey = '', closestAt = 0, killsHtml = '';
+  let events = [];
   const uidKey = (uid) => 'u' + uid;
 
   closestBtn.addEventListener('click', () => {
@@ -299,6 +434,16 @@ export async function mountMixLive(root, opts) {
       while (p.frames.length > 2 && p.frames[0].t < newest - KEEP) p.frames.shift();
     }
     for (const k of [...world.players.keys()]) if (!seen.has(k)) world.drop(k);
+    events = (feed.events || []).map((e) => ({ t: e.ms / 1000, kind: KIND[e.kind] || 'died', actor: e.killer ? uidKey(e.killer) : null, target: e.victim ? uidKey(e.victim) : null, v1: e.v1, v2: e.v2 }));
+    const inFeed = new Set();
+    for (const g of feed.nades || []) {
+      inFeed.add(g.no);
+      const n = world.nade(g.no);
+      const lastT = n.frames.length ? n.frames[n.frames.length - 1].t : -1;
+      for (const v of g.s) { const t = v[0] / 1000; if (t > lastT + 0.001) n.frames.push({ t, x: v[1] / 10, y: v[2] / 10, z: v[3] / 10 }); }
+      n.popT = g.popMs ? g.popMs / 1000 : null;
+    }
+    for (const no of [...world.nades.keys()]) if (!inFeed.has(no)) world.dropNade(no);
     if (newest > 0) {
       lags.push(performance.now() / 1000 - newest);
       if (lags.length > 20) lags.shift();
@@ -330,6 +475,7 @@ export async function mountMixLive(root, opts) {
     }
     walk = (walk + dt * 1.6) % 1;
     world.pose(renderT, dt, walk);
+    world.effects(renderT, events);
 
     // who each window follows: a T you picked (or the first one alive), and a CT you picked or the closest one
     const ts = [...world.players.values()].filter((p) => p.side === 1);
@@ -350,6 +496,8 @@ export async function mountMixLive(root, opts) {
     const dist = tp && tp.cur && cp && cp.cur ? Math.round(tp.origin.distanceTo(cp.origin)) : null;
     tView.render(watchT, dt, tp && tp.cur ? 'Terrorist' : '');
     ctView.render(watchCT, dt, cp && cp.cur ? (closest ? 'Closest CT' : 'Counter-Terrorist') + (dist != null ? ` · ${dist} units away` : '') : '');
+    tView.flash(renderT == null ? 0 : flashAt(events, watchT, renderT));
+    ctView.flash(renderT == null ? 0 : flashAt(events, watchCT, renderT));
 
     // round info and kills, on the same clock
     const st = state;
@@ -362,13 +510,10 @@ export async function mountMixLive(root, opts) {
     }
     $('.mx-clock').textContent = cl;
     $('.mx-score').textContent = st.mix ? `A ${st.scoreA} – ${st.scoreB} B` : '';
-    const names = new Map((st.players || []).map((p) => [p.uid, p]));
-    const kills = (st.events || []).filter((e) => renderT != null && e.ms / 1000 <= renderT && e.ms / 1000 > renderT - 7).slice(-5);
-    const kh = kills.map((e) => {
-      const k = names.get(e.killer), v = names.get(e.victim);
-      const nm = (p) => p ? `<b class="s${p.side}">${esc(p.name)}</b>` : '<b>?</b>';
-      return `<div class="mx-kill">${e.kind === 1 ? `${nm(k)} <span>stabbed</span> ${nm(v)}` : `${nm(v)} <span>${e.kind === 2 ? 'fell' : 'died'}</span>`}</div>`;
-    }).join('');
+    const names = new Map((st.players || []).map((p) => [uidKey(p.uid), p]));
+    const nm = (key) => { const p = names.get(key); return p ? `<b class="s${p.side}">${esc(p.name)}</b>` : '<b>?</b>'; };
+    const shown = events.filter((e) => LISTED.has(e.kind) && renderT != null && e.t <= renderT && e.t > renderT - 7).slice(-5);
+    const kh = shown.map((e) => `<div class="mx-kill k-${e.kind}">${eventText(e, nm)}</div>`).join('');
     if (kh !== killsHtml) { killsHtml = kh; $('.mx-kills').innerHTML = kh; }
 
     let msg = '';
@@ -430,15 +575,23 @@ export async function mountMixReplay(root, rep, opts = {}) {
   await world.setMap(rep.map, tView.renderer);
 
   const byId = new Map(rep.players.map((p) => [p.id, p]));
+  const events = rep.events.map((e) => ({ t: e.ms / 1000, ms: e.ms, kind: e.kind, actor: e.killer, target: e.victim, v1: e.v1 || 0, v2: e.v2 || 0 }));
   let end = rep.lengthMs / 1000;
   for (const p of rep.players) {
     const w = world.player(p.id, p.name, p.side);
     w.frames = String(rep.frames[p.id] || '').split(';').filter(Boolean).map((x) => x.split(',').map(Number)).filter((v) => v.length === 7).map((v) => toFrame(v, 0));
     w.info = p;
-    const death = rep.events.find((e) => e.victim === p.id);
-    w.diedAt = death ? death.ms / 1000 : null;          // gone once they die
+    const death = events.find((e) => e.target === p.id && (e.kind === 'kill' || e.kind === 'fall' || e.kind === 'died'));
+    w.diedAt = death ? death.t : null;                  // gone once they die
     if (w.frames.length) end = Math.max(end, w.frames[w.frames.length - 1].t);
   }
+  for (const g of rep.nades || []) {
+    const n = world.nade(g.no);
+    n.frames = String(g.frames || '').split(';').filter(Boolean).map((x) => x.split(',').map(Number)).filter((v) => v.length >= 4).map((v) => ({ t: v[0] / 1000, x: v[1] / 10, y: v[2] / 10, z: v[3] / 10 }));
+    const pop = events.find((e) => e.kind === 'pop' && e.v1 === g.no);
+    n.popT = pop ? pop.t : (n.frames.length ? n.frames[n.frames.length - 1].t : null);
+  }
+  const listed = events.filter((e) => LISTED.has(e.kind));
   const freeze = rep.freezeMs / 1000;
   const tPlayers = rep.players.filter((p) => p.side === 1).sort((a, b) => b.surviveMs - a.surviveMs);
   const ctPlayers = rep.players.filter((p) => p.side === 2).sort((a, b) => b.kills - a.kills);
@@ -458,11 +611,11 @@ export async function mountMixReplay(root, rep, opts = {}) {
   $('.mx-rep-ts').innerHTML = tPlayers.map(row).join('') || '<div class="muted small">No Terrorists.</div>';
   $('.mx-rep-cts').innerHTML = ctPlayers.map(row).join('') || '<div class="muted small">No Counter-Terrorists.</div>';
   const nm = (id) => { const p = byId.get(id); return p ? `<b class="s${p.side}">${esc(p.name)}</b>` : '<b>?</b>'; };
-  $('.mx-rep-events').innerHTML = rep.events.length ? rep.events.map((e, i) => `<button type="button" class="mx-ev" data-ev="${i}">
-      <span class="mx-ev-t">${clock(Math.max(0, e.ms / 1000 - freeze))}</span>
-      <span>${e.kind === 'kill' ? `${nm(e.killer)} stabbed ${nm(e.victim)}` : `${nm(e.victim)} ${e.kind === 'fall' ? 'fell' : 'died'}`}</span></button>`).join('')
-    : '<div class="muted small">Nobody died this round.</div>';
-  $('.mx-marks').innerHTML = rep.events.map((e) => `<i style="left:${Math.min(100, (e.ms / 1000 / end) * 100)}%"></i>`).join('');
+  $('.mx-rep-events').innerHTML = listed.length ? listed.map((e, i) => `<button type="button" class="mx-ev k-${e.kind}" data-ev="${i}">
+      <span class="mx-ev-t">${clock(Math.max(0, e.t - freeze))}</span>
+      <span>${eventText(e, nm)}</span></button>`).join('')
+    : '<div class="muted small">Nothing happened this round.</div>';
+  $('.mx-marks').innerHTML = listed.map((e) => `<i class="k-${e.kind}" style="left:${Math.min(100, (e.t / end) * 100)}%"></i>`).join('');
 
   const fill = () => {
     tView.select.innerHTML = tPlayers.map((p) => `<option value="${esc(p.id)}"${p.id === watchT ? ' selected' : ''}>${esc(p.name)}</option>`).join('') || '<option value="">No Terrorists</option>';
@@ -482,9 +635,9 @@ export async function mountMixReplay(root, rep, opts = {}) {
     fill();
   }));
   root.querySelectorAll('.mx-ev').forEach((b) => b.addEventListener('click', () => {
-    const e = rep.events[Number(b.dataset.ev)];
-    t = Math.max(0, e.ms / 1000 - 3);                 // a few seconds before it happens
-    const v = byId.get(e.victim), k = byId.get(e.killer);
+    const e = listed[Number(b.dataset.ev)];
+    t = Math.max(0, e.t - 3);                          // a few seconds before it happens
+    const v = byId.get(e.target), k = byId.get(e.actor);
     if (v && v.side === 1) watchT = v.id;
     if (k && k.side === 2) { watchCT = k.id; setClosest(false); }
     fill();
@@ -513,6 +666,7 @@ export async function mountMixReplay(root, rep, opts = {}) {
     walk = (walk + dt * speed * 1.6) % 1;
     for (const p of world.players.values()) p.alive = p.diedAt == null || t < p.diedAt;
     world.pose(t, dt * speed, walk);
+    world.effects(t, events);
 
     const tp = watchT && world.players.get(watchT);
     if (closest && tp && tp.cur && now - closestAt > 300) {
@@ -528,10 +682,11 @@ export async function mountMixReplay(root, rep, opts = {}) {
     const tAlive = tp ? Math.max(0, Math.min(t, tp.diedAt == null ? t : tp.diedAt) - freeze) : 0;
     tView.render(watchT, dt, tp && tp.cur ? `Terrorist · alive ${secs(tAlive * 1000)}` : '');
     ctView.render(watchCT, dt, cp && cp.cur ? (closest ? 'Closest CT' : 'Counter-Terrorist') + (dist != null ? ` · ${dist} units away` : '') : '');
+    tView.flash(flashAt(events, watchT, t));
+    ctView.flash(flashAt(events, watchCT, t));
 
-    // stabs pop up when the replay reaches them
-    const kh = rep.events.filter((e) => e.ms / 1000 <= t && e.ms / 1000 > t - 6).slice(-4).map((e) =>
-      `<div class="mx-kill">${e.kind === 'kill' ? `${nm(e.killer)} <span>stabbed</span> ${nm(e.victim)}` : `${nm(e.victim)} <span>${e.kind === 'fall' ? 'fell' : 'died'}</span>`}</div>`).join('');
+    // stabs, hits and flashes pop up when the replay reaches them
+    const kh = listed.filter((e) => e.t <= t && e.t > t - 6).slice(-4).map((e) => `<div class="mx-kill k-${e.kind}">${eventText(e, nm)}</div>`).join('');
     if (kh !== killsHtml) { killsHtml = kh; $('.mx-rep-kills').innerHTML = kh; }
     $('.mx-time').textContent = t < freeze ? `Freeze ${clock(freeze - t)}` : `${clock(t - freeze)} / ${clock(end - freeze)}`;
     const seek = $('.rv-seek');

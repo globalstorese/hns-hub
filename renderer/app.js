@@ -42,6 +42,12 @@ const AVATAR_COLORS = ['#2ae4f8', '#f8308a', '#9b7bff', '#5fe3c4', '#ffd166'];
 // Steam picture when we have one, otherwise a coloured letter tile.
 // The letter sits underneath, so a picture that fails to load just disappears.
 const PIC_OK = /^https:\/\/(([a-z0-9-]+\.)*steamstatic\.com|steamcdn-a\.akamaihd\.net)\/[\w./-]+\.(jpg|jpeg|png)$/i;
+// A Steam picture that can't load (some networks block Steam) leaves the letter badge underneath.
+document.addEventListener('error', (e) => {
+  const t = e.target;
+  if (t && t.tagName === 'IMG' && t.closest && t.closest('.avatar')) t.remove();
+}, true);
+
 function avatar(name, size, url) {
   const letters = Array.from(String(name)).filter((c) => /\p{L}|\p{N}/u.test(c));
   const initial = (letters[0] || '?').toUpperCase();
@@ -1389,6 +1395,9 @@ async function screenMixLive() {
 
 // Live Gameplay: everyone on the Trick Jump server in 3D, about a second behind the game.
 async function screenTjLive(watch) {
+  // the live view gets the whole width: the friends list folds into its rail while you're here
+  document.body.classList.add('lv-wide');
+  if (window.friendsMakeRoom) window.friendsMakeRoom(true);
   let comparing = false;
   try { comparing = localStorage.getItem('kt_live_compare') === '1'; } catch { /* default off */ }
   view.innerHTML = `
@@ -1562,8 +1571,7 @@ async function setupCompare(startOn) {
   function setMode(on) {
     wrap.classList.toggle('on', on);
     pane.hidden = !on;
-    document.body.classList.toggle('lv-wide', on);
-    if (window.friendsMakeRoom) window.friendsMakeRoom(on);
+
     document.querySelectorAll('[data-lv-mode]').forEach((b) => b.classList.toggle('on', (b.dataset.lvMode === 'compare') === on));
     try { localStorage.setItem('kt_live_compare', on ? '1' : '0'); } catch { /* fine */ }
     if (on) { if (loaded && tricks.length) fillTricks((JSON.parse(localStorage.getItem('kt_live_compare_pick') || '{}') || {}).trick); else loadTricks(); } else { stopCompare(); trickSel.value = ''; document.getElementById('lv-rep-info').innerHTML = ''; document.getElementById('lv-rep-view').innerHTML = '<div class="empty">Pick a map and a trick to play its #1 run next to the live game.</div>'; }
