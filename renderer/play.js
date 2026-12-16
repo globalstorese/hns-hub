@@ -40,6 +40,7 @@ const TEAM_NAME = { 1: 'Team A', 2: 'Team B' };
 const ICON_STEAM = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><circle cx="15.5" cy="9" r="2.6"/><path d="M3.2 14.6l5.4 2.2M8.6 16.8a2.6 2.6 0 1 0 1.4-3.4M13.4 10.6l-3.2 3"/></svg>';
 const ICON_CROWN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z"/></svg>';
 const ICON_PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l12 8-12 8z"/></svg>';
+const ICON_PHONE = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg>';
 const ICON_X = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 
 const serverNow = () => Date.now() / 1000 + play.offset;
@@ -59,6 +60,7 @@ function showGate(message) {
       <h1 id="gate-title">Welcome to KAYTOS</h1>
       <p class="sub">Sign in with your Steam account so everyone knows who is who: in the queue, when captains pick, and in the stats.</p>
       <button class="btn primary steam-btn" type="button" id="gate-login">${ICON_STEAM}Sign in through Steam</button>
+      ${hns.account.phoneStart ? `<button class="btn ghost phone-btn" type="button" id="gate-phone">${ICON_PHONE}Sign in with your phone</button>` : ''}
       <p class="gate-note">You sign in on Steam's own login page. KAYTOS never sees your password, only your public Steam ID, name and picture.</p>
       <p class="gate-error" id="gate-error" role="alert">${message ? esc(message) : ''}</p>
     </div>`;
@@ -77,7 +79,72 @@ function showGate(message) {
       showGate(cleanError(err));
     }
   });
+  const phone = document.getElementById('gate-phone');
+  if (phone) phone.addEventListener('click', () => showPhoneGate());
   btn.focus();
+}
+
+// Sign in with your phone: a QR code and a short code; the phone signs in to Steam
+// and confirms, and this computer is signed in. For computers that block Steam.
+let phoneTimer = 0;
+function loadQr() {
+  if (window.qrcode) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'qr.js'; s.onload = resolve; s.onerror = () => reject(new Error('Could not load the QR code.'));
+    document.head.appendChild(s);
+  });
+}
+function qrSvg(text) {
+  const q = window.qrcode(0, 'M');
+  q.addData(text); q.make();
+  const n = q.getModuleCount(), pad = 3;
+  let path = '';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) path += `M${c + pad} ${r + pad}h1v1h-1z`;
+  return `<svg class="qr" shape-rendering="crispEdges" viewBox="0 0 ${n + pad * 2} ${n + pad * 2}" role="img" aria-label="QR code to sign in"><rect width="100%" height="100%" fill="#fff"/><path d="${path}" fill="#05121a" stroke="none"/></svg>`;
+}
+async function showPhoneGate() {
+  clearTimeout(phoneTimer);
+  gate.querySelector('.gate-box').innerHTML = `<h1 id="gate-title">Sign in with your phone</h1><div class="loading">Making a code…</div>`;
+  let pair;
+  try {
+    [pair] = await Promise.all([hns.account.phoneStart(), loadQr()]);
+  } catch (err) {
+    showGate(cleanError(err));
+    return;
+  }
+  const shown = pair.code.slice(0, 4) + '-' + pair.code.slice(4);
+  const until = Date.now() + pair.expires * 1000;
+  const enter = String(pair.enterUrl || '').replace(/^https?:\/\//, '');
+  gate.querySelector('.gate-box').innerHTML = `
+    <h1 id="gate-title">Sign in with your phone</h1>
+    <p class="sub">Scan this with your phone's camera and sign in to Steam there. This computer signs in by itself.</p>
+    <div class="qr-wrap">${qrSvg(pair.url)}</div>
+    <p class="sub phone-alt">No camera? Open <b>${esc(enter)}</b> on your phone and type</p>
+    <div class="pair-code">${esc(shown)}</div>
+    <p class="gate-note" id="phone-status">Waiting for your phone…</p>
+    <button class="linkbtn" type="button" id="phone-back">Back</button>`;
+  document.getElementById('phone-back').addEventListener('click', () => { clearTimeout(phoneTimer); showGate(); });
+  const tick = async () => {
+    if (gate.hidden || !document.getElementById('phone-status')) return;
+    if (Date.now() > until) { showGate('The code expired. Try again.'); return; }
+    try {
+      const acc = await hns.account.phonePoll(pair.code, pair.secret);
+      if (acc) {
+        play.account = acc;
+        hideGate();
+        renderAccountCard();
+        startQueuePoll();
+        toast('Signed in as ' + acc.name + '.', 'ok');
+        if ((location.hash || '') === '#/play') route(); else location.hash = '#/play';
+        return;
+      }
+    } catch (err) {
+      if (err.status === 410) { showGate('The code expired. Try again.'); return; }
+    }
+    phoneTimer = setTimeout(tick, 2000);
+  };
+  phoneTimer = setTimeout(tick, 2000);
 }
 
 function hideGate() {

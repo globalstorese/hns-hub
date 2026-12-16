@@ -64,6 +64,10 @@ async function route(request, env, db) {
   if (method === 'GET' && a === 'auth' && b === 'steam' && c === 'start') return player.steamStart(request);
   if (method === 'GET' && a === 'auth' && b === 'steam' && c === 'return') return player.steamReturn(db, env, request);
   if (method === 'GET' && a === 'auth' && b === 'steam' && c === 'done') return player.steamDone();
+  // Sign in with your phone (for computers that can't open Steam)
+  if (method === 'POST' && a === 'auth' && b === 'pair' && !c) return player.pairStart(db, request);
+  if (method === 'POST' && a === 'auth' && b === 'pair' && c === 'poll') return player.pairPoll(db, env, await readBody(request));
+  if (method === 'POST' && a === 'auth' && b === 'pair' && c === 'confirm') return player.pairConfirm(db, env, request);
 
   // Signed-in players: queue and queue mixes
   if (a === 'me' || a === 'queue' || a === 'qmatch') {

@@ -135,6 +135,15 @@
         return new Promise(() => {});   // the page is leaving for Steam
       },
       logout: async () => { dropToken(); return true; },
+      // sign in with your phone: for computers that can't open Steam
+      phoneStart: () => request('POST', '/auth/pair'),
+      phonePoll: async (code, secret) => {
+        const r = await request('POST', '/auth/pair/poll', { code, secret });
+        if (r.status !== 'done') return null;
+        try { localStorage.setItem(TOKEN_KEY, r.token); } catch { /* private mode */ }
+        const me = await playerCall('GET', '/me');
+        return me.account;
+      },
       call: playerCall
     },
     attention: async (title, text) => {
