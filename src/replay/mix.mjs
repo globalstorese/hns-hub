@@ -80,7 +80,7 @@ function flashAt(events, key, time) {
     const hold = dur * 0.55;
     const k = el < hold ? 1 : 1 - (el - hold) / (dur - hold);
     const a = Math.min(1, (e.v2 || 255) / 255);
-    if (k * a > w) { w = k * a; pct = Math.round(a * 100); }
+    if (k * a > w) { w = k * a; pct = Math.round(w * 100); }     // how blind right now: 100% at the pop, going down as it wears off
   }
   return { w: Math.min(1, w), pct };
 }
