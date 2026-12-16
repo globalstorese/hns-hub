@@ -174,13 +174,13 @@ let liveMemo = { at: 0, body: '' };
 const LIVE_KEY = 'https://kaytos.internal/api/tj/live';
 async function liveCached(env) {
   const fresh = (body) => new Response(body, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
-  if (Date.now() - liveMemo.at < 900) return fresh(liveMemo.body);
+  if (Date.now() - liveMemo.at < 450) return fresh(liveMemo.body);
   const cache = typeof caches !== 'undefined' ? caches.default : null;
   if (cache) {
     const hit = await cache.match(LIVE_KEY).catch(() => null);
     if (hit) {
       const at = Number(hit.headers.get('x-at')) || 0;
-      if (Date.now() - at < 900) { liveMemo = { at, body: await hit.text() }; return fresh(liveMemo.body); }
+      if (Date.now() - at < 450) { liveMemo = { at, body: await hit.text() }; return fresh(liveMemo.body); }
     }
   }
   let db;

@@ -41,7 +41,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.13"
+#define VERSION "5.14"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -114,8 +114,9 @@
 #define STAT_MAX      3000          // per-frame run stats kept per player (~30 s)
 #define REP_CHUNK     3200          // characters of replay frames per database row (for the web viewer)
 #define FEED_EVERY    0.5           // live gameplay on the website: one database write this often
-#define FEED_RATE     0.1           // a position 10 times a second
-#define FEED_MAX      10            // positions kept per player between writes
+#define FEED_RATE     0.05          // a position 20 times a second
+#define FEED_MAX      48            // positions kept per player (2.4 s)
+#define FEED_WINDOW   2.2           // every write carries this many seconds, so a missed write loses nothing
 #define FEED_DONE     12.0          // seconds a finished trick stays on the live page
 #define ST_DUCK       1
 #define ST_GROUND     2
@@ -176,10 +177,10 @@ new Float:g_stT[33][STAT_MAX], Float:g_stV[33][STAT_MAX], g_stK[33][STAT_MAX];
 new g_stHead[33], g_stCount[33], Float:g_stLast[33], Float:g_stYaw[33];
 new g_recHead[33], g_recCount[33];
 // live gameplay for the website
-new Float:g_lvS[33][FEED_MAX][REC_CELLS], g_lvN[33], Float:g_lvLast[33];
+new Float:g_lvS[33][FEED_MAX][REC_CELLS], g_lvN[33], g_lvHead[33], Float:g_lvLast[33];
 new g_lvTrick[33] = { -1, ... }, g_lvMs[33], Float:g_lvAt[33];
 new bool:g_feedEmpty, Float:g_feedBeat;
-new g_feed[20000];
+new g_feed[60000];
 new Float:g_recLast[33];
 // a #1 run waiting for its last frames before it is saved
 new g_saveTrick[33] = { -1, ... };
@@ -3358,7 +3359,7 @@ public task_MenuHint(tid)
 
 public client_disconnected(id)
 {
-	g_lvN[id] = 0; g_lvTrick[id] = -1;
+	g_lvN[id] = 0; g_lvHead[id] = 0; g_lvLast[id] = 0.0; g_lvTrick[id] = -1;
 	remove_task(id + TASK_DROPS);
 	g_specList[id] = false;
 	g_tjAdmin[id] = false;
@@ -5358,17 +5359,19 @@ record_frame(id)
 live_frame(id)
 {
 	new Float:now = get_gametime();
-	if (now - g_lvLast[id] < FEED_RATE - 0.005 || g_lvN[id] >= FEED_MAX)
+	if (now - g_lvLast[id] < FEED_RATE - 0.004)
 		return;
 	g_lvLast[id] = now;
-	new Float:o[3], Float:a[3], flags = pev(id, pev_flags), n = g_lvN[id];
+	new Float:o[3], Float:a[3], flags = pev(id, pev_flags), n = g_lvHead[id];
 	pev(id, pev_origin, o);
 	pev(id, pev_v_angle, a);
 	g_lvS[id][n][0] = now;
 	g_lvS[id][n][1] = o[0]; g_lvS[id][n][2] = o[1]; g_lvS[id][n][3] = o[2];
 	g_lvS[id][n][4] = a[0]; g_lvS[id][n][5] = a[1];
 	g_lvS[id][n][6] = float(((flags & FL_DUCKING) ? ST_DUCK : 0) | ((flags & FL_ONGROUND) ? ST_GROUND : 0));
-	g_lvN[id] = n + 1;
+	g_lvHead[id] = (n + 1) % FEED_MAX;
+	if (g_lvN[id] < FEED_MAX)
+		g_lvN[id]++;
 }
 
 // names and labels go between | ; , in the feed: swap those out, then escape for SQL
@@ -5394,7 +5397,9 @@ public task_Feed()
 	{
 		if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id) || g_isReplayBot[id] || g_lvN[id] <= 0)
 			continue;
-		if (len > max - 1400)
+		if (now - g_lvLast[id] > 1.0)          // dead or spectating: nothing new to show
+			continue;
+		if (len > max - 2600)
 			break;
 		get_user_name(id, name, charsmax(name));
 		feed_text(name, ename, charsmax(ename));
@@ -5411,12 +5416,16 @@ public task_Feed()
 		}
 		len += formatex(g_feed[len], max - len, "^nP|%d|%s|%s|%s|%s|%d|%s|%d|%d|",
 			get_user_userid(id), g_steam[id], ename, ezone, espot, tdb, etrick, tms, tago);
-		for (new k = 0; k < g_lvN[id]; k++)
+		for (new j = 0; j < g_lvN[id]; j++)
+		{
+			new k = (g_lvHead[id] - g_lvN[id] + j + FEED_MAX) % FEED_MAX;
+			if (now - g_lvS[id][k][0] > FEED_WINDOW)
+				continue;
 			len += formatex(g_feed[len], max - len, "%d,%d,%d,%d,%d,%d,%d;",
 				floatround(g_lvS[id][k][0] * 1000.0), floatround(g_lvS[id][k][1] * 10.0), floatround(g_lvS[id][k][2] * 10.0),
 				floatround(g_lvS[id][k][3] * 10.0), floatround(g_lvS[id][k][4] * 10.0), floatround(g_lvS[id][k][5] * 10.0),
 				floatround(g_lvS[id][k][6]));
-		g_lvN[id] = 0;
+		}
 		count++;
 	}
 	len += formatex(g_feed[len], max - len, "')");

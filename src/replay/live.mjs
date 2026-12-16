@@ -4,8 +4,8 @@
 import * as THREE from 'three';
 import { ST_DUCK, ST_GROUND, toThree, ensureData, lerpAngle, buildMap, buildGhost, dir } from './common.mjs';
 
-const POLL_MS = 1000;
-const BEHIND = 1.1;         // seconds behind the newest position we have
+const POLL_MS = 500;
+const MARGIN = 1.0;         // buffer on top of the freshest delivery: covers the gap between two asks (0.5 s) plus the request itself
 const KEEP = 8;             // seconds of positions kept per player
 const GONE = 4;             // seconds without new positions = left or died
 const LIVE_MAP = 'kaytos_tj';
@@ -87,6 +87,8 @@ export async function mountLive(root, opts) {
   let camMode = 'chase', renderT = null, newest = 0, lastServer = 0, state = { online: false, map: null, server: null };
   let free = { yaw: 0.6, pitch: 0.4, dist: 280 }, dragging = null, raf = 0, timer = 0, dead = false, walk = 0;
   let last = performance.now(), listDirty = true, listAt = 0;
+  // server clock: local time minus the smallest delay seen recently (the freshest arrivals)
+  let lags = [], lag = null;
 
   function dropPlayer(uid) {
     const p = players.get(uid);
@@ -101,13 +103,13 @@ export async function mountLive(root, opts) {
     state = feed;
     if (!feed.online || feed.map !== LIVE_MAP) {
       for (const uid of [...players.keys()]) dropPlayer(uid);
-      renderT = null; newest = 0;
+      renderT = null; newest = 0; lags = []; lag = null;
       listDirty = true;
       return;
     }
     // a map change or restart starts the game clock over
     const serverT = feed.serverMs / 1000;
-    if (serverT + 2 < lastServer) { for (const uid of [...players.keys()]) dropPlayer(uid); renderT = null; newest = 0; }
+    if (serverT + 2 < lastServer) { for (const uid of [...players.keys()]) dropPlayer(uid); renderT = null; newest = 0; lags = []; lag = null; }
     lastServer = serverT;
     for (const info of feed.players) {
       let p = players.get(info.uid);
@@ -137,6 +139,13 @@ export async function mountLive(root, opts) {
       while (p.frames.length > 2 && p.frames[0].t < newest - KEEP) p.frames.shift();
     }
     for (const [uid, p] of players) if (serverT - p.seen > GONE) dropPlayer(uid);
+    if (newest > 0) {
+      lags.push(performance.now() / 1000 - newest);
+      if (lags.length > 20) lags.shift();
+      // the slowest recent delivery sets the buffer: grow fast, shrink slowly
+      const worst = Math.max(...lags);
+      lag = lag == null || Math.abs(worst - lag) > 3 ? worst : worst > lag ? worst : lag + (worst - lag) * 0.05;
+    }
     if (typeof selected === 'string') {
       const hit = [...players.values()].find((p) => p.info.id === selected);
       selected = hit ? hit.info.uid : null;
@@ -215,10 +224,12 @@ export async function mountLive(root, opts) {
     if (dead) return;
     const dt = Math.max(0, Math.min(0.1, ((now || performance.now()) - last) / 1000)) || 0;
     last = Math.max(last, now || performance.now());
-    if (newest > 0) {
-      const target = newest - BEHIND;
-      if (renderT == null || Math.abs(target - renderT) > 2.5) renderT = target;
-      else renderT += dt + (target - renderT) * Math.min(1, dt * 0.8);
+    if (newest > 0 && lag != null) {
+      // play at real speed, steered gently towards (server time - buffer), never past the newest data
+      const target = performance.now() / 1000 - lag - MARGIN;
+      if (renderT == null || Math.abs(target - renderT) > 2) renderT = target;
+      else renderT += dt + (target - renderT) * Math.min(1, dt * 0.5);
+      if (renderT > newest - 0.02) renderT = newest - 0.02;   // never guess past the data
     }
     walk = (walk + dt * 1.6) % 1;
     let me = null;
@@ -326,6 +337,7 @@ export async function mountLive(root, opts) {
       for (const uid of [...players.keys()]) dropPlayer(uid);
       renderer.dispose();
     },
+    _dbg() { return { renderT, newest, lag }; },
     // for testing: feed data directly
     _feed(feed) { takeFeed(feed); showEmpty(); }
   };
