@@ -57,6 +57,7 @@ async function route(request, env, db) {
   if (method === 'GET' && a === 'tj' && !b) return tj.overview(db);
   if (method === 'GET' && a === 'tj' && b === 'tricks' && c) return tj.trick(db, decodeURIComponent(c));
   if (method === 'GET' && a === 'tj' && b === 'replay' && c) return tj.replay(db, decodeURIComponent(c));
+  if (method === 'GET' && a === 'tj' && b === 'live' && !c) return tj.liveFeed(db);
   if (method === 'GET' && a === 'tj' && b === 'ranked' && !c) return tj.ranked(db);
 
   // Steam sign-in for players (the client opens /auth/steam/start in a window)
@@ -167,8 +168,39 @@ async function route(request, env, db) {
   throw new HttpError(404, 'Not found.');
 }
 
+// The live gameplay feed is asked for every second by everyone watching it:
+// answer from one copy per second instead of opening the database each time.
+let liveMemo = { at: 0, body: '' };
+const LIVE_KEY = 'https://kaytos.internal/api/tj/live';
+async function liveCached(env) {
+  const fresh = (body) => new Response(body, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+  if (Date.now() - liveMemo.at < 900) return fresh(liveMemo.body);
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  if (cache) {
+    const hit = await cache.match(LIVE_KEY).catch(() => null);
+    if (hit) {
+      const at = Number(hit.headers.get('x-at')) || 0;
+      if (Date.now() - at < 900) { liveMemo = { at, body: await hit.text() }; return fresh(liveMemo.body); }
+    }
+  }
+  let db;
+  try {
+    db = await connect(env);
+    const body = JSON.stringify(await tj.liveFeed(db));
+    const at = Date.now();
+    liveMemo = { at, body };
+    if (cache) await cache.put(LIVE_KEY, new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=2', 'x-at': String(at) } })).catch(() => {});
+    return fresh(body);
+  } finally {
+    if (db) db.end().catch(() => {});
+  }
+}
+
 export default {
   async fetch(request, env) {
+    if (request.method === 'GET' && new URL(request.url).pathname.replace(/\/+$/, '') === '/api/tj/live') {
+      try { return await liveCached(env); } catch (err) { console.error(err); return json({ error: 'Could not load the live game.' }, 500); }
+    }
     let db;
     try {
       db = await connect(env);

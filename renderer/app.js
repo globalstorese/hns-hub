@@ -179,7 +179,7 @@ function gameIcon(key) {
 }
 
 // Pages that belong to one section; opening one switches to that section.
-const TJ_PAGES = ['tj-home', 'tj', 'trick', 'replay', 'tj-leaders', 'tj-ranked', 'inventory'];
+const TJ_PAGES = ['tj-home', 'tj', 'tj-live', 'trick', 'replay', 'tj-leaders', 'tj-ranked', 'inventory'];
 const HNS_PAGES = ['play', 'home', 'matches', 'match', 'ranked', 'duel'];
 let lastTj = null; // latest Trick Jump overview (sidebar status)
 function savedGame() {
@@ -988,6 +988,7 @@ function tjLiveCard(l) {
         <div class="status-line"><span class="dot"></span><span class="ok">Online</span><span class="sub">· ${esc(l.hostname)}</span></div>
         <div class="score"><div class="team"><span class="label sub">Players</span><span class="num">${esc(l.players)} / ${esc(l.maxPlayers)}</span></div></div>
         <div class="sub">Map <span style="color:var(--text)">${esc(l.map)}</span>${l.address ? ` · <span class="num">${esc(l.address)}</span>` : ''}</div>
+        ${l.online.length ? '<a class="btn ghost lv-cta" href="#/tj-live"><span class="lv-dot"></span>Watch live</a>' : ''}
       </div>
       <div class="right">
         <div class="overline">On the server now</div>
@@ -1309,6 +1310,31 @@ async function screenReplay(id) {
     replayView = await window.KTReplay.mount(box, rep);
   } catch (err) {
     const box = document.getElementById('rv-root');
+    if (box) box.innerHTML = `<div class="empty">${esc(cleanError(err))}</div>`;
+  }
+}
+
+// Live Gameplay: everyone on the Trick Jump server in 3D, about a second behind the game.
+async function screenTjLive(watch) {
+  view.innerHTML = `
+    <section class="page-head lv-head">
+      <div><h1>Live Gameplay</h1>
+      <p class="sub">Everyone on the Trick Jump server right now, about a second behind the game. Pick who you want to watch.</p></div>
+    </section>
+    <section class="card rv lv-card" id="lv-root"><div class="loading">Loading live gameplay…</div></section>
+    <p class="rv-help">In Free view, drag to turn and scroll to zoom</p>`;
+  try {
+    await loadScript('replay.js');
+    const box = document.getElementById('lv-root');
+    if (!box) return;
+    replayView = await window.KTReplay.mountLive(box, {
+      fetchFeed: () => hns.tjLive(),
+      watch: watch || null,
+      onWatch: (p) => { if (p.id && location.hash.startsWith('#/tj-live')) history.replaceState(null, '', '#/tj-live/' + encodeURIComponent(p.id)); }
+    });
+    if (!document.getElementById('lv-root')) stopReplay();
+  } catch (err) {
+    const box = document.getElementById('lv-root');
     if (box) box.innerHTML = `<div class="empty">${esc(cleanError(err))}</div>`;
   }
 }
@@ -1783,6 +1809,7 @@ async function loadPage(quiet) {
       case 'tj-leaders': await screenTjLeaders(); break;
       case 'trick': await screenTrick(decodeURIComponent(arg || '')); break;
       case 'replay': await screenReplay(decodeURIComponent(arg || '')); break;
+      case 'tj-live': await screenTjLive(decodeURIComponent(arg || '')); break;
       case 'player': await screenPlayer(decodeURIComponent(arg || '')); break;
       case 'settings': await screenSettings(); break;
       case 'login': await screenLogin(); break;

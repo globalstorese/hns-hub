@@ -2,102 +2,7 @@
 // Built into renderer/replay.js with: node src/replay/build.mjs
 import * as THREE from 'three';
 
-// where each map sits inside kaytos_tj (from server/trickjump/hub/kaytos_tj.hub)
-const ZONES = {
-  hns_floppytown: [528, -2160, -2384],
-  'rayish_brick-world': [-2336, 1696, -2208],
-  rayish_ruins: [2240, 3072, -1440]
-};
-const REC_PRE = 0.5;                  // seconds the plugin keeps before the run starts
-const ST_DUCK = 1, ST_GROUND = 2;
-const toThree = (x, y, z) => new THREE.Vector3(x, z, -y);
-
-function loadScript(src) {
-  return new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = src; s.onload = resolve; s.onerror = () => reject(new Error('Could not load ' + src));
-    document.head.appendChild(s);
-  });
-}
-async function ensureData() {
-  if (!window.KT_MAP) await loadScript('maps/kaytos_tj.js');
-  if (!window.KT_GHOST) await loadScript('maps/ghost.js');
-}
-
-function parseFrames(text, map) {
-  const off = ZONES[map] || [0, 0, 0];
-  const out = [];
-  for (const part of String(text).split(';')) {
-    if (!part) continue;
-    const v = part.split(',').map(Number);
-    if (v.length < 7 || v.some((n) => !Number.isFinite(n))) continue;
-    out.push({ t: v[0] / 1000, x: v[1] / 10 + off[0], y: v[2] / 10 + off[1], z: v[3] / 10 + off[2], pitch: v[4] / 10, yaw: v[5] / 10, st: v[6] });
-  }
-  out.sort((a, b) => a.t - b.t);
-  return out;
-}
-function lerpAngle(a, b, f) {
-  let d = b - a;
-  while (d > 180) d -= 360;
-  while (d < -180) d += 360;
-  return a + d * f;
-}
-
-function buildMap(scene, renderer) {
-  const loader = new THREE.TextureLoader();
-  const maxAniso = renderer.capabilities.getMaxAnisotropy();
-  for (const g of window.KT_MAP) {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(g.pos, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(g.uv, 2));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(g.col, 3));
-    geo.setIndex(g.idx);
-    const mat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, color: 0x888888 });
-    loader.load(`maps/kaytos_tj/tex/${g.tex}.png`, (tx) => {
-      tx.wrapS = tx.wrapT = THREE.RepeatWrapping; tx.colorSpace = THREE.SRGBColorSpace;
-      tx.anisotropy = maxAniso; tx.flipY = true;
-      mat.map = tx; mat.color.set(0xffffff);
-      if (g.name.startsWith('{')) mat.alphaTest = 0.5;
-      if (g.name.startsWith('!')) { mat.transparent = true; mat.opacity = 0.7; }
-      mat.needsUpdate = true;
-    });
-    scene.add(new THREE.Mesh(geo, mat));
-  }
-}
-
-function buildGhost() {
-  const group = new THREE.Group();
-  const meshes = [];
-  const loader = new THREE.TextureLoader();
-  for (const m of window.KT_GHOST) {
-    const geo = new THREE.BufferGeometry();
-    const first = m.poses.idle[0];
-    const pos = new THREE.Float32BufferAttribute(first.slice(), 3);
-    pos.setUsage(THREE.DynamicDrawUsage);
-    geo.setAttribute('position', pos);
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(m.uv, 2));
-    geo.setIndex(m.idx);
-    const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, opacity: 0.92, color: 0xd8f6ff });
-    loader.load(`maps/ghost/tex/${m.tex}.png`, (tx) => { tx.colorSpace = THREE.SRGBColorSpace; mat.map = tx; mat.needsUpdate = true; });
-    const mesh = new THREE.Mesh(geo, mat);
-    group.add(mesh);
-    meshes.push({ mesh, poses: m.poses });
-  }
-  return {
-    group,
-    setPose(name, phase) {
-      for (const m of meshes) {
-        const list = m.poses[name] || m.poses.idle;
-        const p = Number.isFinite(phase) ? ((phase % 1) + 1) % 1 : 0;
-        const f = p * list.length;
-        const a = list[Math.floor(f) % list.length], b = list[(Math.floor(f) + 1) % list.length], k = f - Math.floor(f);
-        const arr = m.mesh.geometry.attributes.position.array;
-        for (let i = 0; i < arr.length; i++) arr[i] = a[i] + (b[i] - a[i]) * k;
-        m.mesh.geometry.attributes.position.needsUpdate = true;
-      }
-    }
-  };
-}
+import { ZONES, REC_PRE, ST_DUCK, ST_GROUND, toThree, ensureData, parseFrames, lerpAngle, buildMap, buildGhost, dir } from './common.mjs';
 
 const fmt = (s) => {
   s = Math.max(0, s);
@@ -171,10 +76,6 @@ export async function mount(root, rep) {
       pitch: a.pitch + (b.pitch - a.pitch) * k, yaw: lerpAngle(a.yaw, b.yaw, k),
       st: k < 0.5 ? a.st : b.st, speed: hs
     };
-  }
-  function dir(pitch, yaw) {
-    const p = THREE.MathUtils.degToRad(pitch), y = THREE.MathUtils.degToRad(yaw);
-    return toThree(Math.cos(p) * Math.cos(y), Math.cos(p) * Math.sin(y), -Math.sin(p));
   }
   let walk = 0;
   function update(now) {

@@ -41,7 +41,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.12"
+#define VERSION "5.13"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -90,6 +90,7 @@
 #define TASK_DTP      58800         // + player
 #define TASK_ZSPAWN   58900         // + player
 #define TASK_HUBHUD   59000
+#define TASK_FEED     59100
 
 // duels
 #define MAX_DUELS     16
@@ -112,6 +113,10 @@
 #define REP_MAGIC     0x31524A54    // "TJR1"
 #define STAT_MAX      3000          // per-frame run stats kept per player (~30 s)
 #define REP_CHUNK     3200          // characters of replay frames per database row (for the web viewer)
+#define FEED_EVERY    0.5           // live gameplay on the website: one database write this often
+#define FEED_RATE     0.1           // a position 10 times a second
+#define FEED_MAX      10            // positions kept per player between writes
+#define FEED_DONE     12.0          // seconds a finished trick stays on the live page
 #define ST_DUCK       1
 #define ST_GROUND     2
 #define POLL_EVERY    3.0
@@ -170,6 +175,11 @@ new Array:g_rec[33] = { Invalid_Array, ... };
 new Float:g_stT[33][STAT_MAX], Float:g_stV[33][STAT_MAX], g_stK[33][STAT_MAX];
 new g_stHead[33], g_stCount[33], Float:g_stLast[33], Float:g_stYaw[33];
 new g_recHead[33], g_recCount[33];
+// live gameplay for the website
+new Float:g_lvS[33][FEED_MAX][REC_CELLS], g_lvN[33], Float:g_lvLast[33];
+new g_lvTrick[33] = { -1, ... }, g_lvMs[33], Float:g_lvAt[33];
+new bool:g_feedEmpty, Float:g_feedBeat;
+new g_feed[20000];
 new Float:g_recLast[33];
 // a #1 run waiting for its last frames before it is saved
 new g_saveTrick[33] = { -1, ... };
@@ -469,6 +479,7 @@ public plugin_init()
 	set_task(0.5, "task_Draw", TASK_DRAW, _, _, "b");
 	set_task(1.0, "task_Respawn", TASK_RESPAWN, _, _, "b");
 	set_task(LIVE_EVERY, "task_Live", TASK_LIVE, _, _, "b");
+	set_task(FEED_EVERY, "task_Feed", TASK_FEED, _, _, "b");
 	set_task(RATES_EVERY, "task_Rates", TASK_RATES, _, _, "b");
 	set_task(POLL_EVERY, "task_Poll", TASK_POLL, _, _, "b");
 	set_task(60.0, "task_LoadAdmins", TASK_ADMINS, _, _, "b");
@@ -2206,6 +2217,7 @@ public fw_PostThink(id)
 
 	record_frame(id);
 	stat_frame(id);
+	live_frame(id);
 	{
 		new bool:ground = bool:(pev(id, pev_flags) & FL_ONGROUND);
 		if (g_wasGround[id] && !ground)
@@ -2422,6 +2434,7 @@ db_init()
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_duels (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, map VARCHAR(64) NOT NULL DEFAULT '', mode TINYINT NOT NULL DEFAULT 1, a_steamid VARCHAR(32) NOT NULL DEFAULT '', a_name VARCHAR(64) NOT NULL DEFAULT '', b_steamid VARCHAR(32) NOT NULL DEFAULT '', b_name VARCHAR(64) NOT NULL DEFAULT '', winner TINYINT NOT NULL DEFAULT -1, time_ms INT UNSIGNED NOT NULL DEFAULT 0, tricks VARCHAR(255) NOT NULL DEFAULT '', reason VARCHAR(32) NOT NULL DEFAULT '', played_at INT UNSIGNED NOT NULL DEFAULT 0, KEY idx_a (a_steamid), KEY idx_b (b_steamid)) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_replays (trick_id INT UNSIGNED NOT NULL PRIMARY KEY, map VARCHAR(64) NOT NULL DEFAULT '', time_ms INT UNSIGNED NOT NULL DEFAULT 0, name VARCHAR(64) NOT NULL DEFAULT '', saved_at INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_replay_frames (trick_id INT UNSIGNED NOT NULL, chunk SMALLINT UNSIGNED NOT NULL, data TEXT NOT NULL, PRIMARY KEY (trick_id, chunk)) DEFAULT CHARSET=ascii");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_live_feed (id TINYINT NOT NULL PRIMARY KEY, updated INT UNSIGNED NOT NULL DEFAULT 0, map VARCHAR(64) NOT NULL DEFAULT '', data MEDIUMTEXT NOT NULL) DEFAULT CHARSET=utf8mb4");
 		// run stats (columns that already exist fail quietly)
 		sql_exec_quiet("ALTER TABLE tj_times ADD COLUMN max_speed SMALLINT UNSIGNED NULL");
 		sql_exec_quiet("ALTER TABLE tj_times ADD COLUMN avg_speed SMALLINT UNSIGNED NULL");
@@ -2643,6 +2656,7 @@ save_trick_route(t)
 finish_trick(id, t, ms)
 {
 	duel_finish(id, t, ms);
+	g_lvTrick[id] = t; g_lvMs[id] = ms; g_lvAt[id] = get_gametime();
 	new maxV, avgV, strafes, sync;
 	run_stats(id, ms, maxV, avgV, strafes, sync);
 
@@ -3344,6 +3358,7 @@ public task_MenuHint(tid)
 
 public client_disconnected(id)
 {
+	g_lvN[id] = 0; g_lvTrick[id] = -1;
 	remove_task(id + TASK_DROPS);
 	g_specList[id] = false;
 	g_tjAdmin[id] = false;
@@ -5334,6 +5349,86 @@ record_frame(id)
 	g_recHead[id] = (g_recHead[id] + 1) % REC_MAX;
 	if (g_recCount[id] < REC_MAX)
 		g_recCount[id]++;
+}
+
+// ---------------------------------------------------------------------
+// Live gameplay on the website: 10 positions a second per player, written
+// as one row (tj_live_feed) every half second. The website plays it back.
+// ---------------------------------------------------------------------
+live_frame(id)
+{
+	new Float:now = get_gametime();
+	if (now - g_lvLast[id] < FEED_RATE - 0.005 || g_lvN[id] >= FEED_MAX)
+		return;
+	g_lvLast[id] = now;
+	new Float:o[3], Float:a[3], flags = pev(id, pev_flags), n = g_lvN[id];
+	pev(id, pev_origin, o);
+	pev(id, pev_v_angle, a);
+	g_lvS[id][n][0] = now;
+	g_lvS[id][n][1] = o[0]; g_lvS[id][n][2] = o[1]; g_lvS[id][n][3] = o[2];
+	g_lvS[id][n][4] = a[0]; g_lvS[id][n][5] = a[1];
+	g_lvS[id][n][6] = float(((flags & FL_DUCKING) ? ST_DUCK : 0) | ((flags & FL_ONGROUND) ? ST_GROUND : 0));
+	g_lvN[id] = n + 1;
+}
+
+// names and labels go between | ; , in the feed: swap those out, then escape for SQL
+feed_text(const src[], dest[], len)
+{
+	new clean[72];
+	copy(clean, charsmax(clean), src);
+	for (new i = 0; clean[i]; i++)
+		if (clean[i] == '|' || clean[i] == ';' || clean[i] == ',' || clean[i] == '^n' || clean[i] == '^r')
+			clean[i] = ' ';
+	sql_escape(clean, dest, len);
+}
+
+public task_Feed()
+{
+	if (g_tuple == Empty_Handle || !g_mysql)
+		return;
+	new Float:now = get_gametime();
+	new max = charsmax(g_feed);
+	new len = formatex(g_feed, max, "REPLACE INTO tj_live_feed (id, updated, map, data) VALUES (1, %d, '%s', 'v1|%d", get_systime(), g_map, floatround(now * 1000.0));
+	new count = 0, name[32], ename[80], espot[80], ezone[80], etrick[80];
+	for (new id = 1; id <= 32; id++)
+	{
+		if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id) || g_isReplayBot[id] || g_lvN[id] <= 0)
+			continue;
+		if (len > max - 1400)
+			break;
+		get_user_name(id, name, charsmax(name));
+		feed_text(name, ename, charsmax(ename));
+		feed_text(g_cur[id] ? g_trgName[g_cur[id]] : "", espot, charsmax(espot));
+		feed_text(g_hub ? (g_pZone[id] >= 0 ? g_zoneName[g_pZone[id]] : "") : g_map, ezone, charsmax(ezone));
+		new tdb = 0, tms = 0, tago = 0;
+		etrick[0] = 0;
+		if (g_lvTrick[id] >= 0 && now - g_lvAt[id] < FEED_DONE)
+		{
+			tdb = g_trickDbId[g_lvTrick[id]];
+			tms = g_lvMs[id];
+			tago = floatround((now - g_lvAt[id]) * 1000.0);
+			feed_text(g_trickName[g_lvTrick[id]], etrick, charsmax(etrick));
+		}
+		len += formatex(g_feed[len], max - len, "^nP|%d|%s|%s|%s|%s|%d|%s|%d|%d|",
+			get_user_userid(id), g_steam[id], ename, ezone, espot, tdb, etrick, tms, tago);
+		for (new k = 0; k < g_lvN[id]; k++)
+			len += formatex(g_feed[len], max - len, "%d,%d,%d,%d,%d,%d,%d;",
+				floatround(g_lvS[id][k][0] * 1000.0), floatround(g_lvS[id][k][1] * 10.0), floatround(g_lvS[id][k][2] * 10.0),
+				floatround(g_lvS[id][k][3] * 10.0), floatround(g_lvS[id][k][4] * 10.0), floatround(g_lvS[id][k][5] * 10.0),
+				floatround(g_lvS[id][k][6]));
+		g_lvN[id] = 0;
+		count++;
+	}
+	len += formatex(g_feed[len], max - len, "')");
+	// nobody playing: one write every few seconds is enough to say the server is up
+	if (!count)
+	{
+		if (g_feedEmpty && now - g_feedBeat < 5.0 && now >= g_feedBeat)
+			return;
+		g_feedBeat = now;
+	}
+	g_feedEmpty = (count == 0);
+	SQL_ThreadQuery(g_tuple, "sql_Ignore", g_feed);
 }
 
 queue_replay(id, t, ms)

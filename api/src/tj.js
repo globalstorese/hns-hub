@@ -74,6 +74,52 @@ export async function liveState(db) {
   };
 }
 
+// Live gameplay: trickjump.amxx 5.13 writes every player's last half second of
+// positions (10 a second) into tj_live_feed. The website plays it back in 3D.
+const FEED_STALE = 8; // seconds without a write = server down or plugin not running
+let feedReady = false;
+async function ensureFeed(db) {
+  if (feedReady) return;
+  await db.query(`CREATE TABLE IF NOT EXISTS tj_live_feed (id TINYINT NOT NULL PRIMARY KEY, updated INT UNSIGNED NOT NULL DEFAULT 0,
+    map VARCHAR(64) NOT NULL DEFAULT '', data MEDIUMTEXT NOT NULL) DEFAULT CHARSET=utf8mb4`).catch(() => {});
+  feedReady = true;
+}
+export async function liveFeed(db) {
+  await ensureFeed(db);
+  const t = now();
+  const [[row]] = await db.query('SELECT updated, map, data FROM tj_live_feed WHERE id = 1');
+  const [[srv]] = await db.query('SELECT updated, hostname, players, max_players, address FROM tj_live WHERE id = 1');
+  const server = srv && srv.updated > t - LIVE_STALE ? {
+    hostname: srv.hostname,
+    players: Number(srv.players),
+    maxPlayers: Number(srv.max_players),
+    address: /^\d{1,3}(\.\d{1,3}){3}:\d{1,5}$/.test(srv.address) && !srv.address.startsWith('0.') ? srv.address : null
+  } : null;
+  if (!row || row.updated < t - FEED_STALE) return { online: false, server, map: row ? row.map : null, players: [] };
+  const lines = String(row.data || '').split('\n');
+  const head = lines[0].split('|');
+  const players = [];
+  for (const line of lines.slice(1)) {
+    const f = line.split('|');
+    if (f[0] !== 'P' || f.length < 11) continue;
+    const s = f[10].split(';').filter(Boolean).map((x) => x.split(',').map(Number))
+      .filter((v) => v.length === 7 && v.every(Number.isFinite));
+    if (!s.length) continue;
+    players.push({
+      uid: Number(f[1]),
+      id: f[2] || null,
+      name: f[3] || 'Player',
+      zone: f[4] || null,
+      spot: f[5] || null,
+      done: Number(f[6]) ? { trickId: String(Number(f[6])), trick: f[7], ms: Number(f[8]), agoMs: Number(f[9]) } : null,
+      s
+    });
+  }
+  const pics = await avatarsFor(db, players.map((p) => p.id).filter(Boolean), 4);
+  for (const p of players) p.avatar = (p.id && pics.get(p.id)) || null;
+  return { online: true, server, map: row.map, serverMs: Number(head[1]) || 0, age: Math.max(0, t - row.updated), players };
+}
+
 // Overview: every trick by tier with its record, leaderboard and latest runs.
 export async function overview(db) {
   const [tricks] = await db.query(

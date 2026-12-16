@@ -1080,3 +1080,47 @@ body.web .nav[data-nav="settings"] { display: none !important; }
 .rv-group button.on { background: rgba(42,228,248,.14); color: #fff; }
 .rv-help { color: var(--muted, #8e9cb0); font-size: 13px; margin: 10px 2px 0; }
 .tj-top .names .steam { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Live Gameplay (Trick Jump) */
+.lv-card { padding: 0; }
+.lv { display: grid; grid-template-columns: minmax(0, 1fr) 270px; }
+.lv-main { min-width: 0; border-right: 1px solid rgba(255,255,255,.06); }
+.lv-side { border: 0; border-radius: 0; background: transparent; padding: 14px 12px; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.lv-side-head { display: flex; align-items: baseline; justify-content: space-between; padding: 0 4px; }
+.lv-side-head h3 { margin: 0; font: 600 13px var(--head, sans-serif); letter-spacing: .08em; text-transform: uppercase; color: var(--muted, #8e9cb0); }
+.lv-list { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; max-height: 560px; }
+.lv-none { padding: 10px 4px; font-size: 14px; }
+.lv-pl { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 10px; align-items: center; text-align: left;
+  width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,.07); background: rgba(255,255,255,.02); color: inherit; cursor: pointer; font: inherit; }
+.lv-pl:hover { border-color: rgba(42,228,248,.35); background: rgba(42,228,248,.05); }
+.lv-pl.on { border-color: var(--accent, #2ae4f8); background: rgba(42,228,248,.10); }
+.lv-pl .avatar { grid-row: span 2; width: 32px; height: 32px; }
+.lv-letter { display: inline-grid; place-items: center; background: #2ae4f8; color: #041014; font-weight: 700; border-radius: 50%; }
+.lv-pl-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.lv-pl-text b { font-weight: 600; }
+.lv-pl-text .muted { font-size: 12px; text-transform: capitalize; }
+.lv-pl-speed { font: 600 12px var(--head, sans-serif); color: var(--muted, #8e9cb0); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lv-eye { grid-column: 2 / 4; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent, #2ae4f8); margin-top: 2px; }
+.lv-badge { position: absolute; top: 14px; left: 16px; display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px; border-radius: 6px;
+  background: rgba(8,14,22,.7); color: #fff; font: 700 12px var(--head, sans-serif); letter-spacing: .12em; pointer-events: none; }
+.lv-badge i, .lv-dot { width: 8px; height: 8px; border-radius: 50%; background: #ff4d6a; box-shadow: 0 0 0 0 rgba(255,77,106,.6); animation: lvPulse 1.6s infinite; display: inline-block; }
+@keyframes lvPulse { 0% { box-shadow: 0 0 0 0 rgba(255,77,106,.55); } 70% { box-shadow: 0 0 0 8px rgba(255,77,106,0); } 100% { box-shadow: 0 0 0 0 rgba(255,77,106,0); } }
+.lv-who { position: absolute; top: 12px; right: 16px; display: flex; flex-direction: column; align-items: flex-end; text-shadow: 0 1px 6px rgba(0,0,0,.8); }
+.lv-who b { font: 700 20px/1.2 var(--head, sans-serif); color: #fff; }
+.lv-who span { font-size: 13px; color: rgba(255,255,255,.8); text-transform: capitalize; }
+.lv-done { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); display: flex; align-items: baseline; gap: 10px; padding: 10px 18px; border-radius: 10px;
+  background: rgba(8,14,22,.78); border: 1px solid rgba(124,245,176,.45); color: #fff; pointer-events: none; animation: lvIn .25s ease-out; }
+.lv-done span { font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: #7cf5b0; }
+.lv-done b { font: 700 18px var(--head, sans-serif); }
+.lv-done .t { font: 700 18px var(--head, sans-serif); color: #fff; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; }
+@keyframes lvIn { from { opacity: 0; transform: translate(-50%, -6px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.lv-empty { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(10,16,26,.45); text-align: center; padding: 20px; }
+.lv-empty > div { display: flex; flex-direction: column; align-items: center; gap: 14px; max-width: 440px; }
+.lv-empty b { font: 600 17px/1.4 var(--head, sans-serif); color: #fff; }
+.lv-watching { color: var(--muted, #8e9cb0); font-size: 14px; margin-right: auto; }
+.lv-watching b { color: var(--text, #fff); }
+.lv-cta { margin-top: 10px; align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; }
+@media (max-width: 900px) {
+  .lv { grid-template-columns: 1fr; }
+  .lv-main { border-right: 0; border-bottom: 1px solid rgba(255,255,255,.06); }
+  .lv-list { max-height: none; }
+}
