@@ -71,16 +71,17 @@ function eventText(e, nm) {
 }
 // how white a player's screen is at a moment (0..1) from the flashes that hit them
 function flashAt(events, key, time) {
-  let w = 0;
+  let w = 0, pct = 0;
   for (const e of events) {
     if (e.kind !== 'flashed' || e.target !== key || time < e.t) continue;
     const dur = e.v1 / 1000, el = time - e.t;
     if (el > dur) continue;
     const hold = dur * 0.55;
     const k = el < hold ? 1 : 1 - (el - hold) / (dur - hold);
-    w = Math.max(w, k * Math.min(1, (e.v2 || 255) / 255));
+    const a = Math.min(1, (e.v2 || 255) / 255);
+    if (k * a > w) { w = k * a; pct = Math.round(a * 100); }
   }
-  return Math.min(0.97, w);
+  return { w: Math.min(1, w), pct };
 }
 function glowTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 128;
@@ -273,6 +274,7 @@ function makeView(root, world, opts) {
       <div class="rv-speed"><b class="rv-u">0</b> u/s</div>
       <div class="mx-dead" hidden>Dead</div>
       <div class="mx-flash"></div>
+      <div class="mx-flashpct" hidden></div>
       <div class="lv-empty" hidden></div>
     </div>
     <div class="rv-bar mx-bar">
@@ -357,7 +359,14 @@ function makeView(root, world, opts) {
       }
       renderer.render(world.scene, camera);
     },
-    flash(w) { const el = $('.mx-flash'); const v = w > 0.01 ? w.toFixed(3) : '0'; if (el.style.opacity !== v) el.style.opacity = v; },
+    // only a soft glow over the CT view (never a white screen), plus how hard the flash was
+    flash(f) {
+      const w = f && f.w > 0.01 ? f.w : 0;
+      const el = $('.mx-flash'); const v = w ? (w * 0.65).toFixed(3) : '0';
+      if (el.style.opacity !== v) el.style.opacity = v;
+      const tag = $('.mx-flashpct'); const t = w ? `Flashed ${f.pct}%` : '';
+      if (tag.textContent !== t) { tag.textContent = t; tag.hidden = !t; }
+    },
     empty(text) { const el = $('.lv-empty'); el.innerHTML = text ? `<div><b>${esc(text)}</b></div>` : ''; el.hidden = !text; },
     destroy() { ro.disconnect(); renderer.dispose(); }
   };
@@ -480,6 +489,16 @@ export async function mountMixLive(root, opts) {
     // who each window follows: a T you picked (or the first one alive), and a CT you picked or the closest one
     const ts = [...world.players.values()].filter((p) => p.side === 1);
     const cts = [...world.players.values()].filter((p) => p.side === 2);
+    // after a stab the T and the CT swap teams: follow the new T on the left, the new CT on the right
+    const wT = watchT && world.players.get(watchT), wC = watchCT && world.players.get(watchCT);
+    if (wT && wT.side !== 1) {
+      const k = [...events].reverse().find((e) => e.kind === 'kill' && e.target === watchT && world.players.get(e.actor)?.side === 1);
+      watchT = k ? k.actor : null;
+    }
+    if (wC && wC.side !== 2) {
+      const k = [...events].reverse().find((e) => e.kind === 'kill' && e.actor === watchCT && world.players.get(e.target)?.side === 2);
+      watchCT = k ? k.target : null;
+    }
     if (!watchT || !world.players.has(watchT)) watchT = (ts.find((p) => p.cur) || ts[0] || {}).key || null;
     if (!watchCT || !world.players.has(watchCT)) watchCT = (cts.find((p) => p.cur) || cts[0] || {}).key || null;
     const tp = watchT && world.players.get(watchT);
@@ -496,8 +515,7 @@ export async function mountMixLive(root, opts) {
     const dist = tp && tp.cur && cp && cp.cur ? Math.round(tp.origin.distanceTo(cp.origin)) : null;
     tView.render(watchT, dt, tp && tp.cur ? 'Terrorist' : '');
     ctView.render(watchCT, dt, cp && cp.cur ? (closest ? 'Closest CT' : 'Counter-Terrorist') + (dist != null ? ` · ${dist} units away` : '') : '');
-    tView.flash(renderT == null ? 0 : flashAt(events, watchT, renderT));
-    ctView.flash(renderT == null ? 0 : flashAt(events, watchCT, renderT));
+    ctView.flash(renderT == null ? null : flashAt(events, watchCT, renderT));
 
     // round info and kills, on the same clock
     const st = state;
@@ -513,7 +531,7 @@ export async function mountMixLive(root, opts) {
     const names = new Map((st.players || []).map((p) => [uidKey(p.uid), p]));
     const nm = (key) => { const p = names.get(key); return p ? `<b class="s${p.side}">${esc(p.name)}</b>` : '<b>?</b>'; };
     const shown = events.filter((e) => LISTED.has(e.kind) && renderT != null && e.t <= renderT && e.t > renderT - 7).slice(-5);
-    const kh = shown.map((e) => `<div class="mx-kill k-${e.kind}">${eventText(e, nm)}</div>`).join('');
+    const kh = shown.reverse().map((e) => `<div class="mx-kill k-${e.kind}">${eventText(e, nm)}</div>`).join('');
     if (kh !== killsHtml) { killsHtml = kh; $('.mx-kills').innerHTML = kh; }
 
     let msg = '';
@@ -682,11 +700,10 @@ export async function mountMixReplay(root, rep, opts = {}) {
     const tAlive = tp ? Math.max(0, Math.min(t, tp.diedAt == null ? t : tp.diedAt) - freeze) : 0;
     tView.render(watchT, dt, tp && tp.cur ? `Terrorist · alive ${secs(tAlive * 1000)}` : '');
     ctView.render(watchCT, dt, cp && cp.cur ? (closest ? 'Closest CT' : 'Counter-Terrorist') + (dist != null ? ` · ${dist} units away` : '') : '');
-    tView.flash(flashAt(events, watchT, t));
     ctView.flash(flashAt(events, watchCT, t));
 
     // stabs, hits and flashes pop up when the replay reaches them
-    const kh = listed.filter((e) => e.t <= t && e.t > t - 6).slice(-4).map((e) => `<div class="mx-kill k-${e.kind}">${eventText(e, nm)}</div>`).join('');
+    const kh = listed.filter((e) => e.t <= t && e.t > t - 6).slice(-4).reverse().map((e) => `<div class="mx-kill k-${e.kind}">${eventText(e, nm)}</div>`).join('');
     if (kh !== killsHtml) { killsHtml = kh; $('.mx-rep-kills').innerHTML = kh; }
     $('.mx-time').textContent = t < freeze ? `Freeze ${clock(freeze - t)}` : `${clock(t - freeze)} / ${clock(end - freeze)}`;
     const seek = $('.rv-seek');
