@@ -1279,3 +1279,14 @@ body.lv-wide .main { max-width: none; }
 .mx-ev:hover { background: rgba(255,255,255,.05); }
 .mx-ev-t { font: 600 12px var(--head, sans-serif); color: var(--muted); font-variant-numeric: tabular-nums; min-width: 36px; }
 @media (max-width: 1100px) { .mx-views { grid-template-columns: 1fr; } .mx-rep { grid-template-columns: 1fr; } .mx-rep-main { border-right: 0; } }
+/* Mix replay: T and CT windows, one control bar, info underneath */
+.mx-rep2 { position: relative; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.mx-rep2 .mx-rep-bar { border: 1px solid rgba(255,255,255,.07); border-radius: 10px; background: rgba(255,255,255,.02); }
+.mx-rep2 .mx-rep-kills { top: 58px; }
+.mx-rep-info { display: grid; grid-template-columns: minmax(160px, .8fr) repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.mx-rep-info .mx-rep-sum { border-bottom: 0; }
+.mx-rep-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mx-rep-col h4 { margin: 0 0 2px; font: 600 12px var(--head, sans-serif); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); display: flex; justify-content: space-between; }
+.mx-rep-events { display: flex; flex-direction: column; max-height: 260px; overflow-y: auto; }
+@media (max-width: 1100px) { .mx-rep-info { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 640px) { .mx-rep-info { grid-template-columns: 1fr; } }

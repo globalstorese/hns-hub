@@ -396,32 +396,38 @@ export async function mountMixLive(root, opts) {
   };
 }
 
-// ================================================================== REPLAY: one whole round
+// ================================================================== REPLAY: one whole round, T and CT windows
 export async function mountMixReplay(root, rep, opts = {}) {
   root.innerHTML = `
-    <div class="mx-rep">
-      <div class="mx-rep-main">
-        <section class="card rv mx-view" data-view="rep"></section>
-        <div class="rv-bar mx-rep-bar">
-          <button class="rv-play" type="button" aria-label="Pause">❚❚</button>
-          <div class="mx-seek"><input class="rv-seek" type="range" min="0" max="1000" value="0" aria-label="Round position"><div class="mx-marks"></div></div>
-          <span class="mx-time"></span>
-          <div class="rv-group" role="group" aria-label="Speed">
-            <button type="button" data-speed="0.25">0.25×</button><button type="button" data-speed="0.5">0.5×</button><button type="button" data-speed="1" class="on">1×</button><button type="button" data-speed="2">2×</button>
-          </div>
+    <div class="mx-rep2">
+      <div class="mx-views">
+        <section class="card rv mx-view" data-view="t"></section>
+        <section class="card rv mx-view" data-view="ct"></section>
+      </div>
+      <div class="rv-bar mx-rep-bar">
+        <button class="rv-play" type="button" aria-label="Pause">❚❚</button>
+        <div class="mx-seek"><input class="rv-seek" type="range" min="0" max="1000" value="0" aria-label="Round position"><div class="mx-marks"></div></div>
+        <span class="mx-time"></span>
+        <div class="rv-group" role="group" aria-label="Speed">
+          <button type="button" data-speed="0.25">0.25×</button><button type="button" data-speed="0.5">0.5×</button><button type="button" data-speed="1" class="on">1×</button><button type="button" data-speed="2">2×</button>
         </div>
       </div>
-      <aside class="card mx-rep-side">
+      <div class="mx-kills mx-rep-kills" aria-live="polite"></div>
+      <div class="mx-rep-info">
         <div class="mx-rep-sum"></div>
-        <div class="mx-rep-players"></div>
-        <h4>What happened</h4>
-        <div class="mx-rep-events"></div>
-      </aside>
+        <div class="mx-rep-col"><h4>Terrorists <span class="muted">survive time</span></h4><div class="mx-rep-ts"></div></div>
+        <div class="mx-rep-col"><h4>Counter-Terrorists <span class="muted">stabs</span></h4><div class="mx-rep-cts"></div></div>
+        <div class="mx-rep-col"><h4>What happened</h4><div class="mx-rep-events"></div></div>
+      </div>
     </div>`;
   const $ = (s) => root.querySelector(s);
   const world = makeWorld();
-  const view = makeView($('[data-view="rep"]'), world, { badge: `Round ${rep.no}`, badgeClass: 'rep', camKey: 'kt_mix_cam_rep', pickLabel: 'Player to watch' });
-  await world.setMap(rep.map, view.renderer);
+  const tView = makeView($('[data-view="t"]'), world, { badge: `Round ${rep.no} · Terrorists`, badgeClass: 't', camKey: 'kt_mix_cam_rt', pickLabel: 'Terrorist to watch' });
+  const ctView = makeView($('[data-view="ct"]'), world, {
+    badge: `Round ${rep.no} · Counter-Terrorists`, badgeClass: 'ct', camKey: 'kt_mix_cam_rct', pickLabel: 'Counter-Terrorist to watch',
+    extraButton: '<button type="button" class="mx-closest" title="Always follow the CT closest to the T you watch">Closest CT</button>'
+  });
+  await world.setMap(rep.map, tView.renderer);
 
   const byId = new Map(rep.players.map((p) => [p.id, p]));
   let end = rep.lengthMs / 1000;
@@ -429,42 +435,59 @@ export async function mountMixReplay(root, rep, opts = {}) {
     const w = world.player(p.id, p.name, p.side);
     w.frames = String(rep.frames[p.id] || '').split(';').filter(Boolean).map((x) => x.split(',').map(Number)).filter((v) => v.length === 7).map((v) => toFrame(v, 0));
     w.info = p;
-    // gone after they die (no more positions): hide them
-    w.diedAt = p.deaths && rep.events.find((e) => e.victim === p.id) ? rep.events.find((e) => e.victim === p.id).ms / 1000 : null;
+    const death = rep.events.find((e) => e.victim === p.id);
+    w.diedAt = death ? death.ms / 1000 : null;          // gone once they die
     if (w.frames.length) end = Math.max(end, w.frames[w.frames.length - 1].t);
   }
   const freeze = rep.freezeMs / 1000;
-  let t = 0, playing = true, speed = 1, raf = 0, dead = false, last = performance.now(), walk = 0;
-  let watch = opts.player && byId.has(opts.player) ? opts.player : (rep.players.find((p) => p.side === 1) || rep.players[0] || {}).id;
-
-  // summary, players and events
   const tPlayers = rep.players.filter((p) => p.side === 1).sort((a, b) => b.surviveMs - a.surviveMs);
   const ctPlayers = rep.players.filter((p) => p.side === 2).sort((a, b) => b.kills - a.kills);
+  let t = 0, playing = true, speed = 1, raf = 0, dead = false, last = performance.now(), walk = 0, closestAt = 0, killsHtml = '';
+  let watchT = opts.player && byId.has(opts.player) && byId.get(opts.player).side === 1 ? opts.player : (tPlayers[0] || {}).id || null;
+  let watchCT = opts.player && byId.has(opts.player) && byId.get(opts.player).side === 2 ? opts.player : (ctPlayers[0] || {}).id || null;
+  let closest = !(opts.player && byId.has(opts.player) && byId.get(opts.player).side === 2);
+  const closestBtn = ctView.$('.mx-closest');
+  closestBtn.classList.toggle('on', closest);
+
+  // summary, players and events
   $('.mx-rep-sum').innerHTML = `<b>Round ${rep.no}</b><span>${esc(rep.result)}</span><span class="muted">${clock(rep.lengthMs / 1000 - freeze)} played · Team ${rep.ttTeam === 1 ? 'A' : 'B'} hid</span>`;
   const row = (p) => `<button type="button" class="mx-pl s${p.side}" data-id="${esc(p.id)}">
       <span class="mx-pl-name ellipsis">${esc(p.name)}</span>
       <span class="mx-pl-stat">${p.side === 1 ? `${secs(p.surviveMs)}${p.alive ? ' · survived' : ''}` : `${p.kills} ${p.kills === 1 ? 'stab' : 'stabs'}`}</span>
     </button>`;
-  $('.mx-rep-players').innerHTML = `<h4>Terrorists <span class="muted">survive time</span></h4>${tPlayers.map(row).join('')}
-    <h4>Counter-Terrorists <span class="muted">stabs</span></h4>${ctPlayers.map(row).join('')}`;
+  $('.mx-rep-ts').innerHTML = tPlayers.map(row).join('') || '<div class="muted small">No Terrorists.</div>';
+  $('.mx-rep-cts').innerHTML = ctPlayers.map(row).join('') || '<div class="muted small">No Counter-Terrorists.</div>';
   const nm = (id) => { const p = byId.get(id); return p ? `<b class="s${p.side}">${esc(p.name)}</b>` : '<b>?</b>'; };
   $('.mx-rep-events').innerHTML = rep.events.length ? rep.events.map((e, i) => `<button type="button" class="mx-ev" data-ev="${i}">
       <span class="mx-ev-t">${clock(Math.max(0, e.ms / 1000 - freeze))}</span>
       <span>${e.kind === 'kill' ? `${nm(e.killer)} stabbed ${nm(e.victim)}` : `${nm(e.victim)} ${e.kind === 'fall' ? 'fell' : 'died'}`}</span></button>`).join('')
     : '<div class="muted small">Nobody died this round.</div>';
-  // kills marked on the seek bar
   $('.mx-marks').innerHTML = rep.events.map((e) => `<i style="left:${Math.min(100, (e.ms / 1000 / end) * 100)}%"></i>`).join('');
 
-  const markWatch = () => root.querySelectorAll('.mx-pl').forEach((b) => b.classList.toggle('on', b.dataset.id === watch));
-  view.select.innerHTML = [...tPlayers, ...ctPlayers].map((p) => `<option value="${esc(p.id)}">${SIDE_NAME[p.side]} · ${esc(p.name)}</option>`).join('');
-  view.select.value = watch || '';
-  markWatch();
-  view.select.addEventListener('change', () => { watch = view.select.value; markWatch(); });
-  root.querySelectorAll('.mx-pl').forEach((b) => b.addEventListener('click', () => { watch = b.dataset.id; view.select.value = watch; markWatch(); }));
+  const fill = () => {
+    tView.select.innerHTML = tPlayers.map((p) => `<option value="${esc(p.id)}"${p.id === watchT ? ' selected' : ''}>${esc(p.name)}</option>`).join('') || '<option value="">No Terrorists</option>';
+    ctView.select.innerHTML = ctPlayers.map((p) => `<option value="${esc(p.id)}"${p.id === watchCT ? ' selected' : ''}>${esc(p.name)}</option>`).join('') || '<option value="">No Counter-Terrorists</option>';
+    root.querySelectorAll('.mx-pl').forEach((b) => b.classList.toggle('on', b.dataset.id === watchT || b.dataset.id === watchCT));
+    closestBtn.classList.toggle('on', closest);
+  };
+  fill();
+  const setClosest = (on) => { closest = on; closestBtn.classList.toggle('on', on); };
+  closestBtn.addEventListener('click', () => setClosest(!closest));
+  tView.select.addEventListener('change', () => { watchT = tView.select.value || null; fill(); });
+  ctView.select.addEventListener('change', () => { watchCT = ctView.select.value || null; setClosest(false); fill(); });
+  root.querySelectorAll('.mx-pl').forEach((b) => b.addEventListener('click', () => {
+    const p = byId.get(b.dataset.id);
+    if (!p) return;
+    if (p.side === 1) watchT = p.id; else { watchCT = p.id; setClosest(false); }
+    fill();
+  }));
   root.querySelectorAll('.mx-ev').forEach((b) => b.addEventListener('click', () => {
     const e = rep.events[Number(b.dataset.ev)];
     t = Math.max(0, e.ms / 1000 - 3);                 // a few seconds before it happens
-    watch = e.victim || watch; view.select.value = watch; markWatch();
+    const v = byId.get(e.victim), k = byId.get(e.killer);
+    if (v && v.side === 1) watchT = v.id;
+    if (k && k.side === 2) { watchCT = k.id; setClosest(false); }
+    fill();
     setPlaying(true);
   }));
   const playBtn = $('.rv-play');
@@ -490,11 +513,26 @@ export async function mountMixReplay(root, rep, opts = {}) {
     walk = (walk + dt * speed * 1.6) % 1;
     for (const p of world.players.values()) p.alive = p.diedAt == null || t < p.diedAt;
     world.pose(t, dt * speed, walk);
-    const p = watch && world.players.get(watch);
-    const info = p && p.info;
-    let label = info ? (info.side === 1 ? 'Terrorist' : 'Counter-Terrorist') : '';
-    if (info && info.side === 1) label += ` · alive ${secs(Math.max(0, Math.min(t, p.diedAt == null ? t : p.diedAt) - freeze) * 1000)}`;
-    view.render(watch, dt, label);
+
+    const tp = watchT && world.players.get(watchT);
+    if (closest && tp && tp.cur && now - closestAt > 300) {
+      closestAt = now;
+      let best = null, bd = Infinity;
+      for (const c of world.players.values()) if (c.side === 2 && c.cur) { const d = c.origin.distanceTo(tp.origin); if (d < bd) { bd = d; best = c; } }
+      const curC = watchCT && world.players.get(watchCT);
+      const curD = curC && curC.cur ? curC.origin.distanceTo(tp.origin) : Infinity;
+      if (best && best.key !== watchCT && bd < curD * 0.85) { watchCT = best.key; fill(); }
+    }
+    const cp = watchCT && world.players.get(watchCT);
+    const dist = tp && tp.cur && cp && cp.cur ? Math.round(tp.origin.distanceTo(cp.origin)) : null;
+    const tAlive = tp ? Math.max(0, Math.min(t, tp.diedAt == null ? t : tp.diedAt) - freeze) : 0;
+    tView.render(watchT, dt, tp && tp.cur ? `Terrorist · alive ${secs(tAlive * 1000)}` : '');
+    ctView.render(watchCT, dt, cp && cp.cur ? (closest ? 'Closest CT' : 'Counter-Terrorist') + (dist != null ? ` · ${dist} units away` : '') : '');
+
+    // stabs pop up when the replay reaches them
+    const kh = rep.events.filter((e) => e.ms / 1000 <= t && e.ms / 1000 > t - 6).slice(-4).map((e) =>
+      `<div class="mx-kill">${e.kind === 'kill' ? `${nm(e.killer)} <span>stabbed</span> ${nm(e.victim)}` : `${nm(e.victim)} <span>${e.kind === 'fall' ? 'fell' : 'died'}</span>`}</div>`).join('');
+    if (kh !== killsHtml) { killsHtml = kh; $('.mx-rep-kills').innerHTML = kh; }
     $('.mx-time').textContent = t < freeze ? `Freeze ${clock(freeze - t)}` : `${clock(t - freeze)} / ${clock(end - freeze)}`;
     const seek = $('.rv-seek');
     if (document.activeElement !== seek) seek.value = String(Math.round((t / end) * 1000));
@@ -505,7 +543,7 @@ export async function mountMixReplay(root, rep, opts = {}) {
     destroy() {
       dead = true; cancelAnimationFrame(raf); window.removeEventListener('keydown', onKey);
       for (const k of [...world.players.keys()]) world.drop(k);
-      view.destroy();
+      tView.destroy(); ctView.destroy();
     }
   };
 }
