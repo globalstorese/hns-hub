@@ -41,7 +41,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.15"
+#define VERSION "5.16"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -114,8 +114,8 @@
 #define STAT_MAX      3000          // per-frame run stats kept per player (~30 s)
 #define REP_CHUNK     3200          // characters of replay frames per database row (for the web viewer)
 #define FEED_EVERY    0.5           // live gameplay on the website: one database write this often
-#define FEED_RATE     0.033         // a position about 30 times a second
-#define FEED_MAX      72            // positions kept per player (2.4 s)
+#define FEED_RATE     0.0155        // a position up to 60 times a second
+#define FEED_MAX      150           // positions kept per player (2.4 s)
 #define FEED_WINDOW   2.0           // every write carries this many seconds, so a missed write loses nothing
 #define FEED_DONE     12.0          // seconds a finished trick stays on the live page
 #define ST_DUCK       1
@@ -180,7 +180,7 @@ new g_recHead[33], g_recCount[33];
 new Float:g_lvS[33][FEED_MAX][REC_CELLS], g_lvN[33], g_lvHead[33], Float:g_lvLast[33];
 new g_lvTrick[33] = { -1, ... }, g_lvMs[33], Float:g_lvAt[33];
 new bool:g_feedEmpty, Float:g_feedBeat;
-new g_feed[100000];
+new g_feed[160000];
 new Float:g_recLast[33];
 // a #1 run waiting for its last frames before it is saved
 new g_saveTrick[33] = { -1, ... };
@@ -307,6 +307,9 @@ new bool:g_speedOn[33], Float:g_pre[33], bool:g_wasGround[33], g_hudSpeed;
 new g_invCode[33][33], g_invWith[33][35], g_tradeSince, g_tradeSeen[24], g_tradeSeenPos;
 // drops: minutes of real play (moving or doing tricks) on this connection
 #define TASK_DROPS    59600
+#define TASK_WEBCHAT  59700
+#define WEBCHAT_EVERY 1.5
+new g_webChatLast;
 #define DROP_EVERY    20          // active minutes between rolls for a regular party hat
 #define DROP_CHANCE   10          // % chance at each of those rolls
 #define DROP_WEEK     3           // regular hats a player can get from drops per 7 days
@@ -485,6 +488,7 @@ public plugin_init()
 	set_task(POLL_EVERY, "task_Poll", TASK_POLL, _, _, "b");
 	set_task(60.0, "task_LoadAdmins", TASK_ADMINS, _, _, "b");
 	set_task(8.0, "task_Items", TASK_ITEMS, _, _, "b");
+	set_task(WEBCHAT_EVERY, "task_WebChat", TASK_WEBCHAT, _, _, "b");
 	set_task(60.0, "task_Drops", TASK_DROPS, _, _, "b");
 	register_srvcmd("kt_give", "srv_Give");
 	g_tradeSince = get_systime() - 5;
@@ -2435,6 +2439,7 @@ db_init()
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_duels (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, map VARCHAR(64) NOT NULL DEFAULT '', mode TINYINT NOT NULL DEFAULT 1, a_steamid VARCHAR(32) NOT NULL DEFAULT '', a_name VARCHAR(64) NOT NULL DEFAULT '', b_steamid VARCHAR(32) NOT NULL DEFAULT '', b_name VARCHAR(64) NOT NULL DEFAULT '', winner TINYINT NOT NULL DEFAULT -1, time_ms INT UNSIGNED NOT NULL DEFAULT 0, tricks VARCHAR(255) NOT NULL DEFAULT '', reason VARCHAR(32) NOT NULL DEFAULT '', played_at INT UNSIGNED NOT NULL DEFAULT 0, KEY idx_a (a_steamid), KEY idx_b (b_steamid)) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_replays (trick_id INT UNSIGNED NOT NULL PRIMARY KEY, map VARCHAR(64) NOT NULL DEFAULT '', time_ms INT UNSIGNED NOT NULL DEFAULT 0, name VARCHAR(64) NOT NULL DEFAULT '', saved_at INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_replay_frames (trick_id INT UNSIGNED NOT NULL, chunk SMALLINT UNSIGNED NOT NULL, data TEXT NOT NULL, PRIMARY KEY (trick_id, chunk)) DEFAULT CHARSET=ascii");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_chat (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, src TINYINT NOT NULL DEFAULT 0, steamid VARCHAR(32) NOT NULL DEFAULT '', name VARCHAR(64) NOT NULL DEFAULT '', text VARCHAR(200) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0, delivered TINYINT NOT NULL DEFAULT 0, KEY idx_web (src, delivered)) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_live_feed (id TINYINT NOT NULL PRIMARY KEY, updated INT UNSIGNED NOT NULL DEFAULT 0, map VARCHAR(64) NOT NULL DEFAULT '', data MEDIUMTEXT NOT NULL) DEFAULT CHARSET=utf8mb4");
 		// run stats (columns that already exist fail quietly)
 		sql_exec_quiet("ALTER TABLE tj_times ADD COLUMN max_speed SMALLINT UNSIGNED NULL");
@@ -4009,7 +4014,58 @@ all_chat(id)
 	get_user_authid(id, auth, charsmax(auth));
 	copy(tname, charsmax(tname), myteam == 1 ? "TERRORIST" : myteam == 2 ? "CT" : "SPECTATOR");
 	log_message("^"%s<%d><%s><%s>^" %s ^"%s^"", name, get_user_userid(id), auth, tname, team ? "say_team" : "say", msg);
+
+	// everyone's chat (not team chat) also shows on the website's Live Gameplay page
+	if (!team && g_tuple != Empty_Handle && g_mysql)
+	{
+		new ename[80], emsg[400], q[640];
+		sql_escape(name, ename, charsmax(ename));
+		sql_escape(msg, emsg, charsmax(emsg));
+		formatex(q, charsmax(q), "INSERT INTO tj_chat (src, steamid, name, text, created, delivered) VALUES (0, '%s', '%s', '%s', %d, 1)", g_steam[id], ename, emsg, get_systime());
+		SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
+	}
 	return PLUGIN_HANDLED;
+}
+
+// ---------------------------------------------------------------------
+// Chat from the website (Live Gameplay page): shown to everyone in game
+// as  From Kaytos.com - name: message
+// ---------------------------------------------------------------------
+public task_WebChat()
+{
+	if (g_tuple == Empty_Handle || !g_mysql)
+		return;
+	new q[256];
+	formatex(q, charsmax(q), "SELECT id, name, text FROM tj_chat WHERE src = 1 AND delivered = 0 AND id > %d AND created > %d ORDER BY id LIMIT 8", g_webChatLast, get_systime() - 60);
+	SQL_ThreadQuery(g_tuple, "sql_WebChat", q);
+}
+
+public sql_WebChat(failstate, Handle:query, error[], errnum, data[], size, Float:qtime)
+{
+	if (failstate != TQUERY_SUCCESS)
+		return;
+	new ids[256], len = 0, name[64], text[200];
+	while (SQL_MoreResults(query))
+	{
+		new id = SQL_ReadResult(query, 0);
+		SQL_ReadResult(query, 1, name, charsmax(name));
+		SQL_ReadResult(query, 2, text, charsmax(text));
+		SQL_NextRow(query);
+		if (id <= g_webChatLast)
+			continue;
+		g_webChatLast = id;
+		for (new i = 0; name[i]; i++) if (name[i] < 32) name[i] = ' ';
+		for (new i = 0; text[i]; i++) if (text[i] < 32) text[i] = ' ';
+		client_print_color(0, print_team_default, "^4From Kaytos.com^1 - ^4%s^1: %s", name, text);
+		if (len < charsmax(ids) - 12)
+			len += formatex(ids[len], charsmax(ids) - len, "%s%d", len ? "," : "", id);
+	}
+	if (len)
+	{
+		new q[320];
+		formatex(q, charsmax(q), "UPDATE tj_chat SET delivered = 1 WHERE id IN (%s)", ids);
+		SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
+	}
 }
 
 public cmd_Replay(id)
@@ -5399,7 +5455,7 @@ public task_Feed()
 			continue;
 		if (now - g_lvLast[id] > 1.0)          // dead or spectating: nothing new to show
 			continue;
-		if (len > max - 4000)
+		if (len > max - 8000)
 			break;
 		get_user_name(id, name, charsmax(name));
 		feed_text(name, ename, charsmax(ename));

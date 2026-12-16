@@ -84,6 +84,44 @@ async function ensureFeed(db) {
     map VARCHAR(64) NOT NULL DEFAULT '', data MEDIUMTEXT NOT NULL) DEFAULT CHARSET=utf8mb4`).catch(() => {});
   feedReady = true;
 }
+// Chat between the website (Live Gameplay page) and the game. trickjump.amxx 5.16 writes
+// the game's chat (src 0) and shows website messages (src 1) in game as
+// "From Kaytos.com - name: message".
+let chatReady = false;
+async function ensureChat(db) {
+  if (chatReady) return;
+  await db.query(`CREATE TABLE IF NOT EXISTS tj_chat (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, src TINYINT NOT NULL DEFAULT 0,
+    steamid VARCHAR(32) NOT NULL DEFAULT '', name VARCHAR(64) NOT NULL DEFAULT '', text VARCHAR(200) NOT NULL DEFAULT '',
+    created INT UNSIGNED NOT NULL DEFAULT 0, delivered TINYINT NOT NULL DEFAULT 0, KEY idx_web (src, delivered)) DEFAULT CHARSET=utf8mb4`);
+  chatReady = true;
+}
+let chatMemo = { at: 0, list: [] };
+async function recentChat(db) {
+  if (Date.now() - chatMemo.at < 900) return chatMemo.list;
+  await ensureChat(db);
+  const [rows] = await db.query('SELECT id, src, steamid, name, text, created FROM tj_chat WHERE created > ? ORDER BY id DESC LIMIT 40', [now() - 6 * 3600]);
+  const list = rows.reverse().map((r) => ({ id: String(r.id), from: r.src === 1 ? 'web' : 'game', player: r.steamid || null, name: r.name, text: r.text, at: iso(r.created) }));
+  chatMemo = { at: Date.now(), list };
+  return list;
+}
+const CHAT_MAX = 120;
+export async function sendChat(db, me, body) {
+  await ensureChat(db);
+  // one line of plain text: no control characters, no doubled spaces
+  const text = String((body && body.text) || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!text) throw new HttpError(400, 'Write a message first.');
+  if (text.length > CHAT_MAX) throw new HttpError(400, `Messages can be at most ${CHAT_MAX} characters.`);
+  const t = now();
+  const [[{ recent, last }]] = await db.query(
+    'SELECT COUNT(*) AS recent, MAX(created) AS last FROM tj_chat WHERE src = 1 AND steamid = ? AND created > ?', [me.steamid, t - 60]);
+  if (Number(last) > t - 3) throw new HttpError(429, 'Slow down a little: one message every few seconds.');
+  if (Number(recent) >= 12) throw new HttpError(429, 'That is a lot of messages. Wait a minute and try again.');
+  const name = String(me.name || 'Player').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 32);
+  await db.query('INSERT INTO tj_chat (src, steamid, name, text, created, delivered) VALUES (1, ?, ?, ?, ?, 0)', [me.steamid, name, text, t]);
+  chatMemo.at = 0;
+  return { ok: true };
+}
+
 // The latest finished tricks, for the Live Gameplay page (kept 3 s: the page asks twice a second).
 let doneMemo = { at: 0, list: [] };
 async function recentCompletions(db) {
@@ -125,7 +163,7 @@ export async function liveFeed(db) {
     maxPlayers: Number(srv.max_players),
     address: /^\d{1,3}(\.\d{1,3}){3}:\d{1,5}$/.test(srv.address) && !srv.address.startsWith('0.') ? srv.address : null
   } : null;
-  if (!row || row.updated < t - FEED_STALE) return { online: false, server, map: row ? row.map : null, players: [], completed: await recentCompletions(db) };
+  if (!row || row.updated < t - FEED_STALE) return { online: false, server, map: row ? row.map : null, players: [], completed: await recentCompletions(db), chat: await recentChat(db) };
   const lines = String(row.data || '').split('\n');
   const head = lines[0].split('|');
   const players = [];
@@ -147,7 +185,7 @@ export async function liveFeed(db) {
   }
   const pics = await avatarsFor(db, players.map((p) => p.id).filter(Boolean), 4);
   for (const p of players) p.avatar = (p.id && pics.get(p.id)) || null;
-  return { online: true, server, map: row.map, serverMs: Number(head[1]) || 0, age: Math.max(0, t - row.updated), players, completed: await recentCompletions(db) };
+  return { online: true, server, map: row.map, serverMs: Number(head[1]) || 0, age: Math.max(0, t - row.updated), players, completed: await recentCompletions(db), chat: await recentChat(db) };
 }
 
 // Overview: every trick by tier with its record, leaderboard and latest runs.

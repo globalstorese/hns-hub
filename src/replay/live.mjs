@@ -73,7 +73,7 @@ export async function mountLive(root, opts) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x1d2c42);
-  scene.fog = new THREE.Fog(0x1d2c42, 2500, 9000);
+  scene.fog = new THREE.Fog(0x5f7fa6, 4000, 14000);
   const camera = new THREE.PerspectiveCamera(80, 16 / 9, 2, 20000);
   buildMap(scene, renderer);
 
@@ -108,6 +108,7 @@ export async function mountLive(root, opts) {
   function takeFeed(feed) {
     state = feed;
     if (opts.onCompleted && feed.completed) opts.onCompleted(feed.completed);
+    if (opts.onChat && feed.chat) opts.onChat(feed.chat);
     if (!feed.online || feed.map !== LIVE_MAP) {
       for (const uid of [...players.keys()]) dropPlayer(uid);
       renderT = null; newest = 0; lags = []; lag = null;

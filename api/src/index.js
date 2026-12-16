@@ -69,6 +69,12 @@ async function route(request, env, db) {
   if (method === 'POST' && a === 'auth' && b === 'pair' && c === 'poll') return player.pairPoll(db, env, await readBody(request));
   if (method === 'POST' && a === 'auth' && b === 'pair' && c === 'confirm') return player.pairConfirm(db, env, request);
 
+  // Live Gameplay chat: signed-in players write to the Trick Jump server
+  if (method === 'POST' && a === 'tj' && b === 'chat' && !c) {
+    const me = await player.authPlayer(db, env, request);
+    return tj.sendChat(db, me, await readBody(request));
+  }
+
   // Signed-in players: queue and queue mixes
   if (a === 'me' || a === 'queue' || a === 'qmatch') {
     const me = await player.authPlayer(db, env, request);

@@ -41,7 +41,7 @@ export async function mount(root, rep) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x1d2c42);
-  scene.fog = new THREE.Fog(0x1d2c42, 2500, 9000);
+  scene.fog = new THREE.Fog(0x5f7fa6, 4000, 14000);
   const camera = new THREE.PerspectiveCamera(80, 16 / 9, 2, 20000);
   buildMap(scene, renderer);
   const ghost = buildGhost();

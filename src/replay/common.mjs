@@ -64,6 +64,7 @@ export function buildMap(scene, renderer) {
     scene.add(new THREE.Mesh(geo, mat));
   }
   buildLadders(scene);
+  buildSky(scene);
 }
 
 const texCache = new Map();
@@ -104,6 +105,46 @@ function buildLadders(scene) {
   const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tx, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
   mesh.renderOrder = 5;
   scene.add(mesh);
+}
+
+// The map's sky (cm-twildes_): six pictures on a big box that moves with the camera.
+// GoldSrc sides (game axes): rt = +x, lf = -x, bk = +y, ft = -y, up = +z, dn = -z. On a side,
+// the picture's top is up and its left edge is on your left when you face it. The up and
+// down pictures are turned to meet their sides (checked against the matching edges).
+export function buildSky(scene) {
+  const S = 7000;
+  const V = (x, y, z) => [x * S, z * S, -y * S];                 // game -> three
+  const left = (n) => [-n[1], n[0], 0];                            // up x n
+  const faces = [];
+  for (const [side, n] of [['rt', [1, 0, 0]], ['lf', [-1, 0, 0]], ['bk', [0, 1, 0]], ['ft', [0, -1, 0]]]) {
+    const l = left(n);
+    const at = (a, b) => V(n[0] + l[0] * a, n[1] + l[1] * a, b);  // a: +1 = left edge, b: +1 = top
+    faces.push([side, [at(1, -1), at(-1, -1), at(-1, 1), at(1, 1)]]);
+  }
+  // corners in order: uv (0,0), (1,0), (1,1), (0,1)
+  faces.push(['up', [V(-1, 1, 1), V(1, 1, 1), V(1, -1, 1), V(-1, -1, 1)]]);
+  faces.push(['dn', [V(-1, -1, -1), V(1, -1, -1), V(1, 1, -1), V(-1, 1, -1)]]);
+  const group = new THREE.Group();
+  const loader = new THREE.TextureLoader();
+  for (const [side, c] of faces) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(c.flat(), 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+    geo.setIndex([0, 1, 2, 0, 2, 3]);
+    const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, depthWrite: false, depthTest: false, fog: false, color: 0x2a3b55 });
+    loader.load(`maps/sky/${side}.jpg`, (tx) => {
+      tx.colorSpace = THREE.SRGBColorSpace; tx.wrapS = tx.wrapT = THREE.ClampToEdgeWrapping;
+      mat.map = tx; mat.color.set(0xffffff); mat.needsUpdate = true;
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = -10; mesh.frustumCulled = false;
+    group.add(mesh);
+  }
+  group.onBeforeRender = () => {};
+  scene.add(group);
+  // keep the sky centred on the camera
+  scene.onBeforeRender = (r, sc, cam) => group.position.copy(cam.position);
+  return group;
 }
 
 export function dir(pitch, yaw) {

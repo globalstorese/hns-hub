@@ -1323,10 +1323,62 @@ async function screenTjLive(watch) {
     </section>
     <section class="card rv lv-card" id="lv-root"><div class="loading">Loading live gameplay…</div></section>
     <p class="rv-help">In Free view, drag to turn and scroll to zoom · Amber = ladder</p>
-    <section class="card lv-done-card">
-      <div class="card-head"><h2>Completed tricks</h2><span class="small muted">Latest finishes on the server</span></div>
-      <div id="lv-done-list"><div class="loading">Loading…</div></div>
-    </section>`;
+    <div class="lv-bottom">
+      <section class="card lv-chat-card">
+        <div class="card-head"><h2>Chat</h2><span class="small muted">With everyone on the server</span></div>
+        <div class="lv-chat" id="lv-chat" aria-live="polite"><div class="loading">Loading…</div></div>
+        <form class="lv-chat-form" id="lv-chat-form" autocomplete="off">
+          <input id="lv-chat-input" maxlength="120" placeholder="Write to the players in game…" aria-label="Chat message">
+          <button class="btn primary" type="submit">Send</button>
+        </form>
+        <p class="lv-chat-note small muted" id="lv-chat-note">Shows in game as <b>From Kaytos.com - your name</b>.</p>
+      </section>
+      <section class="card lv-done-card">
+        <div class="card-head"><h2>Completed tricks</h2><span class="small muted">Latest finishes on the server</span></div>
+        <div id="lv-done-list"><div class="loading">Loading…</div></div>
+      </section>
+    </div>`;
+  // chat: messages from the game and from the website, newest at the bottom
+  let chatKey = '';
+  const showChat = (list) => {
+    const box = document.getElementById('lv-chat');
+    const key = list.length ? list[list.length - 1].id + ':' + list.length : 'none';
+    if (!box || key === chatKey) return;
+    chatKey = key;
+    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    box.innerHTML = list.length ? list.map((m) => `
+      <div class="lv-msg ${m.from}">
+        <span class="lv-src" title="${m.from === 'web' ? 'Sent from the website' : 'Sent in game'}">${m.from === 'web' ? 'Web' : 'Game'}</span>
+        <span class="lv-msg-body"><b>${esc(m.name)}</b> ${esc(m.text)}</span>
+        <span class="lv-msg-time muted">${esc(new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}</span>
+      </div>`).join('') : '<div class="empty small">No messages yet. Say hi!</div>';
+    if (atBottom || !box.dataset.seen) { box.scrollTop = box.scrollHeight; box.dataset.seen = '1'; }
+  };
+  const chatForm = document.getElementById('lv-chat-form');
+  const chatInput = document.getElementById('lv-chat-input');
+  const signedIn = () => typeof play !== 'undefined' && play && play.account;
+  if (!signedIn()) {
+    chatInput.disabled = true;
+    chatInput.placeholder = 'Sign in through Steam to chat';
+    chatForm.querySelector('button').disabled = true;
+  }
+  chatForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const text = chatInput.value.trim();
+    if (!text || !signedIn()) return;
+    const btn = chatForm.querySelector('button');
+    btn.disabled = true;
+    try {
+      await hns.account.call('POST', '/tj/chat', { text });
+      chatInput.value = '';
+      document.getElementById('lv-chat-note').innerHTML = 'Sent. It shows in game in a second or two as <b>From Kaytos.com - ' + esc(play.account.name) + '</b>.';
+    } catch (err) {
+      toast(cleanError(err), 'error');
+    } finally {
+      btn.disabled = false;
+      chatInput.focus();
+    }
+  });
   let doneKey = '';
   const KIND = { record: ['Record', 'rec'], pb: ['PB', 'pb'], first: ['First time', 'first'], run: ['', ''] };
   const showCompleted = (list) => {
@@ -1353,6 +1405,7 @@ async function screenTjLive(watch) {
     replayView = await window.KTReplay.mountLive(box, {
       fetchFeed: () => hns.tjLive(),
       onCompleted: showCompleted,
+      onChat: showChat,
       watch: watch || null,
       onWatch: (p) => { if (p.id && location.hash.startsWith('#/tj-live')) history.replaceState(null, '', '#/tj-live/' + encodeURIComponent(p.id)); }
     });
