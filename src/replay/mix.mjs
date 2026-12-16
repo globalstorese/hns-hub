@@ -156,18 +156,27 @@ function makeWorld() {
     },
     player(key, name, side) {
       let p = players.get(key);
-      if (p && p.side !== side) { this.drop(key); p = null; }
       if (!p) {
         const ghost = buildGhost(SIDE_TINT[side] || 0xd8f6ff);
         const tag = nameTag(name, side);
         scene.add(ghost.group); scene.add(tag);
-        p = { key, name, side, ghost, tag, frames: [], cur: null, alive: true };
+        // sides: when the player changed team (live: a stab swaps the T and the CT), so the
+        // colour and the window they show in change at the moment the stab is drawn, not earlier
+        p = { key, name, side, ghost, tag, frames: [], cur: null, alive: true, sides: [{ t: -Infinity, side }], feedSide: side };
         players.set(key, p);
       } else if (p.name !== name) {
-        scene.remove(p.tag); p.tag.material.map.dispose();
-        p.tag = nameTag(name, side); scene.add(p.tag); p.name = name;
+        scene.remove(p.tag); p.tag.material.map.dispose(); p.tag.material.dispose();
+        p.tag = nameTag(name, p.side); scene.add(p.tag); p.name = name;
       }
       return p;
+    },
+    // show a player as T or CT: ghost colour and name tag
+    look(p, side) {
+      if (p.side === side) return;
+      p.side = side;
+      p.ghost.group.traverse((o) => { if (o.material && o.material.color) o.material.color.set(SIDE_TINT[side] || 0xd8f6ff); });
+      scene.remove(p.tag); p.tag.material.map.dispose(); p.tag.material.dispose();
+      p.tag = nameTag(p.name, side); scene.add(p.tag);
     },
     nade(no) {
       let n = nades.get(no);
@@ -243,11 +252,17 @@ function makeWorld() {
       if (!p) return;
       scene.remove(p.ghost.group); scene.remove(p.tag);
       p.tag.material.map.dispose(); p.tag.material.dispose();
+      p.ghost.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
       players.delete(key);
     },
     // move everyone to this moment
     pose(time, dt, walk) {
       for (const p of players.values()) {
+        if (p.sides.length > 1) {
+          let side = p.sides[0].side;
+          for (const c of p.sides) if (time == null || c.t <= time) side = c.side;
+          this.look(p, side);
+        }
         const s = p.alive !== false && time != null ? sample(p.frames, time) : null;
         p.cur = s;
         if (!s) { p.ghost.group.visible = false; p.tag.visible = false; continue; }
@@ -286,7 +301,12 @@ function makeView(root, world, opts) {
   const $ = (s) => root.querySelector(s);
   const canvas = $('canvas');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  let onScreen = true;
+  const io = new IntersectionObserver((en) => { onScreen = en[0].isIntersecting; });
+  io.observe(canvas);
+  const setText = (sel, v) => { const el = $(sel); v = String(v); if (el.textContent !== v) el.textContent = v; };
+  const setHidden = (sel, v) => { const el = $(sel); if (el.hidden !== v) el.hidden = v; };
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const camera = new THREE.PerspectiveCamera(80, 16 / 9, 2, 20000);
   let camMode = 'chase';
@@ -341,10 +361,10 @@ function makeView(root, world, opts) {
           camera.position.copy(p.origin).add(new THREE.Vector3(-Math.cos(cy) * Math.cos(free.pitch), Math.sin(free.pitch), Math.sin(cy) * Math.cos(free.pitch)).multiplyScalar(free.dist));
           camera.lookAt(p.origin);
         }
-        $('.mx-name').textContent = p.name;
-        $('.mx-where').textContent = label || '';
-        $('.rv-u').textContent = Math.round(s.speed);
-        $('.mx-dead').hidden = true;
+        setText('.mx-name', p.name);
+        setText('.mx-where', label || '');
+        setText('.rv-u', Math.round(s.speed));
+        setHidden('.mx-dead', true);
       } else {
         // nobody to follow (or they died): look over the map from above
         const pts = [...world.players.values()].filter((q) => q.cur);
@@ -352,12 +372,12 @@ function makeView(root, world, opts) {
         const a = performance.now() / 1000 * 0.06;
         camera.position.set(overview.x + Math.cos(a) * 900, overview.y + 700, overview.z + Math.sin(a) * 900);
         camera.lookAt(overview);
-        $('.mx-name').textContent = p ? p.name : '';
-        $('.mx-where').textContent = p ? 'Dead' : '';
-        $('.rv-u').textContent = '0';
-        $('.mx-dead').hidden = !p;
+        setText('.mx-name', p ? p.name : '');
+        setText('.mx-where', p ? 'Dead' : '');
+        setText('.rv-u', '0');
+        setHidden('.mx-dead', !p);
       }
-      renderer.render(world.scene, camera);
+      if (onScreen) renderer.render(world.scene, camera);
     },
     // only a soft glow over the CT view (never a white screen), plus how hard the flash was
     flash(f) {
@@ -368,7 +388,7 @@ function makeView(root, world, opts) {
       if (tag.textContent !== t) { tag.textContent = t; tag.hidden = !t; }
     },
     empty(text) { const el = $('.lv-empty'); el.innerHTML = text ? `<div><b>${esc(text)}</b></div>` : ''; el.hidden = !text; },
-    destroy() { ro.disconnect(); renderer.dispose(); }
+    destroy() { ro.disconnect(); io.disconnect(); renderer.dispose(); }
   };
 }
 
@@ -426,6 +446,7 @@ export async function mountMixLive(root, opts) {
     const serverT = feed.serverMs / 1000;
     if (serverT + 2 < lastServer) { for (const k of [...world.players.keys()]) world.drop(k); renderT = null; newest = 0; lags = []; lag = null; }
     lastServer = serverT;
+    events = (feed.events || []).map((e) => ({ t: e.ms / 1000, kind: KIND[e.kind] || 'died', actor: e.killer ? uidKey(e.killer) : null, target: e.victim ? uidKey(e.victim) : null, v1: e.v1, v2: e.v2 }));
     const seen = new Set();
     for (const info of feed.players) {
       const key = uidKey(info.uid);
@@ -434,6 +455,14 @@ export async function mountMixLive(root, opts) {
       p.info = info;
       p.alive = info.alive;
       const lastT = p.frames.length ? p.frames[p.frames.length - 1].t : -1;
+      if (info.side !== p.feedSide) {
+        // changed team: at the stab that caused it if we have it, else where our positions end
+        const since = p.sides[p.sides.length - 1].t;
+        const k = [...events].reverse().find((e) => e.kind === 'kill' && (e.actor === key || e.target === key) && e.t > since);
+        p.sides.push({ t: k ? k.t : Math.max(lastT, since + 0.001), side: info.side });
+        p.feedSide = info.side;
+      }
+      while (p.sides.length > 2 && p.sides[1].t < newest - KEEP) p.sides.shift();
       for (const v of info.s) {
         const f = toFrame(v, 0);
         if (f.t <= lastT + 0.001) continue;
@@ -443,7 +472,6 @@ export async function mountMixLive(root, opts) {
       while (p.frames.length > 2 && p.frames[0].t < newest - KEEP) p.frames.shift();
     }
     for (const k of [...world.players.keys()]) if (!seen.has(k)) world.drop(k);
-    events = (feed.events || []).map((e) => ({ t: e.ms / 1000, kind: KIND[e.kind] || 'died', actor: e.killer ? uidKey(e.killer) : null, target: e.victim ? uidKey(e.victim) : null, v1: e.v1, v2: e.v2 }));
     const inFeed = new Set();
     for (const g of feed.nades || []) {
       inFeed.add(g.no);
