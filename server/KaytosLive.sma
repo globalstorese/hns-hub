@@ -26,7 +26,7 @@
 #include <hns_matchsystem>
 
 #define PLUGIN  "KAYTOS Live"
-#define VERSION "1.1"
+#define VERSION "1.2"
 #define AUTHOR  "KAYTOS"
 
 #define TASK_FEED     72000
@@ -48,6 +48,8 @@
 #define KEEP_MIXES    15
 #define ST_DUCK       1
 #define ST_GROUND     2
+// bits 2-4 of the state: what the player holds (0 knife, 1 flashbang, 2 smoke, 3 HE, 4 anything else)
+#define ST_WSHIFT     4
 
 #define PH_NONE       0
 #define PH_FREEZE     1
@@ -62,6 +64,7 @@ new g_map[64];
 new Float:g_lvS[MAX_PLAYERS + 1][FEED_MAX][REC_CELLS], g_lvN[MAX_PLAYERS + 1], g_lvHead[MAX_PLAYERS + 1], Float:g_lvLast[MAX_PLAYERS + 1];
 new Float:g_evAt[EV_MAX], g_evKind[EV_MAX], g_evActor[EV_MAX], g_evTarget[EV_MAX], g_evV1[EV_MAX], g_evV2[EV_MAX], g_evHead, g_evCount;
 // flashbangs in the air: entity, number, who threw it, positions (time x y z), when it popped
+new g_gnKind[GN_MAX];
 new g_gnEnt[GN_MAX], g_gnNo[GN_MAX], g_gnThrower[GN_MAX], g_gnRs[GN_MAX], g_gnN[GN_MAX], Float:g_gnS[GN_MAX][GN_SAMPLES][4], Float:g_gnPop[GN_MAX], Float:g_gnThrown[GN_MAX];
 new g_gnCounter, Float:g_gnLast;
 new g_feed[100000];
@@ -89,8 +92,13 @@ new Array:g_rNades;                 // round flashbangs: number, thrower rs, fra
 #define EVK_STAB    5       // knife right click (stab)
 #define EVK_HIT     6       // knife hit: v1 = damage
 #define EVK_FLASHED 7       // actor flashed target: v1 = ms blind, v2 = how white (0-255)
-#define EVK_THROW   8       // actor threw flashbang number v1
-#define EVK_POP     9       // flashbang number v1 popped
+#define EVK_THROW   8       // actor threw grenade number v1, v2 = kind (1 flash, 2 smoke, 3 HE)
+#define EVK_POP     9       // grenade number v1 popped, v2 = kind
+
+#define NK_FLASH    1
+#define NK_SMOKE    2
+#define NK_HE       3
+#define SMOKE_KEEP  24.0    // seconds a smoke cloud stays in the live feed
 
 public plugin_init()
 {
@@ -100,6 +108,10 @@ public plugin_init()
 	RegisterHookChain(RG_CBasePlayer_TakeDamage, "OnTakeDamage", true);
 	RegisterHookChain(RG_ThrowFlashbang, "OnThrowFlash", true);
 	RegisterHookChain(RG_CGrenade_ExplodeFlashbang, "OnFlashPop", false);
+	RegisterHookChain(RG_ThrowSmokeGrenade, "OnThrowSmoke", true);
+	RegisterHookChain(RG_CGrenade_ExplodeSmokeGrenade, "OnNadePop", false);
+	RegisterHookChain(RG_ThrowHeGrenade, "OnThrowHe", true);
+	RegisterHookChain(RG_CGrenade_ExplodeHeGrenade, "OnNadePop", false);
 	RegisterHookChain(RG_PlayerBlind, "OnBlind", true);
 	RegisterHam(Ham_Weapon_PrimaryAttack, "weapon_knife", "OnKnifeSlash", 1);
 	RegisterHam(Ham_Weapon_SecondaryAttack, "weapon_knife", "OnKnifeStab", 1);
@@ -107,7 +119,7 @@ public plugin_init()
 	get_mapname(g_map, charsmax(g_map));
 	strtolower(g_map);
 	g_rEvents = ArrayCreate(6);
-	g_rNades = ArrayCreate(3);
+	g_rNades = ArrayCreate(4);
 	set_task(FEED_EVERY, "task_Feed", TASK_FEED, _, _, "b");
 }
 
@@ -208,7 +220,15 @@ public fw_PostThink(id)
 	new Float:o[3], Float:a[3], flags = pev(id, pev_flags);
 	pev(id, pev_origin, o);
 	pev(id, pev_v_angle, a);
-	new Float:st = float(((flags & FL_DUCKING) ? ST_DUCK : 0) | ((flags & FL_ONGROUND) ? ST_GROUND : 0));
+	new wcode = 4;
+	switch (get_user_weapon(id))
+	{
+		case CSW_KNIFE: wcode = 0;
+		case CSW_FLASHBANG: wcode = 1;
+		case CSW_SMOKEGRENADE: wcode = 2;
+		case CSW_HEGRENADE: wcode = 3;
+	}
+	new Float:st = float(((flags & FL_DUCKING) ? ST_DUCK : 0) | ((flags & FL_ONGROUND) ? ST_GROUND : 0) | (wcode * ST_WSHIFT));
 	if (live)
 	{
 		g_lvLast[id] = now;
@@ -302,17 +322,19 @@ public task_Feed()
 			continue;
 		len += formatex(g_feed[len], cap - len, "^nE|%d|%d|%d|%d|%d|%d", floatround(g_evAt[k] * 1000.0), g_evKind[k], g_evActor[k], g_evTarget[k], g_evV1[k], g_evV2[k]);
 	}
-	// flashbangs: G|number|thrower userid|popped ms (0 = still flying)|ms,x,y,z;...
+	// grenades: G|number|thrower userid|popped ms (0 = still flying)|kind|ms,x,y,z;...
+	// a smoke stays listed while its cloud is up, with just where it popped
 	for (new g = 0; g < GN_MAX; g++)
 	{
 		if (!g_gnNo[g] || !g_gnN[g] || len > cap - 6000)
 			continue;
-		if (g_gnPop[g] > 0.0 && now - g_gnPop[g] > FEED_WINDOW + 1.0)
+		new bool:smoke = g_gnKind[g] == NK_SMOKE;
+		if (g_gnPop[g] > 0.0 && now - g_gnPop[g] > (smoke ? SMOKE_KEEP : FEED_WINDOW + 1.0))
 			continue;
-		len += formatex(g_feed[len], cap - len, "^nG|%d|%d|%d|", g_gnNo[g], g_gnThrower[g], g_gnPop[g] > 0.0 ? floatround(g_gnPop[g] * 1000.0) : 0);
+		len += formatex(g_feed[len], cap - len, "^nG|%d|%d|%d|%d|", g_gnNo[g], g_gnThrower[g], g_gnPop[g] > 0.0 ? floatround(g_gnPop[g] * 1000.0) : 0, g_gnKind[g]);
 		for (new i = 0; i < g_gnN[g]; i++)
 		{
-			if (now - g_gnS[g][i][0] > FEED_WINDOW + 0.5)
+			if (now - g_gnS[g][i][0] > FEED_WINDOW + 0.5 && !(smoke && i == g_gnN[g] - 1))
 				continue;
 			len += formatex(g_feed[len], cap - len, "%d,%d,%d,%d;", floatround(g_gnS[g][i][0] * 1000.0), floatround(g_gnS[g][i][1] * 10.0), floatround(g_gnS[g][i][2] * 10.0), floatround(g_gnS[g][i][3] * 10.0));
 		}
@@ -528,6 +550,13 @@ public OnTakeDamage(victim, inflictor, attacker, Float:damage, bits)
 // flashbangs: the throw, the flight, the pop, and who got blinded
 // ---------------------------------------------------------------------
 public OnThrowFlash(id, Float:start[3], Float:velocity[3], Float:time)
+	return nade_thrown(id, start, NK_FLASH);
+public OnThrowSmoke(id, Float:start[3], Float:velocity[3], Float:time, usEvent)
+	return nade_thrown(id, start, NK_SMOKE);
+public OnThrowHe(id, Float:start[3], Float:velocity[3], Float:time, team, usEvent)
+	return nade_thrown(id, start, NK_HE);
+
+nade_thrown(id, const Float:start[3], kind)
 {
 	new ent = GetHookChainReturn(ATYPE_INTEGER);
 	if (ent <= 0 || !is_entity(ent))
@@ -547,12 +576,16 @@ public OnThrowFlash(id, Float:start[3], Float:velocity[3], Float:time)
 	g_gnN[g] = 0;
 	g_gnPop[g] = 0.0;
 	g_gnThrown[g] = get_gametime();
+	g_gnKind[g] = kind;
 	nade_sample(g, start);
-	add_event(EVK_THROW, id, 0, g_gnCounter, 0);
+	add_event(EVK_THROW, id, 0, g_gnCounter, kind);
 	return HC_CONTINUE;
 }
 
 public OnFlashPop(ent)
+	return OnNadePop(ent);
+
+public OnNadePop(ent)
 {
 	for (new g = 0; g < GN_MAX; g++)
 	{
@@ -563,7 +596,7 @@ public OnFlashPop(ent)
 			nade_sample(g, o);
 			g_gnPop[g] = get_gametime();
 			g_gnEnt[g] = 0;
-			add_event(EVK_POP, 0, 0, g_gnNo[g], 0);
+			add_event(EVK_POP, 0, 0, g_gnNo[g], g_gnKind[g]);
 			nade_store(g);
 			break;
 		}
@@ -605,7 +638,7 @@ public fw_StartFrame()
 	}
 	// forget flashbangs that popped long ago
 	for (new g = 0; g < GN_MAX; g++)
-		if (g_gnNo[g] && g_gnPop[g] > 0.0 && now - g_gnPop[g] > 8.0)
+		if (g_gnNo[g] && g_gnPop[g] > 0.0 && now - g_gnPop[g] > (g_gnKind[g] == NK_SMOKE ? SMOKE_KEEP + 2.0 : 8.0))
 			g_gnNo[g] = 0;
 	return FMRES_IGNORED;
 }
@@ -633,8 +666,8 @@ nade_store(g)
 		f[4] = 0.0; f[5] = 0.0; f[6] = 0.0;
 		ArrayPushArray(fr, f);
 	}
-	new rec[3];
-	rec[0] = g_gnNo[g]; rec[1] = g_gnRs[g]; rec[2] = _:fr;
+	new rec[4];
+	rec[0] = g_gnNo[g]; rec[1] = g_gnRs[g]; rec[2] = _:fr; rec[3] = g_gnKind[g];
 	ArrayPushArray(g_rNades, rec);
 }
 
@@ -686,7 +719,7 @@ rec_clear()
 	for (new id = 1; id <= MaxClients; id++)
 		g_slotRs[id] = -1;
 	ArrayClear(g_rEvents);
-	new rec[3];
+	new rec[4];
 	for (new i = 0; i < ArraySize(g_rNades); i++)
 	{
 		ArrayGetArray(g_rNades, i, rec);
@@ -769,8 +802,9 @@ rec_save()
 			}
 		}
 	}
-	// flashbang flights: saved like a player called G<number> (the thrower is in the throw event)
-	new rec[3];
+	// grenade flights: saved like a player called G<number> (flashbang), S<number> (smoke) or H<number> (HE);
+	// the thrower is in the throw event
+	new rec[4];
 	for (new k = 0; k < ArraySize(g_rNades); k++)
 	{
 		ArrayGetArray(g_rNades, k, rec);
@@ -783,7 +817,7 @@ rec_save()
 			ArrayGetArray(nf, i, fr);
 			dl += formatex(data[dl], charsmax(data) - dl, "%d,%d,%d,%d,0,0,0;", floatround(fr[0]), floatround(fr[1] * 10.0), floatround(fr[2] * 10.0), floatround(fr[3] * 10.0));
 		}
-		formatex(fq, charsmax(fq), "REPLACE INTO kt_rec_frames (mix_key, round_no, steamid, chunk, data) VALUES (%d, %d, 'G%d', 0, '%s')", g_mixKey, g_round, rec[0], data);
+		formatex(fq, charsmax(fq), "REPLACE INTO kt_rec_frames (mix_key, round_no, steamid, chunk, data) VALUES (%d, %d, '%s%d', 0, '%s')", g_mixKey, g_round, rec[3] == NK_SMOKE ? "S" : rec[3] == NK_HE ? "H" : "G", rec[0], data);
 		SQL_ThreadQuery(g_tuple, "sql_Ignore", fq);
 	}
 }

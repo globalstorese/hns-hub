@@ -3,6 +3,7 @@
 // camera into it, and all windows draw the same moment every frame.
 import * as THREE from 'three';
 import { ST_DUCK, ST_GROUND, toThree, ensureMap, ensureTModel, buildMap, buildGhost, dir } from './common.mjs';
+import { ensureRigs, rigsReady, buildPlayer, buildWorldNade } from './rig.mjs';
 
 const POLL_MS = 500;
 const MARGIN = 1.0;            // live: seconds of buffer on top of the slowest recent delivery
@@ -83,6 +84,15 @@ function flashAt(events, key, time) {
   }
   return { w: Math.min(1, w), pct };
 }
+function puffTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  r.addColorStop(0, 'rgba(255,255,255,0.9)'); r.addColorStop(0.5, 'rgba(255,255,255,0.45)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 128, 128);
+  const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace;
+  return tx;
+}
 function glowTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 128;
   const g = c.getContext('2d');
@@ -132,6 +142,20 @@ function makeWorld() {
     return arcs[i];
   };
   const glow = glowTexture();
+  // the real T/CT model with animations; the simple ghost if those files did not load
+  const makeModel = (side) => rigsReady()
+    ? buildPlayer(side === 1 ? 't' : 'ct', SIDE_TINT[side])
+    : buildGhost(SIDE_TINT[side] || 0xd8f6ff, side === 1 ? 't' : 'ct');
+  // smoke clouds: soft see-through puffs where a smoke grenade went off
+  const puffTex = puffTexture();
+  const puffs = [];
+  const puffFor = (i) => {
+    while (puffs.length <= i) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffTex, transparent: true, depthWrite: false, color: 0xdfe4ea }));
+      sp.visible = false; sp.renderOrder = 5; scene.add(sp); puffs.push(sp);
+    }
+    return puffs[i];
+  };
   const pops = [];
   const popFor = (i) => {
     while (pops.length <= i) {
@@ -146,19 +170,20 @@ function makeWorld() {
     async setMap(name, renderer) {
       if (mapName === name) return;
       await ensureMap(name);
-      await ensureTModel();
+      await Promise.all([ensureTModel(), ensureRigs()]);
       for (const ch of [...scene.children]) scene.remove(ch);
       for (const p of players.values()) { scene.add(p.ghost.group); scene.add(p.tag); }
       for (const n of nades.values()) { scene.add(n.mesh); scene.add(n.trail); }
       for (const a of arcs) scene.add(a);
       for (const s of pops) scene.add(s);
+      for (const s of puffs) scene.add(s);
       buildMap(scene, renderer, name);
       mapName = name;
     },
     player(key, name, side) {
       let p = players.get(key);
       if (!p) {
-        const ghost = buildGhost(SIDE_TINT[side] || 0xd8f6ff, side === 1 ? 't' : 'ct');
+        const ghost = makeModel(side);
         const tag = nameTag(name, side);
         scene.add(ghost.group); scene.add(tag);
         // sides: when the player changed team (live: a stab swaps the T and the CT), so the
@@ -177,22 +202,25 @@ function makeWorld() {
       p.side = side;
       // a new team means the other model: T (leet) or CT (gign)
       const old = p.ghost.group;
-      p.ghost = buildGhost(SIDE_TINT[side] || 0xd8f6ff, side === 1 ? 't' : 'ct');
+      p.ghost = makeModel(side);
       p.ghost.group.position.copy(old.position); p.ghost.group.rotation.copy(old.rotation); p.ghost.group.visible = old.visible;
       scene.remove(old); scene.add(p.ghost.group);
       old.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
       scene.remove(p.tag); p.tag.material.map.dispose(); p.tag.material.dispose();
       p.tag = nameTag(p.name, side); scene.add(p.tag);
     },
-    nade(no) {
+    // a grenade: kind 1 flashbang, 2 smoke, 3 HE
+    nade(no, kind = 1) {
       let n = nades.get(no);
       if (!n) {
-        const mesh = new THREE.Mesh(new THREE.SphereGeometry(4.5, 12, 10), new THREE.MeshBasicMaterial({ color: 0xf2f8ff }));
-        const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.55 }));
-        halo.scale.setScalar(30); mesh.add(halo);
+        const name = kind === 2 ? 'smoke' : kind === 3 ? 'he' : 'flash';
+        const model = buildWorldNade(name);
+        const mesh = model || new THREE.Mesh(new THREE.SphereGeometry(4.5, 12, 10), new THREE.MeshBasicMaterial({ color: 0xf2f8ff }));
+        const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: model ? 0.25 : 0.55 }));
+        halo.scale.setScalar(model ? 22 : 30); mesh.add(halo);
         const trail = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xe0f0ff, transparent: true, opacity: 0.85 }));
         scene.add(mesh); scene.add(trail);
-        n = { no, mesh, trail, frames: [], popT: null };
+        n = { no, kind, mesh, trail, frames: [], popT: null };
         nades.set(no, n);
       }
       return n;
@@ -205,7 +233,7 @@ function makeWorld() {
     },
     // flashbangs in the air, their pop, and knife swings at this moment
     effects(time, events) {
-      let pi = 0, ai = 0;
+      let pi = 0, ai = 0, qi = 0;
       for (const n of nades.values()) {
         const f = n.frames;
         const t0 = f.length ? f[0].t : Infinity, t1 = n.popT != null ? n.popT : (f.length ? f[f.length - 1].t : -Infinity);
@@ -218,21 +246,47 @@ function makeWorld() {
           const k = b.t > a.t ? Math.min(1, Math.max(0, (time - a.t) / (b.t - a.t))) : 0;
           const p = toThree(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k);
           n.mesh.position.copy(p);
+          n.mesh.rotation.set((time - t0) * 9, (time - t0) * 5, 0);    // tumbling through the air
           const pts = f.filter((q) => q.t <= time && q.t > time - 0.7).map((q) => toThree(q.x, q.y, q.z));
           pts.push(p);
-          n.trail.geometry.setFromPoints(pts);
+          // fixed-size buffer: setFromPoints can't shrink an existing one
+          let attr = n.trail.geometry.getAttribute('position');
+          if (!attr) { attr = new THREE.Float32BufferAttribute(new Float32Array(64 * 3), 3); attr.setUsage(THREE.DynamicDrawUsage); n.trail.geometry.setAttribute('position', attr); }
+          const cnt = Math.min(64, pts.length), off = pts.length - cnt;
+          for (let k = 0; k < cnt; k++) attr.setXYZ(k, pts[off + k].x, pts[off + k].y, pts[off + k].z);
+          attr.needsUpdate = true;
+          n.trail.geometry.setDrawRange(0, cnt);
+          n.trail.frustumCulled = false;
         }
-        // the pop: a white burst that grows and fades
+        // a smoke: a light cloud you can see through, up for about 18 seconds
+        if (n.kind === 2) {
+          if (time != null && n.popT != null && time >= n.popT && time < n.popT + 20 && f.length) {
+            const el = time - n.popT, last = f[f.length - 1];
+            const grow = Math.min(1, el / 2.5), fade = el > 15 ? Math.max(0, 1 - (el - 15) / 5) : 1;
+            for (let k = 0; k < 14; k++) {
+              const sp = puffFor(qi++);
+              const a = k * 2.399, r = (k % 7) * 18 * grow + 10;
+              sp.position.copy(toThree(last.x + Math.cos(a) * r, last.y + Math.sin(a) * r, last.z + 20 + (k % 3) * 34 * grow + Math.sin(el * 0.5 + k) * 4));
+              sp.scale.setScalar((90 + (k % 4) * 30) * (0.4 + 0.6 * grow));
+              sp.material.opacity = 0.16 * fade;
+              sp.visible = true;
+            }
+          }
+          continue;
+        }
+        // the pop: a white burst (orange for an HE) that grows and fades
         if (time != null && n.popT != null && time >= n.popT && time < n.popT + 0.7 && f.length) {
           const el = time - n.popT, last = f[f.length - 1];
           const sp = popFor(pi++);
           sp.position.copy(toThree(last.x, last.y, last.z));
           sp.scale.setScalar(120 + 520 * Math.min(1, el / 0.12));
           sp.material.opacity = el < 0.12 ? 1 : Math.max(0, 1 - (el - 0.12) / 0.58);
+          sp.material.color.set(n.kind === 3 ? 0xffa040 : 0xffffff);
           sp.visible = true;
         }
       }
       for (let i = pi; i < pops.length; i++) pops[i].visible = false;
+      for (let i = qi; i < puffs.length; i++) puffs[i].visible = false;
       // knife: a quick white arc for a slash, a bigger red one for a stab
       if (time != null && events) {
         for (const e of events) {
@@ -262,7 +316,7 @@ function makeWorld() {
       players.delete(key);
     },
     // move everyone to this moment
-    pose(time, dt, walk) {
+    pose(time, dt, walk, events) {
       for (const p of players.values()) {
         if (p.sides.length > 1) {
           let side = p.sides[0].side;
@@ -277,7 +331,27 @@ function makeWorld() {
         p.origin = origin; p.duck = duck;
         p.ghost.group.position.copy(origin);
         p.ghost.group.rotation.y = THREE.MathUtils.degToRad(s.yaw);
-        p.ghost.setPose(!ground ? (duck ? 'crouch' : 'jump') : s.speed > 40 ? (duck ? 'crun' : 'run') : duck ? 'crouch' : 'idle', (walk * Math.max(0.3, s.speed / 250)) % 1);
+        if (p.ghost.update) {
+          // what they hold (KaytosLive 1.2 sends it; older data: the knife) and what they just did
+          const code = (s.st >> 2) & 7;
+          let weapon = ['knife', 'flash', 'smoke', 'he', null][code] || null;
+          let action = null;
+          if (events) {
+            for (let i = events.length - 1; i >= 0; i--) {
+              const e = events[i];
+              if (e.actor !== p.key || e.t > time) continue;
+              if (time - e.t > 1.6) break;
+              if (e.kind === 'slash' || e.kind === 'stab' || e.kind === 'throw') { action = { kind: e.kind, t: time - e.t, v2: e.v2 }; break; }
+            }
+          }
+          if (action && action.kind === 'throw' && !(weapon === 'flash' || weapon === 'smoke' || weapon === 'he')) weapon = action.v2 === 2 ? 'smoke' : action.v2 === 3 ? 'he' : 'flash';
+          p.ghost.update({
+            moving: !ground ? 'jump' : duck ? (s.speed > 40 ? 'crun' : 'crouch') : s.speed > 150 ? 'run' : s.speed > 40 ? 'walk' : 'idle',
+            speed: s.speed, dt, duck, pitch: s.pitch, weapon, action
+          });
+        } else {
+          p.ghost.setPose(!ground ? (duck ? 'crouch' : 'jump') : s.speed > 40 ? (duck ? 'crun' : 'run') : duck ? 'crouch' : 'idle', (walk * Math.max(0.3, s.speed / 250)) % 1);
+        }
         p.tag.position.copy(origin).add(new THREE.Vector3(0, duck ? 34 : 50, 0));
         p.ghost.group.visible = true; p.tag.visible = true;
       }
@@ -481,7 +555,7 @@ export async function mountMixLive(root, opts) {
     const inFeed = new Set();
     for (const g of feed.nades || []) {
       inFeed.add(g.no);
-      const n = world.nade(g.no);
+      const n = world.nade(g.no, g.kind || 1);
       const lastT = n.frames.length ? n.frames[n.frames.length - 1].t : -1;
       for (const v of g.s) { const t = v[0] / 1000; if (t > lastT + 0.001) n.frames.push({ t, x: v[1] / 10, y: v[2] / 10, z: v[3] / 10 }); }
       n.popT = g.popMs ? g.popMs / 1000 : null;
@@ -517,7 +591,7 @@ export async function mountMixLive(root, opts) {
       if (renderT > newest - 0.02) renderT = newest - 0.02;
     }
     walk = (walk + dt * 1.6) % 1;
-    world.pose(renderT, dt, walk);
+    world.pose(renderT, dt, walk, events);
     world.effects(renderT, events);
 
     // who each window follows: a T you picked (or the first one alive), and a CT you picked or the closest one
@@ -638,7 +712,7 @@ export async function mountMixReplay(root, rep, opts = {}) {
     if (w.frames.length) end = Math.max(end, w.frames[w.frames.length - 1].t);
   }
   for (const g of rep.nades || []) {
-    const n = world.nade(g.no);
+    const n = world.nade(g.no, g.kind || 1);
     n.frames = String(g.frames || '').split(';').filter(Boolean).map((x) => x.split(',').map(Number)).filter((v) => v.length >= 4).map((v) => ({ t: v[0] / 1000, x: v[1] / 10, y: v[2] / 10, z: v[3] / 10 }));
     const pop = events.find((e) => e.kind === 'pop' && e.v1 === g.no);
     n.popT = pop ? pop.t : (n.frames.length ? n.frames[n.frames.length - 1].t : null);
@@ -717,7 +791,7 @@ export async function mountMixReplay(root, rep, opts = {}) {
     if (playing) { t += dt * speed; if (t >= end) { t = end; setPlaying(false); } }
     walk = (walk + dt * speed * 1.6) % 1;
     for (const p of world.players.values()) p.alive = p.diedAt == null || t < p.diedAt;
-    world.pose(t, dt * speed, walk);
+    world.pose(t, dt * speed, walk, events);
     world.effects(t, events);
 
     const tp = watchT && world.players.get(watchT);

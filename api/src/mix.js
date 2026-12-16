@@ -46,8 +46,10 @@ export async function live(db) {
       // kind: 1 kill, 2 fall, 3 died, 4 knife slash, 5 knife stab, 6 knife hit (v1 damage), 7 flashed (v1 ms, v2 0-255), 8 flash thrown (v1 number), 9 flash popped (v1 number)
       events.push({ ms: Number(f[1]), kind: Number(f[2]), killer: Number(f[3]), victim: Number(f[4]), v1: Number(f[5]) || 0, v2: Number(f[6]) || 0 });
     } else if (f[0] === 'G' && f.length >= 5) {
-      const s = String(f[4] || '').split(';').filter(Boolean).map((x) => x.split(',').map(Number)).filter((v) => v.length === 4 && v.every(Number.isFinite));
-      if (s.length) nades.push({ no: Number(f[1]), thrower: Number(f[2]), popMs: Number(f[3]) || 0, s });
+      // G|no|thrower|popMs|samples (1.1) or G|no|thrower|popMs|kind|samples (1.2: 1 flash, 2 smoke, 3 HE)
+      const kind = f.length >= 6 ? Number(f[4]) || 1 : 1;
+      const s = String(f[f.length >= 6 ? 5 : 4] || '').split(';').filter(Boolean).map((x) => x.split(',').map(Number)).filter((v) => v.length === 4 && v.every(Number.isFinite));
+      if (s.length) nades.push({ no: Number(f[1]), thrower: Number(f[2]), popMs: Number(f[3]) || 0, kind, s });
     }
   }
   const pics = await avatarsFor(db, players.map((p) => p.id).filter(Boolean), 4);
@@ -115,7 +117,7 @@ export async function round(db, key, no) {
   const [chunks] = await db.query('SELECT steamid, chunk, data FROM kt_rec_frames WHERE mix_key = ? AND round_no = ? ORDER BY steamid, chunk', [key, no]);
   const frames = {}, nadeFrames = {};
   for (const c of chunks) {
-    const box = /^G\d+$/.test(c.steamid) ? nadeFrames : frames;
+    const box = /^[GSH]\d+$/.test(c.steamid) ? nadeFrames : frames;
     box[c.steamid] = (box[c.steamid] || '') + c.data;
   }
   const players = parsePlayers(r.players);
@@ -124,7 +126,7 @@ export async function round(db, key, no) {
   const nades = Object.entries(nadeFrames).map(([k, data]) => {
     const no = Number(k.slice(1));
     const thrown = events.find((e) => e.kind === 'throw' && e.v1 === no);
-    return { no, thrower: thrown ? thrown.killer : null, frames: data };
+    return { no, kind: k[0] === 'S' ? 2 : k[0] === 'H' ? 3 : 1, thrower: thrown ? thrown.killer : null, frames: data };
   });
   const pics = await avatarsFor(db, players.map((p) => p.id), 6);
   return {
