@@ -60,15 +60,19 @@
   }
 
   // ------------------------------------------------------------------ render
+  // a page that needs the width (Live Gameplay) can fold the dock into its rail for a while,
+  // without changing the player's own choice; opening it again works as usual
+  window.friendsMakeRoom = (on) => { if (!!st.forced !== !!on) { st.forced = !!on; render(); } };
+
   function render() {
     if (!signedIn()) { dock.hidden = true; document.body.classList.remove('has-friends'); return; }
     dock.hidden = false;
     document.body.classList.add('has-friends');
-    dock.classList.toggle('collapsed', st.collapsed);
+    dock.classList.toggle('collapsed', st.collapsed || st.forced);
     const d = st.data || { friends: [], incoming: [], outgoing: [], unread: 0 };
     const online = d.friends.filter((f) => f.online);
 
-    if (st.collapsed) {
+    if (st.collapsed || st.forced) {
       dock.innerHTML = `
         <button class="fr-rail-btn" type="button" data-fr="expand" title="Friends">${ICON.users}
           ${d.unread || d.incoming.length ? `<span class="fr-badge">${d.unread + d.incoming.length}</span>` : ''}</button>
@@ -275,7 +279,7 @@
     if (!b) return;
     const k = b.dataset.fr;
     if (k === 'collapse') { st.collapsed = true; saveCollapsed(); render(); }
-    else if (k === 'expand') { st.collapsed = false; saveCollapsed(); render(); if (st.open) loadChat(true); }
+    else if (k === 'expand') { st.forced = false; st.collapsed = false; saveCollapsed(); render(); if (st.open) loadChat(true); }
     else if (k === 'tab-add') { st.tab = st.tab === 'add' ? 'list' : 'add'; st.focusSearch = true; render(); }
     else if (k === 'back') { st.open = null; clearTimeout(chatTimer); render(); loadList(); }
     else if (b.dataset.frOpen) { openChat(b.dataset.frOpen); }

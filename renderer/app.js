@@ -1265,8 +1265,15 @@ function runStats(st, compact) {
 
 // 3D replay of a trick's #1 run (renderer/replay.js, loaded the first time it is needed).
 let replayView = null;
+let compareView = null;
+function stopCompare() {
+  if (compareView) { try { compareView.destroy(); } catch { /* already gone */ } compareView = null; }
+}
 function stopReplay() {
   if (replayView) { try { replayView.destroy(); } catch { /* already gone */ } replayView = null; }
+  stopCompare();
+  document.body.classList.remove('lv-wide');
+  if (window.friendsMakeRoom) window.friendsMakeRoom(false);
 }
 function loadScript(src) {
   return new Promise((resolve, reject) => {
@@ -1316,12 +1323,27 @@ async function screenReplay(id) {
 
 // Live Gameplay: everyone on the Trick Jump server in 3D, about a second behind the game.
 async function screenTjLive(watch) {
+  let comparing = false;
+  try { comparing = localStorage.getItem('kt_live_compare') === '1'; } catch { /* default off */ }
   view.innerHTML = `
     <section class="page-head lv-head">
       <div><h1>Live Gameplay</h1>
       <p class="sub">Everyone on the Trick Jump server right now, about a second behind the game. Pick who you want to watch.</p></div>
+      <div class="rv-group lv-mode" role="group" aria-label="Layout">
+        <button type="button" data-lv-mode="live">Live</button><button type="button" data-lv-mode="compare">Compare with a replay</button>
+      </div>
     </section>
-    <section class="card rv lv-card" id="lv-root"><div class="loading">Loading live gameplay…</div></section>
+    <div class="lv-compare" id="lv-compare">
+      <section class="card rv lv-card" id="lv-root"><div class="loading">Loading live gameplay…</div></section>
+      <section class="card rv lv-rep" id="lv-rep" hidden>
+        <div class="lv-rep-head">
+          <label class="lv-pick"><span>Map</span><select id="lv-rep-map" aria-label="Map"></select></label>
+          <label class="lv-pick grow"><span>Trick</span><select id="lv-rep-trick" aria-label="Trick"></select></label>
+        </div>
+        <div class="lv-rep-info" id="lv-rep-info"></div>
+        <div id="lv-rep-view"><div class="empty">Pick a map and a trick to play its #1 run next to the live game.</div></div>
+      </section>
+    </div>
     <p class="rv-help">In Free view, drag to turn and scroll to zoom · Amber = ladder</p>
     <div class="lv-bottom">
       <section class="card lv-chat-card">
@@ -1409,11 +1431,77 @@ async function screenTjLive(watch) {
       watch: watch || null,
       onWatch: (p) => { if (p.id && location.hash.startsWith('#/tj-live')) history.replaceState(null, '', '#/tj-live/' + encodeURIComponent(p.id)); }
     });
-    if (!document.getElementById('lv-root')) stopReplay();
+    if (!document.getElementById('lv-root')) { stopReplay(); return; }
   } catch (err) {
     const box = document.getElementById('lv-root');
     if (box) box.innerHTML = `<div class="empty">${esc(cleanError(err))}</div>`;
   }
+  setupCompare(comparing);
+}
+
+// Compare: the live game on the left, a trick's #1 replay on the right.
+async function setupCompare(startOn) {
+  const wrap = document.getElementById('lv-compare');
+  const pane = document.getElementById('lv-rep');
+  if (!wrap || !pane) return;
+  let tricks = [], loaded = false;
+  const mapSel = document.getElementById('lv-rep-map'), trickSel = document.getElementById('lv-rep-trick');
+  const mapName = (m) => String(m).replace(/^(hns|rayish|kz|bhop)_/, '').replace(/[-_]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  const saved = (() => { try { return JSON.parse(localStorage.getItem('kt_live_compare_pick') || '{}'); } catch { return {}; } })();
+
+  async function loadTricks() {
+    if (loaded) return;
+    loaded = true;
+    try { lastTj = await hns.tj(); } catch { /* keep the last one */ }
+    tricks = ((lastTj && lastTj.tricks) || []).filter((t) => t.replay);
+    const maps = [...new Set(tricks.map((t) => t.map))];
+    if (!maps.length) {
+      document.getElementById('lv-rep-view').innerHTML = '<div class="empty">No replays yet. They show up here when someone sets a #1 time.</div>';
+      return;
+    }
+    mapSel.innerHTML = maps.map((m) => `<option value="${esc(m)}">${esc(mapName(m))}</option>`).join('');
+    if (saved.map && maps.includes(saved.map)) mapSel.value = saved.map;
+    fillTricks(saved.trick);
+  }
+  function fillTricks(pick) {
+    const list = tricks.filter((t) => t.map === mapSel.value).sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name));
+    trickSel.innerHTML = '<option value="">Choose a trick…</option>' + list.map((t) =>
+      `<option value="${esc(t.id)}">Tier ${esc(t.tier)} · ${esc(t.name)}${t.record ? ' · ' + esc(tjTime(t.record.timeMs)) : ''}</option>`).join('');
+    if (pick && list.some((t) => t.id === pick)) { trickSel.value = pick; playTrick(pick); }
+  }
+  async function playTrick(id) {
+    stopCompare();
+    const box = document.getElementById('lv-rep-view'), info = document.getElementById('lv-rep-info');
+    try { localStorage.setItem('kt_live_compare_pick', JSON.stringify({ map: mapSel.value, trick: id })); } catch { /* fine */ }
+    if (!id) { info.innerHTML = ''; box.innerHTML = '<div class="empty">Pick a trick to play its #1 run.</div>'; return; }
+    box.innerHTML = '<div class="loading">Loading the replay…</div>';
+    try {
+      const rep = await hns.tjReplay(id);
+      if (trickSel.value !== id) return;               // picked another one meanwhile
+      const st = rep.stats;
+      info.innerHTML = `${tjTier(rep.trick.tier)}<a class="lv-rep-name" href="#/trick/${encodeURIComponent(id)}">${esc(rep.trick.name)}</a>
+        <span class="muted">#1 by <b>${esc(rep.name)}</b></span><span class="lv-rep-time">${esc(tjTime(rep.timeMs))}</span>
+        ${st ? `<span class="muted small">${esc(st.maxSpeed)} u/s${st.strafes != null ? ' · ' + esc(st.strafes) + ' strafes' : ''}${st.sync != null ? ' · ' + esc(st.sync) + '% sync' : ''}</span>` : ''}`;
+      box.innerHTML = '';
+      compareView = await window.KTReplay.mount(box, rep);
+    } catch (err) {
+      box.innerHTML = `<div class="empty">${esc(cleanError(err))}</div>`;
+    }
+  }
+  mapSel.addEventListener('change', () => { stopCompare(); fillTricks(); playTrick(''); });
+  trickSel.addEventListener('change', () => playTrick(trickSel.value));
+
+  function setMode(on) {
+    wrap.classList.toggle('on', on);
+    pane.hidden = !on;
+    document.body.classList.toggle('lv-wide', on);
+    if (window.friendsMakeRoom) window.friendsMakeRoom(on);
+    document.querySelectorAll('[data-lv-mode]').forEach((b) => b.classList.toggle('on', (b.dataset.lvMode === 'compare') === on));
+    try { localStorage.setItem('kt_live_compare', on ? '1' : '0'); } catch { /* fine */ }
+    if (on) { if (loaded && tricks.length) fillTricks((JSON.parse(localStorage.getItem('kt_live_compare_pick') || '{}') || {}).trick); else loadTricks(); } else { stopCompare(); trickSel.value = ''; document.getElementById('lv-rep-info').innerHTML = ''; document.getElementById('lv-rep-view').innerHTML = '<div class="empty">Pick a map and a trick to play its #1 run next to the live game.</div>'; }
+  }
+  document.querySelectorAll('[data-lv-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.lvMode === 'compare')));
+  setMode(!!startOn);
 }
 
 async function screenTrick(id) {

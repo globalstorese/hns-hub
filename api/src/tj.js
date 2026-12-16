@@ -190,6 +190,9 @@ export async function liveFeed(db) {
 
 // Overview: every trick by tier with its record, leaderboard and latest runs.
 export async function overview(db) {
+  await ensureStats(db);
+  const [withReplay] = await db.query('SELECT DISTINCT trick_id FROM tj_replay_frames');
+  const watchable = new Set(withReplay.map((r) => Number(r.trick_id)));
   const [tricks] = await db.query(
     `SELECT t.*, COALESCE(s.runs, 0) AS runs, COALESCE(s.players, 0) AS players, s.best
      FROM tj_tricks t
@@ -247,6 +250,7 @@ export async function overview(db) {
         ...shapeTrick(t),
         runs: Number(t.runs),
         players: Number(t.players),
+        replay: watchable.has(Number(t.id)),
         record: h ? { ...who(h.steamid), timeMs: Number(h.time_ms), date: iso(h.finished_at) } : null
       };
     }),
