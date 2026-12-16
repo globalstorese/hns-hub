@@ -180,7 +180,7 @@ function gameIcon(key) {
 
 // Pages that belong to one section; opening one switches to that section.
 const TJ_PAGES = ['tj-home', 'tj', 'tj-live', 'trick', 'replay', 'tj-leaders', 'tj-ranked', 'inventory'];
-const HNS_PAGES = ['play', 'home', 'matches', 'match', 'ranked', 'duel'];
+const HNS_PAGES = ['play', 'home', 'mix-live', 'matches', 'match', 'ranked', 'duel'];
 let lastTj = null; // latest Trick Jump overview (sidebar status)
 function savedGame() {
   try { return GAMES[localStorage.getItem('kt_game')] ? localStorage.getItem('kt_game') : null; } catch { return null; }
@@ -1321,6 +1321,72 @@ async function screenReplay(id) {
   }
 }
 
+// Mix Live & Replays: the mix server in 3D. Terrorists left, Counter-Terrorists right
+// (same moment in both), and every round of the last 15 mixes to replay below.
+async function screenMixLive() {
+  view.innerHTML = `
+    <section class="page-head">
+      <div><h1>Live &amp; Replays</h1>
+      <p class="sub">The mix server in 3D: Terrorists on the left, Counter-Terrorists on the right, both at exactly the same moment. Below, replay any round of the last 15 mixes.</p></div>
+    </section>
+    <div id="mx-live"><div class="card loading">Loading live gameplay…</div></div>
+    <section class="card mx-rep-card">
+      <div class="card-head"><h2>Round replays</h2><span class="small muted">The last 15 mixes</span></div>
+      <div class="lv-rep-head mx-rep-pick">
+        <label class="lv-pick grow"><span>Mix</span><select id="mx-mix" aria-label="Mix"></select></label>
+        <label class="lv-pick"><span>Round</span><select id="mx-round" aria-label="Round"></select></label>
+      </div>
+      <div id="mx-rep"><div class="empty">Loading the mixes…</div></div>
+    </section>`;
+  if (window.friendsMakeRoom) window.friendsMakeRoom(true);
+  document.body.classList.add('lv-wide');
+  try {
+    await loadScript('replay.js');
+    const box = document.getElementById('mx-live');
+    if (!box) return;
+    box.innerHTML = '';
+    replayView = await window.KTReplay.mountMixLive(box, { fetchFeed: () => hns.mixLive() });
+    if (!document.getElementById('mx-live')) { stopReplay(); return; }
+  } catch (err) {
+    const box = document.getElementById('mx-live');
+    if (box) box.innerHTML = `<div class="card empty">${esc(cleanError(err))}</div>`;
+  }
+  // round replays
+  const mixSel = document.getElementById('mx-mix'), roundSel = document.getElementById('mx-round'), repBox = document.getElementById('mx-rep');
+  let mixes = [];
+  try { mixes = (await hns.mixRecordings()).mixes || []; } catch (err) { repBox.innerHTML = `<div class="empty">${esc(cleanError(err))}</div>`; return; }
+  if (!document.getElementById('mx-rep')) return;
+  if (!mixes.length) {
+    repBox.innerHTML = '<div class="empty">No recorded mixes yet. Every round of a mix is recorded from now on, and the last 15 mixes are kept here.</div>';
+    mixSel.disabled = roundSel.disabled = true;
+    return;
+  }
+  const mapName = (m) => String(m).replace(/^(hns|rayish|kz|bhop|kaytos|hnsru)_/, '').replace(/[-_]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  mixSel.innerHTML = mixes.map((m) => `<option value="${esc(m.key)}">${esc(when(m.started))} · ${esc(mapName(m.map))} · ${esc(m.result || 'Playing')}${m.rounds.length ? ' · ' + m.rounds.length + ' rounds' : ''}</option>`).join('');
+  const fillRounds = () => {
+    const m = mixes.find((x) => x.key === mixSel.value);
+    roundSel.innerHTML = m && m.rounds.length ? m.rounds.map((r) => `<option value="${r.no}">Round ${r.no} · ${esc(r.result)}</option>`).join('') : '<option value="">No rounds yet</option>';
+  };
+  const play = async () => {
+    stopCompare();
+    const key = mixSel.value, no = roundSel.value;
+    if (!key || !no) { repBox.innerHTML = '<div class="empty">This mix has no saved rounds yet.</div>'; return; }
+    repBox.innerHTML = '<div class="loading">Loading the round…</div>';
+    try {
+      const rep = await hns.mixRound(key, no);
+      if (mixSel.value !== key || roundSel.value !== no) return;
+      repBox.innerHTML = '';
+      compareView = await window.KTReplay.mountMixReplay(repBox, rep);
+    } catch (err) {
+      repBox.innerHTML = `<div class="empty">${esc(cleanError(err))}</div>`;
+    }
+  };
+  mixSel.addEventListener('change', () => { fillRounds(); play(); });
+  roundSel.addEventListener('change', play);
+  fillRounds();
+  play();
+}
+
 // Live Gameplay: everyone on the Trick Jump server in 3D, about a second behind the game.
 async function screenTjLive(watch) {
   let comparing = false;
@@ -1977,6 +2043,7 @@ async function loadPage(quiet) {
       case 'trick': await screenTrick(decodeURIComponent(arg || '')); break;
       case 'replay': await screenReplay(decodeURIComponent(arg || '')); break;
       case 'tj-live': await screenTjLive(decodeURIComponent(arg || '')); break;
+      case 'mix-live': await screenMixLive(); break;
       case 'player': await screenPlayer(decodeURIComponent(arg || '')); break;
       case 'settings': await screenSettings(); break;
       case 'login': await screenLogin(); break;

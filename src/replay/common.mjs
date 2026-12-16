@@ -19,9 +19,18 @@ export function loadScript(src) {
   });
 }
 export async function ensureData() {
-  if (!window.KT_MAP) await loadScript('maps/kaytos_tj.js');
+  return ensureMap('kaytos_tj');
+}
+// Each map is its own file: maps/<map>/map.js sets window.KT_MAPS[map] = { groups, ladders, sky }
+export const mapData = (name) => (window.KT_MAPS || {})[name] || null;
+const mapLoads = new Map();
+export async function ensureMap(name) {
   if (!window.KT_GHOST) await loadScript('maps/ghost.js');
-  if (!window.KT_LADDERS) await loadScript('maps/ladders.js').catch(() => {});
+  if (mapData(name)) return mapData(name);
+  if (!/^[a-z0-9_.-]+$/i.test(String(name))) throw new Error('There is no 3D map for this map.');
+  if (!mapLoads.has(name)) mapLoads.set(name, loadScript(`maps/${name}/map.js`).catch(() => { mapLoads.delete(name); throw new Error(`There is no 3D map for ${name} yet.`); }));
+  await mapLoads.get(name);
+  return mapData(name);
 }
 
 export function parseFrames(text, map) {
@@ -43,17 +52,19 @@ export function lerpAngle(a, b, f) {
   return a + d * f;
 }
 
-export function buildMap(scene, renderer) {
+export function buildMap(scene, renderer, name = 'kaytos_tj') {
+  const map = mapData(name);
+  if (!map) throw new Error(`There is no 3D map for ${name}.`);
   const loader = new THREE.TextureLoader();
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
-  for (const g of window.KT_MAP) {
+  for (const g of map.groups) {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(g.pos, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(g.uv, 2));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(g.col, 3));
     geo.setIndex(g.idx);
     const mat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, color: 0x888888 });
-    loader.load(`maps/kaytos_tj/tex/${g.tex}.png`, (tx) => {
+    loader.load(`maps/${name}/tex/${g.tex}.png`, (tx) => {
       tx.wrapS = tx.wrapT = THREE.RepeatWrapping; tx.colorSpace = THREE.SRGBColorSpace;
       tx.anisotropy = maxAniso; tx.flipY = true;
       mat.map = tx; mat.color.set(0xffffff);
@@ -63,8 +74,9 @@ export function buildMap(scene, renderer) {
     });
     scene.add(new THREE.Mesh(geo, mat));
   }
-  buildLadders(scene);
-  buildSky(scene);
+  buildLadders(scene, map.ladders);
+  buildSky(scene, name, map.sky);
+  return map;
 }
 
 const texCache = new Map();
@@ -76,8 +88,7 @@ function ghostTex(loader, name) {
 }
 // The map's ladders are invisible climb zones (func_ladder), in the game too.
 // Draw them as see-through amber ladders with rungs so you can see where they are.
-function buildLadders(scene) {
-  const L = window.KT_LADDERS;
+function buildLadders(scene, L) {
   if (!L || !L.pos.length) return;
   const pos = L.pos, uv = new Float32Array((pos.length / 3) * 2);
   const P = (i) => new THREE.Vector3(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]);
@@ -111,7 +122,8 @@ function buildLadders(scene) {
 // GoldSrc sides (game axes): rt = +x, lf = -x, bk = +y, ft = -y, up = +z, dn = -z. On a side,
 // the picture's top is up and its left edge is on your left when you face it. The up and
 // down pictures are turned to meet their sides (checked against the matching edges).
-export function buildSky(scene) {
+export function buildSky(scene, name, sides) {
+  const have = new Set(Array.isArray(sides) ? sides : sides ? ['rt', 'lf', 'bk', 'ft', 'up', 'dn'] : []);
   const S = 7000;
   const V = (x, y, z) => [x * S, z * S, -y * S];                 // game -> three
   const left = (n) => [-n[1], n[0], 0];                            // up x n
@@ -132,10 +144,12 @@ export function buildSky(scene) {
     geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
     geo.setIndex([0, 1, 2, 0, 2, 3]);
     const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, depthWrite: false, depthTest: false, fog: false, color: 0x2a3b55 });
-    loader.load(`maps/sky/${side}.jpg`, (tx) => {
-      tx.colorSpace = THREE.SRGBColorSpace; tx.wrapS = tx.wrapT = THREE.ClampToEdgeWrapping;
-      mat.map = tx; mat.color.set(0xffffff); mat.needsUpdate = true;
-    });
+    if (have.has(side)) {
+      loader.load(`maps/${name}/sky/${side}.jpg`, (tx) => {
+        tx.colorSpace = THREE.SRGBColorSpace; tx.wrapS = tx.wrapT = THREE.ClampToEdgeWrapping;
+        mat.map = tx; mat.color.set(0xffffff); mat.needsUpdate = true;
+      });
+    } else mat.color.set(side === 'dn' ? 0x2a2a2a : 0x6f8fb5);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.renderOrder = -10; mesh.frustumCulled = false;
     group.add(mesh);

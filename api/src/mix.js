@@ -1,0 +1,121 @@
+// Mix server 3D: live gameplay (T and CT on one clock) and round replays.
+// Data comes from KaytosLive.amxx: kt_mixlive_feed, kt_rec_mixes, kt_rec_rounds, kt_rec_frames.
+import { HttpError, now } from './db.js';
+import { avatarsFor } from './avatars.js';
+
+const FEED_STALE = 8;
+const iso = (t) => (t ? new Date(t * 1000).toISOString() : null);
+
+let ready = false;
+async function ensureTables(db) {
+  if (ready) return;
+  await db.query(`CREATE TABLE IF NOT EXISTS kt_mixlive_feed (id TINYINT NOT NULL PRIMARY KEY, updated INT UNSIGNED NOT NULL DEFAULT 0,
+    map VARCHAR(64) NOT NULL DEFAULT '', data MEDIUMTEXT NOT NULL) DEFAULT CHARSET=utf8mb4`).catch(() => {});
+  await db.query(`CREATE TABLE IF NOT EXISTS kt_rec_mixes (mix_key INT UNSIGNED NOT NULL PRIMARY KEY, map VARCHAR(64) NOT NULL DEFAULT '',
+    started INT UNSIGNED NOT NULL DEFAULT 0, ended INT UNSIGNED NOT NULL DEFAULT 0, result VARCHAR(32) NOT NULL DEFAULT '',
+    score_a FLOAT NOT NULL DEFAULT 0, score_b FLOAT NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4`).catch(() => {});
+  await db.query(`CREATE TABLE IF NOT EXISTS kt_rec_rounds (mix_key INT UNSIGNED NOT NULL, round_no SMALLINT UNSIGNED NOT NULL,
+    started INT UNSIGNED NOT NULL DEFAULT 0, freeze_ms INT UNSIGNED NOT NULL DEFAULT 0, length_ms INT UNSIGNED NOT NULL DEFAULT 0,
+    tt_team TINYINT NOT NULL DEFAULT 0, result VARCHAR(64) NOT NULL DEFAULT '', players TEXT NOT NULL, events TEXT NOT NULL,
+    PRIMARY KEY (mix_key, round_no)) DEFAULT CHARSET=utf8mb4`).catch(() => {});
+  await db.query(`CREATE TABLE IF NOT EXISTS kt_rec_frames (mix_key INT UNSIGNED NOT NULL, round_no SMALLINT UNSIGNED NOT NULL,
+    steamid VARCHAR(35) NOT NULL, chunk SMALLINT UNSIGNED NOT NULL, data MEDIUMTEXT NOT NULL,
+    PRIMARY KEY (mix_key, round_no, steamid, chunk)) DEFAULT CHARSET=ascii`).catch(() => {});
+  ready = true;
+}
+
+const nums = (s) => String(s || '').split(';').filter(Boolean).map((x) => x.split(',').map(Number)).filter((v) => v.length === 7 && v.every(Number.isFinite));
+
+// ------------------------------------------------------------------ live
+export async function live(db) {
+  await ensureTables(db);
+  const t = now();
+  const [[row]] = await db.query('SELECT updated, map, data FROM kt_mixlive_feed WHERE id = 1');
+  const [[srv]] = await db.query('SELECT updated, hostname, players, max_players FROM kt_live WHERE id = 1').catch(() => [[null]]);
+  const server = srv && srv.updated > t - 90 ? { hostname: srv.hostname, players: Number(srv.players), maxPlayers: Number(srv.max_players) } : null;
+  if (!row || row.updated < t - FEED_STALE) return { online: false, server, map: row ? row.map : null, players: [], events: [] };
+  const lines = String(row.data || '').split('\n');
+  const h = lines[0].split('|');
+  const players = [], events = [];
+  for (const line of lines.slice(1)) {
+    const f = line.split('|');
+    if (f[0] === 'P' && f.length >= 8) {
+      players.push({ uid: Number(f[1]), id: f[2] || null, name: f[3] || 'Player', side: Number(f[4]), team: Number(f[5]), alive: f[6] === '1', s: nums(f[7]) });
+    } else if (f[0] === 'E' && f.length >= 5) {
+      events.push({ ms: Number(f[1]), kind: Number(f[2]), killer: Number(f[3]), victim: Number(f[4]) });
+    }
+  }
+  const pics = await avatarsFor(db, players.map((p) => p.id).filter(Boolean), 4);
+  for (const p of players) p.avatar = (p.id && pics.get(p.id)) || null;
+  return {
+    online: true, server, map: row.map, age: Math.max(0, t - row.updated),
+    serverMs: Number(h[1]) || 0, round: Number(h[2]) || 0, phase: Number(h[3]) || 0,
+    roundStartMs: Number(h[4]) || 0, freezeEndMs: Number(h[5]) || 0, mix: h[6] === '1',
+    scoreA: Number(h[7]) || 0, scoreB: Number(h[8]) || 0, players, events
+  };
+}
+
+// ------------------------------------------------------------------ replays
+function parsePlayers(text) {
+  return String(text || '').split('\n').filter(Boolean).map((l) => {
+    const f = l.split('|');
+    return { id: f[0], name: f[1] || 'Player', side: Number(f[2]), team: Number(f[3]), surviveMs: Number(f[4]) || 0, kills: Number(f[5]) || 0, deaths: Number(f[6]) || 0, alive: f[7] === '1' };
+  });
+}
+function parseEvents(text) {
+  const kinds = { 1: 'kill', 2: 'fall', 3: 'died' };
+  return String(text || '').split('\n').filter(Boolean).map((l) => {
+    const f = l.split('|');
+    return { ms: Number(f[0]) || 0, kind: kinds[f[1]] || 'died', killer: f[2] || null, victim: f[3] || null };
+  });
+}
+
+// The last 15 recorded mixes, with their rounds.
+export async function recordings(db) {
+  await ensureTables(db);
+  const [mixes] = await db.query('SELECT * FROM kt_rec_mixes ORDER BY mix_key DESC LIMIT 15');
+  if (!mixes.length) return { mixes: [] };
+  const keys = mixes.map((m) => m.mix_key);
+  const [rounds] = await db.query(
+    `SELECT mix_key, round_no, started, freeze_ms, length_ms, tt_team, result, players FROM kt_rec_rounds WHERE mix_key IN (${keys.map(() => '?').join(',')}) ORDER BY round_no`, keys);
+  // the saved mix (/parses) it belongs to: same map, started within 3 minutes
+  const [saved] = await db.query(
+    `SELECT id, map, started FROM kt_matches WHERE started BETWEEN ? AND ?`, [Math.min(...keys) - 180, Math.max(...keys) + 180]).catch(() => [[]]);
+  const ids = new Set();
+  for (const r of rounds) for (const p of parsePlayers(r.players)) ids.add(p.id);
+  const pics = await avatarsFor(db, [...ids], 6);
+  return {
+    mixes: mixes.map((m) => {
+      const match = saved.find((s) => s.map === m.map && Math.abs(Number(s.started) - Number(m.started)) <= 180);
+      return {
+        key: String(m.mix_key), map: m.map, started: iso(m.started), ended: iso(m.ended), result: m.result || (m.ended ? '' : 'Playing'),
+        scoreA: Number(m.score_a), scoreB: Number(m.score_b), matchId: match ? String(match.id) : null,
+        rounds: rounds.filter((r) => r.mix_key === m.mix_key).map((r) => ({
+          no: Number(r.round_no), started: iso(r.started), freezeMs: Number(r.freeze_ms), lengthMs: Number(r.length_ms),
+          ttTeam: Number(r.tt_team), result: r.result,
+          players: parsePlayers(r.players).map((p) => ({ ...p, avatar: pics.get(p.id) || null }))
+        }))
+      };
+    })
+  };
+}
+
+// One round: who played, what happened, and everyone's positions.
+export async function round(db, key, no) {
+  await ensureTables(db);
+  if (!/^\d{1,10}$/.test(String(key)) || !/^\d{1,4}$/.test(String(no))) throw new HttpError(404, 'This round could not be found.');
+  const [[r]] = await db.query('SELECT r.*, m.map FROM kt_rec_rounds r JOIN kt_rec_mixes m ON m.mix_key = r.mix_key WHERE r.mix_key = ? AND r.round_no = ?', [key, no]);
+  if (!r) throw new HttpError(404, 'This round could not be found. Only the last 15 mixes are kept.');
+  const [chunks] = await db.query('SELECT steamid, chunk, data FROM kt_rec_frames WHERE mix_key = ? AND round_no = ? ORDER BY steamid, chunk', [key, no]);
+  const frames = {};
+  for (const c of chunks) frames[c.steamid] = (frames[c.steamid] || '') + c.data;
+  const players = parsePlayers(r.players);
+  const pics = await avatarsFor(db, players.map((p) => p.id), 6);
+  return {
+    key: String(r.mix_key), no: Number(r.round_no), map: r.map, started: iso(r.started),
+    freezeMs: Number(r.freeze_ms), lengthMs: Number(r.length_ms), ttTeam: Number(r.tt_team), result: r.result,
+    players: players.map((p) => ({ ...p, avatar: pics.get(p.id) || null })),
+    events: parseEvents(r.events),
+    frames
+  };
+}

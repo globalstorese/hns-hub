@@ -9,6 +9,7 @@ import * as player from './player.js';
 import * as queue from './queue.js';
 import * as friends from './friends.js';
 import * as items from './items.js';
+import * as mix from './mix.js';
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -58,6 +59,9 @@ async function route(request, env, db) {
   if (method === 'GET' && a === 'tj' && b === 'tricks' && c) return tj.trick(db, decodeURIComponent(c));
   if (method === 'GET' && a === 'tj' && b === 'replay' && c) return tj.replay(db, decodeURIComponent(c));
   if (method === 'GET' && a === 'tj' && b === 'live' && !c) return tj.liveFeed(db);
+  if (method === 'GET' && a === 'mix' && b === 'live' && !c) return mix.live(db);
+  if (method === 'GET' && a === 'mix' && b === 'recordings' && !c) return mix.recordings(db);
+  if (method === 'GET' && a === 'mix' && b === 'round' && c && d) return mix.round(db, c, d);
   if (method === 'GET' && a === 'tj' && b === 'ranked' && !c) return tj.ranked(db);
 
   // Steam sign-in for players (the client opens /auth/steam/start in a window)
@@ -180,9 +184,10 @@ async function route(request, env, db) {
 
 // The live gameplay feed is asked for every second by everyone watching it:
 // answer from one copy per second instead of opening the database each time.
-let liveMemo = { at: 0, body: '' };
-const LIVE_KEY = 'https://kaytos.internal/api/tj/live';
-async function liveCached(env) {
+const liveMemos = {};
+async function liveCached(env, which = 'tj') {
+  const LIVE_KEY = 'https://kaytos.internal/api/' + which + '/live';
+  let liveMemo = liveMemos[which] || { at: 0, body: '' };
   const fresh = (body) => new Response(body, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
   if (Date.now() - liveMemo.at < 450) return fresh(liveMemo.body);
   const cache = typeof caches !== 'undefined' ? caches.default : null;
@@ -190,15 +195,15 @@ async function liveCached(env) {
     const hit = await cache.match(LIVE_KEY).catch(() => null);
     if (hit) {
       const at = Number(hit.headers.get('x-at')) || 0;
-      if (Date.now() - at < 450) { liveMemo = { at, body: await hit.text() }; return fresh(liveMemo.body); }
+      if (Date.now() - at < 450) { liveMemos[which] = liveMemo = { at, body: await hit.text() }; return fresh(liveMemo.body); }
     }
   }
   let db;
   try {
     db = await connect(env);
-    const body = JSON.stringify(await tj.liveFeed(db));
+    const body = JSON.stringify(which === 'mix' ? await mix.live(db) : await tj.liveFeed(db));
     const at = Date.now();
-    liveMemo = { at, body };
+    liveMemos[which] = { at, body };
     if (cache) await cache.put(LIVE_KEY, new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=2', 'x-at': String(at) } })).catch(() => {});
     return fresh(body);
   } finally {
@@ -208,8 +213,9 @@ async function liveCached(env) {
 
 export default {
   async fetch(request, env) {
-    if (request.method === 'GET' && new URL(request.url).pathname.replace(/\/+$/, '') === '/api/tj/live') {
-      try { return await liveCached(env); } catch (err) { console.error(err); return json({ error: 'Could not load the live game.' }, 500); }
+    const livePath = request.method === 'GET' ? /^\/api\/(tj|mix)\/live\/?$/.exec(new URL(request.url).pathname) : null;
+    if (livePath) {
+      try { return await liveCached(env, livePath[1]); } catch (err) { console.error(err); return json({ error: 'Could not load the live game.' }, 500); }
     }
     let db;
     try {

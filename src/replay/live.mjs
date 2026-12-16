@@ -80,7 +80,7 @@ export async function mountLive(root, opts) {
 
   // the middle of the map, for the slow fly-around when nobody is playing
   const box = new THREE.Box3();
-  for (const g of window.KT_MAP) for (let i = 0; i < g.pos.length; i += 3) box.expandByPoint(new THREE.Vector3(g.pos[i], g.pos[i + 1], g.pos[i + 2]));
+  for (const g of (window.KT_MAPS || {}).kaytos_tj.groups) for (let i = 0; i < g.pos.length; i += 3) box.expandByPoint(new THREE.Vector3(g.pos[i], g.pos[i + 1], g.pos[i + 2]));
   const mid = box.getCenter(new THREE.Vector3());
   const span = box.getSize(new THREE.Vector3()).length();
 

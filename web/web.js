@@ -102,6 +102,9 @@
     tjTrick: (id) => get('/tj/tricks/' + encodeURIComponent(id)),
     tjReplay: (id) => get('/tj/replay/' + encodeURIComponent(id)),
     tjLive: () => get('/tj/live'),
+    mixLive: () => get('/mix/live'),
+    mixRecordings: () => get('/mix/recordings'),
+    mixRound: (key, no) => get('/mix/round/' + encodeURIComponent(key) + '/' + encodeURIComponent(no)),
     tjRanked: () => get('/tj/ranked'),
     // A browser cannot ask the game server directly; the service's live report is used instead.
     queryServer: async () => {

@@ -53,6 +53,9 @@ function makeApi(baseUrl) {
     tjTrick: (id) => request('GET', '/tj/tricks/' + encodeURIComponent(id)),
     tjReplay: (id) => request('GET', '/tj/replay/' + encodeURIComponent(id)),
     tjLive: () => request('GET', '/tj/live'),
+    mixLive: () => request('GET', '/mix/live'),
+    mixRecordings: () => request('GET', '/mix/recordings'),
+    mixRound: (key, no) => request('GET', '/mix/round/' + encodeURIComponent(key) + '/' + encodeURIComponent(no)),
     tjRanked: () => request('GET', '/tj/ranked')
   };
 }
