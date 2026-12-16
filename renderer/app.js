@@ -1322,13 +1322,37 @@ async function screenTjLive(watch) {
       <p class="sub">Everyone on the Trick Jump server right now, about a second behind the game. Pick who you want to watch.</p></div>
     </section>
     <section class="card rv lv-card" id="lv-root"><div class="loading">Loading live gameplay…</div></section>
-    <p class="rv-help">In Free view, drag to turn and scroll to zoom</p>`;
+    <p class="rv-help">In Free view, drag to turn and scroll to zoom · Amber = ladder</p>
+    <section class="card lv-done-card">
+      <div class="card-head"><h2>Completed tricks</h2><span class="small muted">Latest finishes on the server</span></div>
+      <div id="lv-done-list"><div class="loading">Loading…</div></div>
+    </section>`;
+  let doneKey = '';
+  const KIND = { record: ['Record', 'rec'], pb: ['PB', 'pb'], first: ['First time', 'first'], run: ['', ''] };
+  const showCompleted = (list) => {
+    const box = document.getElementById('lv-done-list');
+    const key = list.map((r) => r.id).join(',');
+    if (!box || key === doneKey) return;
+    doneKey = key;
+    box.innerHTML = list.length ? list.map((r) => {
+      const [label, cls] = KIND[r.kind] || KIND.run;
+      return `<div class="row lv-done-row">
+        ${tjTier(r.tier)}
+        <a class="lv-done-trick ellipsis" href="#/trick/${encodeURIComponent(r.trickId)}">${esc(r.trick)}</a>
+        <a class="who" href="#/player/${encodeURIComponent(r.player)}">${avatar(r.name, 'sm', r.avatar)}<span class="ellipsis">${esc(r.name)}</span></a>
+        <span class="right tj-time">${esc(tjTime(r.ms))}</span>
+        <span class="lv-kind ${cls}">${esc(label)}</span>
+        <span class="right muted" style="font-size:13px">${esc(when(r.at))}</span>
+      </div>`;
+    }).join('') : '<div class="empty">No tricks finished yet.</div>';
+  };
   try {
     await loadScript('replay.js');
     const box = document.getElementById('lv-root');
     if (!box) return;
     replayView = await window.KTReplay.mountLive(box, {
       fetchFeed: () => hns.tjLive(),
+      onCompleted: showCompleted,
       watch: watch || null,
       onWatch: (p) => { if (p.id && location.hash.startsWith('#/tj-live')) history.replaceState(null, '', '#/tj-live/' + encodeURIComponent(p.id)); }
     });

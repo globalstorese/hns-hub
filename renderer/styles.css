@@ -1134,3 +1134,24 @@ body.web .nav[data-nav="settings"] { display: none !important; }
 .gate .qr, .gate .qr * { stroke: none !important; stroke-width: 0 !important; }
 .gate .qr rect { fill: #fff !important; }
 .gate .qr path { fill: #05121a !important; }
+/* Live Gameplay: finished tricks */
+.lv-feed { position: absolute; top: 48px; left: 16px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; max-width: 60%; }
+.lv-fin { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; padding: 7px 12px; border-radius: 8px; background: rgba(8,14,22,.78);
+  border-left: 3px solid #7cf5b0; color: rgba(255,255,255,.85); font-size: 13px; animation: lvFin .3s ease-out; }
+.lv-fin b { color: #fff; font-weight: 600; }
+.lv-fin .tr { color: #7cf5b0; }
+.lv-fin .t { font: 700 13px var(--head, sans-serif); color: #fff; font-variant-numeric: tabular-nums; margin-left: 2px; }
+@keyframes lvFin { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
+.lv-done-card { margin-top: 16px; }
+.lv-done-row { display: grid; grid-template-columns: auto minmax(90px, 1.2fr) minmax(100px, 1fr) 80px 84px 96px; align-items: center; gap: 12px; padding: 9px 16px; }
+.lv-done-trick { font-weight: 600; color: var(--text); }
+.lv-done-row .who { display: flex; align-items: center; gap: 8px; min-width: 0; color: inherit; }
+.lv-kind { font: 700 11px var(--head, sans-serif); letter-spacing: .08em; text-transform: uppercase; text-align: center; border-radius: 5px; padding: 3px 6px; }
+.lv-kind:empty { padding: 0; }
+.lv-kind.rec { background: rgba(255,196,90,.15); color: #ffc35a; }
+.lv-kind.pb { background: rgba(124,245,176,.13); color: #7cf5b0; }
+.lv-kind.first { background: rgba(42,228,248,.12); color: #2ae4f8; }
+@media (max-width: 760px) {
+  .lv-done-row { grid-template-columns: auto minmax(0, 1fr) 72px; }
+  .lv-done-row .who, .lv-done-row .lv-kind, .lv-done-row > span:last-child { display: none; }
+}

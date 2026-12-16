@@ -84,6 +84,36 @@ async function ensureFeed(db) {
     map VARCHAR(64) NOT NULL DEFAULT '', data MEDIUMTEXT NOT NULL) DEFAULT CHARSET=utf8mb4`).catch(() => {});
   feedReady = true;
 }
+// The latest finished tricks, for the Live Gameplay page (kept 3 s: the page asks twice a second).
+let doneMemo = { at: 0, list: [] };
+async function recentCompletions(db) {
+  if (Date.now() - doneMemo.at < 3000) return doneMemo.list;
+  const [rows] = await db.query(
+    `SELECT t.id, t.trick_id, t.steamid, t.name, t.time_ms, t.finished_at, k.name AS trick, k.tier, k.map,
+       (SELECT MIN(b.time_ms) FROM tj_times b WHERE b.trick_id = t.trick_id AND b.id < t.id) AS before_best,
+       (SELECT MIN(p.time_ms) FROM tj_times p WHERE p.trick_id = t.trick_id AND p.steamid = t.steamid AND p.id < t.id) AS before_pb
+     FROM tj_times t JOIN tj_tricks k ON k.id = t.trick_id
+     ORDER BY t.id DESC LIMIT 15`);
+  const pics = await avatarsFor(db, rows.map((r) => r.steamid), 4);
+  const list = rows.map((r) => ({
+    id: String(r.id),
+    trickId: String(r.trick_id),
+    trick: r.trick,
+    tier: Number(r.tier),
+    map: r.map,
+    player: r.steamid,
+    name: r.name,
+    avatar: pics.get(r.steamid) || null,
+    ms: Number(r.time_ms),
+    at: iso(r.finished_at),
+    // what the run meant: a new record, a personal best, the first time, or just another run
+    kind: r.before_best == null || Number(r.time_ms) < Number(r.before_best) ? 'record'
+      : r.before_pb == null ? 'first' : Number(r.time_ms) < Number(r.before_pb) ? 'pb' : 'run'
+  }));
+  doneMemo = { at: Date.now(), list };
+  return list;
+}
+
 export async function liveFeed(db) {
   await ensureFeed(db);
   const t = now();
@@ -95,7 +125,7 @@ export async function liveFeed(db) {
     maxPlayers: Number(srv.max_players),
     address: /^\d{1,3}(\.\d{1,3}){3}:\d{1,5}$/.test(srv.address) && !srv.address.startsWith('0.') ? srv.address : null
   } : null;
-  if (!row || row.updated < t - FEED_STALE) return { online: false, server, map: row ? row.map : null, players: [] };
+  if (!row || row.updated < t - FEED_STALE) return { online: false, server, map: row ? row.map : null, players: [], completed: await recentCompletions(db) };
   const lines = String(row.data || '').split('\n');
   const head = lines[0].split('|');
   const players = [];
@@ -117,7 +147,7 @@ export async function liveFeed(db) {
   }
   const pics = await avatarsFor(db, players.map((p) => p.id).filter(Boolean), 4);
   for (const p of players) p.avatar = (p.id && pics.get(p.id)) || null;
-  return { online: true, server, map: row.map, serverMs: Number(head[1]) || 0, age: Math.max(0, t - row.updated), players };
+  return { online: true, server, map: row.map, serverMs: Number(head[1]) || 0, age: Math.max(0, t - row.updated), players, completed: await recentCompletions(db) };
 }
 
 // Overview: every trick by tier with its record, leaderboard and latest runs.

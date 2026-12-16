@@ -49,6 +49,7 @@ export async function mountLive(root, opts) {
             <div class="rv-speed"><b class="rv-u">0</b> u/s</div>
           </div>
           <div class="lv-done" hidden></div>
+          <div class="lv-feed" aria-live="polite"></div>
           <div class="lv-empty" hidden></div>
         </div>
         <div class="rv-bar lv-bar">
@@ -83,6 +84,8 @@ export async function mountLive(root, opts) {
   const span = box.getSize(new THREE.Vector3()).length();
 
   const players = new Map();        // uid -> { info, frames[], ghost, tag, seen }
+  const finishes = new Map();       // every player's finished tricks, shown when the playback gets there
+  let feedHtml = '';
   let selected = opts.watch || null; // uid, or a SteamID until we find them
   const CAM_KEY = 'kt_live_cam';
   let saved = null;
@@ -104,6 +107,7 @@ export async function mountLive(root, opts) {
 
   function takeFeed(feed) {
     state = feed;
+    if (opts.onCompleted && feed.completed) opts.onCompleted(feed.completed);
     if (!feed.online || feed.map !== LIVE_MAP) {
       for (const uid of [...players.keys()]) dropPlayer(uid);
       renderT = null; newest = 0; lags = []; lag = null;
@@ -132,6 +136,10 @@ export async function mountLive(root, opts) {
       }
       p.info = info;
       p.seen = serverT;
+      if (info.done) {
+        const key = `${info.uid}:${info.done.trickId}:${info.done.ms}`;
+        if (!finishes.has(key)) finishes.set(key, { name: info.name, trick: info.done.trick, ms: info.done.ms, at: serverT - info.done.agoMs / 1000 });
+      }
       const lastT = p.frames.length ? p.frames[p.frames.length - 1].t : -1;
       for (const v of info.s) {
         const t = v[0] / 1000;
@@ -142,6 +150,8 @@ export async function mountLive(root, opts) {
       while (p.frames.length > 2 && p.frames[0].t < newest - KEEP) p.frames.shift();
     }
     for (const [uid, p] of players) if (serverT - p.seen > GONE) dropPlayer(uid);
+    for (const [k, f] of finishes) if (serverT - f.at > 30) finishes.delete(k);
+    if (opts.onCompleted && feed.completed) opts.onCompleted(feed.completed);
     if (newest > 0) {
       lags.push(performance.now() / 1000 - newest);
       if (lags.length > 20) lags.shift();
@@ -314,6 +324,10 @@ export async function mountLive(root, opts) {
       $('.lv-done').hidden = true;
       $('.lv-watching').textContent = players.size ? 'Pick a player to watch' : 'Waiting for players';
     }
+    // everyone's finished tricks pop up in the corner as the playback reaches them
+    const showing = renderT == null ? [] : [...finishes.values()].filter((f) => renderT >= f.at && renderT < f.at + 7).sort((a, b) => b.at - a.at).slice(0, 4);
+    const html = showing.map((f) => `<div class="lv-fin"><b>${esc(f.name)}</b> finished <b class="tr">${esc(f.trick)}</b><span class="t">${fmtMs(f.ms)}</span></div>`).join('');
+    if (html !== feedHtml) { feedHtml = html; $('.lv-feed').innerHTML = html; }
     if (listDirty) renderList();
     if (now - listAt > 250) {
       listAt = now;

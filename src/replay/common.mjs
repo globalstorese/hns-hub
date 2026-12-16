@@ -21,6 +21,7 @@ export function loadScript(src) {
 export async function ensureData() {
   if (!window.KT_MAP) await loadScript('maps/kaytos_tj.js');
   if (!window.KT_GHOST) await loadScript('maps/ghost.js');
+  if (!window.KT_LADDERS) await loadScript('maps/ladders.js').catch(() => {});
 }
 
 export function parseFrames(text, map) {
@@ -62,6 +63,7 @@ export function buildMap(scene, renderer) {
     });
     scene.add(new THREE.Mesh(geo, mat));
   }
+  buildLadders(scene);
 }
 
 const texCache = new Map();
@@ -71,6 +73,39 @@ function ghostTex(loader, name) {
   }
   return texCache.get(name);
 }
+// The map's ladders are invisible climb zones (func_ladder), in the game too.
+// Draw them as see-through amber ladders with rungs so you can see where they are.
+function buildLadders(scene) {
+  const L = window.KT_LADDERS;
+  if (!L || !L.pos.length) return;
+  const pos = L.pos, uv = new Float32Array((pos.length / 3) * 2);
+  const P = (i) => new THREE.Vector3(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]);
+  for (let t = 0; t < L.idx.length; t += 3) {
+    const [a, b, c] = [L.idx[t], L.idx[t + 1], L.idx[t + 2]];
+    const n = P(b).sub(P(a)).cross(P(c).sub(P(a))).normalize();
+    for (const i of [a, b, c]) {
+      const p = P(i);
+      if (Math.abs(n.y) > 0.7) { uv[2 * i] = p.x / 32; uv[2 * i + 1] = 0.5; }       // top and bottom: no rungs
+      else { uv[2 * i] = (Math.abs(n.x) > Math.abs(n.z) ? p.z : p.x) / 32; uv[2 * i + 1] = p.y / 14; }
+    }
+  }
+  const c = document.createElement('canvas');
+  c.width = 32; c.height = 32;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(255,186,74,0.16)'; g.fillRect(0, 0, 32, 32);
+  g.fillStyle = 'rgba(255,196,90,0.95)'; g.fillRect(0, 13, 32, 6);
+  g.fillStyle = 'rgba(120,70,10,0.9)'; g.fillRect(0, 19, 32, 1);
+  const tx = new THREE.CanvasTexture(c);
+  tx.wrapS = tx.wrapT = THREE.RepeatWrapping; tx.colorSpace = THREE.SRGBColorSpace; tx.magFilter = THREE.NearestFilter;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(L.idx);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tx, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+  mesh.renderOrder = 5;
+  scene.add(mesh);
+}
+
 export function dir(pitch, yaw) {
   const p = THREE.MathUtils.degToRad(pitch), y = THREE.MathUtils.degToRad(yaw);
   return toThree(Math.cos(p) * Math.cos(y), Math.cos(p) * Math.sin(y), -Math.sin(p));
