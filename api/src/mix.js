@@ -31,11 +31,19 @@ const nums = (s) => String(s || '').split(';').filter(Boolean).map((x) => x.spli
 export async function live(db) {
   await ensureTables(db);
   const t = now();
-  const [[row]] = await db.query('SELECT updated, map, data FROM kt_mixlive_feed WHERE id = 1');
+  // KaytosLive 1.3 writes the feed as rows (id 1, 2, ...) that share the same header line;
+  // rows left over from an earlier, longer write have an older header and are skipped
+  const [feedRows] = await db.query('SELECT id, updated, map, data FROM kt_mixlive_feed ORDER BY id');
+  const row = feedRows.find((r) => Number(r.id) === 1);
   const [[srv]] = await db.query('SELECT updated, hostname, players, max_players FROM kt_live WHERE id = 1').catch(() => [[null]]);
   const server = srv && srv.updated > t - 90 ? { hostname: srv.hostname, players: Number(srv.players), maxPlayers: Number(srv.max_players) } : null;
   if (!row || row.updated < t - FEED_STALE) return { online: false, server, map: row ? row.map : null, players: [], events: [] };
-  const lines = String(row.data || '').split('\n');
+  const head0 = String(row.data || '').split('\n')[0];
+  const lines = [head0];
+  for (const r of feedRows) {
+    const ls = String(r.data || '').split('\n');
+    if (ls[0] === head0) lines.push(...ls.slice(1));
+  }
   const h = lines[0].split('|');
   const players = [], events = [], nades = [];
   for (const line of lines.slice(1)) {

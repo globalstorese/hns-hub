@@ -26,7 +26,7 @@
 #include <hns_matchsystem>
 
 #define PLUGIN  "KAYTOS Live"
-#define VERSION "1.2"
+#define VERSION "1.3"
 #define AUTHOR  "KAYTOS"
 
 #define TASK_FEED     72000
@@ -44,7 +44,9 @@
 #define GN_RATE       0.03
 #define REC_RATE      0.048         // a replay position about 20 times a second
 #define REC_CELLS     7             // ms x y z pitch yaw state
-#define CHUNK_CHARS   60000         // characters of replay frames per database row
+#define CHUNK_CHARS   14000         // characters of replay frames per database row (AMX Mod X sends at most 16 384 per query)
+#define FEED_ROW      15000         // characters per live feed row
+#define FEED_ROWS     8
 #define KEEP_MIXES    15
 #define ST_DUCK       1
 #define ST_GROUND     2
@@ -67,8 +69,9 @@ new Float:g_evAt[EV_MAX], g_evKind[EV_MAX], g_evActor[EV_MAX], g_evTarget[EV_MAX
 new g_gnKind[GN_MAX];
 new g_gnEnt[GN_MAX], g_gnNo[GN_MAX], g_gnThrower[GN_MAX], g_gnRs[GN_MAX], g_gnN[GN_MAX], Float:g_gnS[GN_MAX][GN_SAMPLES][4], Float:g_gnPop[GN_MAX], Float:g_gnThrown[GN_MAX];
 new g_gnCounter, Float:g_gnLast;
-new g_feed[100000];
+new g_feed[16384];
 new bool:g_feedEmpty, Float:g_feedBeat;
+new g_head[160], g_row;
 
 // ------------------------------------------------------------------ mix / round state
 new g_phase, g_round, g_mixKey;
@@ -275,71 +278,78 @@ public task_Feed()
 	if (!g_db)
 		return;
 	new Float:now = get_gametime();
-	new cap = charsmax(g_feed);
 	new Float:scoreA = 0.0, Float:scoreB = 0.0;
 	new bool:mix = mix_running();
 	if (mix) { scoreA = hns_get_score_a(); scoreB = hns_get_score_b(); }
-	new len = formatex(g_feed, cap, "REPLACE INTO kt_mixlive_feed (id, updated, map, data) VALUES (1, %d, '%s', 'v2|%d|%d|%d|%d|%d|%d|%.1f|%.1f",
-		get_systime(), g_map, floatround(now * 1000.0), mix ? max(g_round, 1) : 0, g_phase,
+	// AMX Mod X cuts a query off at 16 384 characters: the feed goes out as rows (id 1, 2, ...)
+	// of at most FEED_ROW characters that all start with the same header line; the website joins them
+	formatex(g_head, charsmax(g_head), "v2|%d|%d|%d|%d|%d|%d|%.1f|%.1f",
+		floatround(now * 1000.0), mix ? max(g_round, 1) : 0, g_phase,
 		floatround(g_roundStart * 1000.0), floatround(g_freezeEnd * 1000.0), mix ? 1 : 0, scoreA, scoreB);
+	new sys = get_systime();
+	g_row = 1;
+	new len = row_start(sys);
 
 	new count = 0, name[32], ename[80], steam[35];
-	for (new id = 1; id <= MaxClients; id++)
+	static piece[6000];
+	for (new id = 1; id <= MaxClients && g_row <= FEED_ROWS; id++)
 	{
 		if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id))
 			continue;
 		new side, team = team_of(id, side);
 		if (!side)
 			continue;
-		if (len > cap - 4000)
-			break;
 		get_user_name(id, name, charsmax(name));
 		feed_text(name, ename, charsmax(ename));
 		get_user_authid(id, steam, charsmax(steam));
 		new bool:alive = is_user_alive(id) != 0;
-		len += formatex(g_feed[len], cap - len, "^nP|%d|%s|%s|%d|%d|%d|", get_user_userid(id), steam, ename, side, team, alive ? 1 : 0);
+		new pl = formatex(piece, charsmax(piece), "^nP|%d|%s|%s|%d|%d|%d|", get_user_userid(id), steam, ename, side, team, alive ? 1 : 0);
 		if (alive && now - g_lvLast[id] < 1.0)
 		{
-			for (new j = 0; j < g_lvN[id]; j++)
+			for (new j = 0; j < g_lvN[id] && pl < charsmax(piece) - 60; j++)
 			{
 				new k = (g_lvHead[id] - g_lvN[id] + j + FEED_MAX) % FEED_MAX;
 				if (now - g_lvS[id][k][0] > FEED_WINDOW)
 					continue;
-				len += formatex(g_feed[len], cap - len, "%d,%d,%d,%d,%d,%d,%d;",
+				pl += formatex(piece[pl], charsmax(piece) - pl, "%d,%d,%d,%d,%d,%d,%d;",
 					floatround(g_lvS[id][k][0] * 1000.0), floatround(g_lvS[id][k][1] * 10.0), floatround(g_lvS[id][k][2] * 10.0),
 					floatround(g_lvS[id][k][3] * 10.0), floatround(g_lvS[id][k][4] * 10.0), floatround(g_lvS[id][k][5] * 10.0),
 					floatround(g_lvS[id][k][6]));
 			}
 		}
+		len = row_add(len, piece, pl, sys);
 		count++;
 	}
 	// recent events: E|ms|kind|actor userid|target userid|v1|v2
-	for (new j = 0; j < g_evCount; j++)
+	for (new j = 0; j < g_evCount && g_row <= FEED_ROWS; j++)
 	{
 		new k = (g_evHead - g_evCount + j + EV_MAX) % EV_MAX;
 		new Float:keep = (g_evKind[k] == EVK_SWING || g_evKind[k] == EVK_STAB) ? EV_KEEP_SWING : EV_KEEP;
-		if (now - g_evAt[k] > keep || len > cap - 200)
+		if (now - g_evAt[k] > keep)
 			continue;
-		len += formatex(g_feed[len], cap - len, "^nE|%d|%d|%d|%d|%d|%d", floatround(g_evAt[k] * 1000.0), g_evKind[k], g_evActor[k], g_evTarget[k], g_evV1[k], g_evV2[k]);
+		new pl = formatex(piece, charsmax(piece), "^nE|%d|%d|%d|%d|%d|%d", floatround(g_evAt[k] * 1000.0), g_evKind[k], g_evActor[k], g_evTarget[k], g_evV1[k], g_evV2[k]);
+		len = row_add(len, piece, pl, sys);
 	}
 	// grenades: G|number|thrower userid|popped ms (0 = still flying)|kind|ms,x,y,z;...
 	// a smoke stays listed while its cloud is up, with just where it popped
-	for (new g = 0; g < GN_MAX; g++)
+	for (new g = 0; g < GN_MAX && g_row <= FEED_ROWS; g++)
 	{
-		if (!g_gnNo[g] || !g_gnN[g] || len > cap - 6000)
+		if (!g_gnNo[g] || !g_gnN[g])
 			continue;
 		new bool:smoke = g_gnKind[g] == NK_SMOKE;
 		if (g_gnPop[g] > 0.0 && now - g_gnPop[g] > (smoke ? SMOKE_KEEP : FEED_WINDOW + 1.0))
 			continue;
-		len += formatex(g_feed[len], cap - len, "^nG|%d|%d|%d|%d|", g_gnNo[g], g_gnThrower[g], g_gnPop[g] > 0.0 ? floatround(g_gnPop[g] * 1000.0) : 0, g_gnKind[g]);
-		for (new i = 0; i < g_gnN[g]; i++)
+		new pl = formatex(piece, charsmax(piece), "^nG|%d|%d|%d|%d|", g_gnNo[g], g_gnThrower[g], g_gnPop[g] > 0.0 ? floatround(g_gnPop[g] * 1000.0) : 0, g_gnKind[g]);
+		for (new i = 0; i < g_gnN[g] && pl < charsmax(piece) - 40; i++)
 		{
 			if (now - g_gnS[g][i][0] > FEED_WINDOW + 0.5 && !(smoke && i == g_gnN[g] - 1))
 				continue;
-			len += formatex(g_feed[len], cap - len, "%d,%d,%d,%d;", floatround(g_gnS[g][i][0] * 1000.0), floatround(g_gnS[g][i][1] * 10.0), floatround(g_gnS[g][i][2] * 10.0), floatround(g_gnS[g][i][3] * 10.0));
+			pl += formatex(piece[pl], charsmax(piece) - pl, "%d,%d,%d,%d;", floatround(g_gnS[g][i][0] * 1000.0), floatround(g_gnS[g][i][1] * 10.0), floatround(g_gnS[g][i][2] * 10.0), floatround(g_gnS[g][i][3] * 10.0));
 		}
+		len = row_add(len, piece, pl, sys);
 	}
-	len += formatex(g_feed[len], cap - len, "')");
+	if (g_row > FEED_ROWS)
+		return;
 	if (!count)
 	{
 		if (g_feedEmpty && now - g_feedBeat < 5.0 && now >= g_feedBeat)
@@ -347,6 +357,30 @@ public task_Feed()
 		g_feedBeat = now;
 	}
 	g_feedEmpty = (count == 0);
+	row_send(len);
+}
+
+row_start(sys)
+{
+	return formatex(g_feed, charsmax(g_feed), "REPLACE INTO kt_mixlive_feed (id, updated, map, data) VALUES (%d, %d, '%s', '%s", g_row, sys, g_map, g_head);
+}
+
+// adds a line to the current row, sending it first and starting the next one when it is full
+row_add(len, const piece[], pl, sys)
+{
+	if (len + pl > FEED_ROW)
+	{
+		row_send(len);
+		if (++g_row > FEED_ROWS)
+			return 0;
+		len = row_start(sys);
+	}
+	return len + copy(g_feed[len], charsmax(g_feed) - len, piece);
+}
+
+row_send(len)
+{
+	formatex(g_feed[len], charsmax(g_feed) - len, "')");
 	SQL_ThreadQuery(g_tuple, "sql_Ignore", g_feed);
 }
 
@@ -739,7 +773,7 @@ rec_save()
 	new freezeMs = g_freezeEnd > 0.0 ? floatround((g_freezeEnd - g_roundStart) * 1000.0) : 0;
 
 	// players: steam|name|side|team|survive ms|kills|deaths|alive at the end  (one per line)
-	static players[6000], events[24000], q[31000];
+	static players[3200], events[11000], q[16000];
 	new pl = 0, ename[80], tAlive = 0, tCount = 0;
 	players[0] = 0;
 	for (new rs = 0; rs < RS_MAX; rs++)
@@ -812,7 +846,7 @@ rec_save()
 		new n = ArraySize(nf), dl = 0;
 		if (!n) continue;
 		data[0] = 0;
-		for (new i = 0; i < n && dl < charsmax(data) - 80; i++)
+		for (new i = 0; i < n && dl < CHUNK_CHARS - 80; i++)
 		{
 			ArrayGetArray(nf, i, fr);
 			dl += formatex(data[dl], charsmax(data) - dl, "%d,%d,%d,%d,0,0,0;", floatround(fr[0]), floatround(fr[1] * 10.0), floatround(fr[2] * 10.0), floatround(fr[3] * 10.0));
