@@ -171,7 +171,10 @@ export async function liveFeed(db) {
   await ensureFeed(db);
   markWatched(db);
   const t = now();
-  const [[row]] = await db.query('SELECT updated, map, data FROM tj_live_feed WHERE id = 1');
+  // trickjump.amxx 5.19 writes the feed as several rows (id 1, 2, ...) that start with the same
+  // "v1|<time>" line; rows left over from an earlier, longer write have an older time and are skipped
+  const [feedRows] = await db.query('SELECT id, updated, map, data FROM tj_live_feed ORDER BY id');
+  const row = feedRows.find((r) => Number(r.id) === 1);
   const [[srv]] = await db.query('SELECT updated, hostname, players, max_players, address FROM tj_live WHERE id = 1');
   const server = srv && srv.updated > t - LIVE_STALE ? {
     hostname: srv.hostname,
@@ -180,7 +183,12 @@ export async function liveFeed(db) {
     address: /^\d{1,3}(\.\d{1,3}){3}:\d{1,5}$/.test(srv.address) && !srv.address.startsWith('0.') ? srv.address : null
   } : null;
   if (!row || row.updated < t - FEED_STALE) return { online: false, server, map: row ? row.map : null, players: [], completed: await recentCompletions(db), chat: await recentChat(db) };
-  const lines = String(row.data || '').split('\n');
+  const head0 = String(row.data || '').split('\n')[0];
+  const lines = [head0];
+  for (const r of feedRows) {
+    const ls = String(r.data || '').split('\n');
+    if (ls[0] === head0) lines.push(...ls.slice(1));
+  }
   const head = lines[0].split('|');
   const players = [];
   for (const line of lines.slice(1)) {

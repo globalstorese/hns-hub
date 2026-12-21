@@ -186,7 +186,9 @@ new g_lvTrick[33] = { -1, ... }, g_lvMs[33], Float:g_lvAt[33];
 new bool:g_feedEmpty, Float:g_feedBeat;
 new g_watchAge = 99999, Float:g_idleFeedAt;
 new g_lineSeq, g_drawSlice, g_beamLife = 6;
-new g_feed[160000];
+new g_feed[16384];
+#define FEED_ROW      15000         // characters per live feed row (AMX Mod X sends at most 16 384)
+#define FEED_ROWS     8
 new Float:g_recLast[33];
 // a #1 run waiting for its last frames before it is saved
 new g_saveTrick[33] = { -1, ... };
@@ -2707,7 +2709,8 @@ finish_trick(id, t, ms)
 	else
 		client_print_color(id, print_team_default, "^4[TJ]^1 Max ^4%d^1 u/s - avg ^4%d^1 u/s", maxV, avgV);
 
-	if (g_tuple == Empty_Handle || !g_steam[id][0])
+	// a trick made a moment ago is still being saved: no database id yet
+	if (g_tuple == Empty_Handle || !g_steam[id][0] || !g_trickDbId[t])
 		return;
 
 	new ename[72], query[512];
@@ -4531,9 +4534,10 @@ public mh_Delete(id, key)
 		return PLUGIN_HANDLED;
 	}
 
+	// in the background: a direct query here froze the whole server while the database answered
 	new query[128];
 	formatex(query, charsmax(query), "UPDATE tj_tricks SET deleted=1 WHERE id=%d", g_trickDbId[t]);
-	sql_exec(query);
+	SQL_ThreadQuery(g_tuple, "sql_Ignore", query);
 
 	g_trickActive[t] = false;
 	for (new i = 1; i <= 32; i++)
@@ -4797,24 +4801,18 @@ admin_finish(id)
 	route_names(g_editRoute[id], g_editLen[id], names, charsmax(names));
 	sql_escape(names, enames, charsmax(enames));
 
-	new Handle:q = SQL_PrepareQuery(g_db, "INSERT INTO tj_tricks (map, name, tier, route, route_names, start_x, start_y, start_z, start_yaw, creator_steamid, creator_name, created_at, deleted) VALUES ('%s', '%s', %d, '%s', '%s', %.2f, %.2f, %.2f, %.2f, '%s', '%s', %d, 0)",
+	// saved in the background (a direct query here froze the whole server while the database
+	// answered); the trick works at once and gets its database id when the insert returns
+	static iq[2600];
+	formatex(iq, charsmax(iq), "INSERT INTO tj_tricks (map, name, tier, route, route_names, start_x, start_y, start_z, start_yaw, creator_steamid, creator_name, created_at, deleted) VALUES ('%s', '%s', %d, '%s', '%s', %.2f, %.2f, %.2f, %.2f, '%s', '%s', %d, 0)",
 		g_zoneName[zone], etrick, g_editTier[id], route, enames, g_editStart[id][0] - g_zoneOff[zone][0], g_editStart[id][1] - g_zoneOff[zone][1], g_editStart[id][2] - g_zoneOff[zone][2], g_editStart[id][3], g_steam[id], ename, get_systime());
-	if (!SQL_Execute(q))
-	{
-		new err[256];
-		SQL_QueryError(q, err, charsmax(err));
-		log_amx("[TJ] Could not save trick: %s", err);
-		client_print_color(id, print_team_red, "^4[TJ]^1 Could not save the trick (see server log).");
-		SQL_FreeHandle(q);
-		g_editLen[id]--;
-		show_admin(id);
-		return;
-	}
-	new dbid = SQL_GetInsertId(q);
-	SQL_FreeHandle(q);
+	new dbid = 0;
 
 	new t = g_trickCount++;
 	g_trickDbId[t] = dbid;
+	new cbd[2];
+	cbd[0] = t; cbd[1] = get_user_userid(id);
+	SQL_ThreadQuery(g_tuple, "sql_TrickSaved", iq, cbd, sizeof(cbd));
 	g_trickZone[t] = zone;
 	copy(g_trickName[t], charsmax(g_trickName[]), g_editName[id]);
 	g_trickTier[t] = g_editTier[id];
@@ -4832,8 +4830,31 @@ admin_finish(id)
 	g_selTrick[id] = t;
 
 	client_print_color(0, id, "^4[TJ]^1 New trick ^4%s^1 (Tier %d) by ^3%s^1: %s", g_trickName[t], g_trickTier[t], name, names);
-	log_amx("[TJ] %s <%s> created trick %s (tier %d, route %s, id %d)", name, g_steam[id], g_trickName[t], g_trickTier[t], names, dbid);
+	log_amx("[TJ] %s <%s> created trick %s (tier %d, route %s)", name, g_steam[id], g_trickName[t], g_trickTier[t], names);
 	show_admin(id);
+}
+
+public sql_TrickSaved(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	new t = data[0];
+	if (t < 0 || t >= g_trickCount)
+		return;
+	if (failstate != TQUERY_SUCCESS)
+	{
+		log_amx("[TJ] Could not save trick %s: %s", g_trickName[t], error);
+		g_trickActive[t] = false;
+		for (new i = 1; i <= 32; i++)
+		{
+			if (g_selTrick[i] == t) g_selTrick[i] = -1;
+			if (g_viewTrick[i] == t) g_viewTrick[i] = -1;
+		}
+		new id = find_player("k", data[1]);
+		if (id)
+			client_print_color(id, print_team_red, "^4[TJ]^1 Could not save the trick %s (see server log).", g_trickName[t]);
+		return;
+	}
+	g_trickDbId[t] = SQL_GetInsertId(query);
+	log_amx("[TJ] Trick %s saved with id %d", g_trickName[t], g_trickDbId[t]);
 }
 
 // =====================================================================
@@ -5471,17 +5492,19 @@ public task_Feed()
 			return;
 		g_idleFeedAt = now;
 	}
-	new max = charsmax(g_feed);
-	new len = formatex(g_feed, max, "REPLACE INTO tj_live_feed (id, updated, map, data) VALUES (1, %d, '%s', 'v1|%d", get_systime(), g_map, floatround(now * 1000.0));
-	new count = 0, name[32], ename[80], espot[80], ezone[80], etrick[80];
+	// AMX Mod X cuts a query off at 16 384 characters, so the feed goes out as several rows
+	// (tj_live_feed id 1, 2, 3 ...) of at most FEED_ROW characters; each row starts with the same
+	// "v1|<time>" line and the website joins the rows that share it
+	new nowMs = floatround(now * 1000.0), sys = get_systime();
+	new row = 1, count = 0;
+	new len = feed_row_start(row, sys, nowMs);
+	new name[32], ename[80], espot[80], ezone[80], etrick[80], piece[6200];
 	for (new id = 1; id <= 32; id++)
 	{
 		if (!is_user_connected(id) || is_user_bot(id) || is_user_hltv(id) || g_isReplayBot[id] || g_lvN[id] <= 0)
 			continue;
 		if (now - g_lvLast[id] > 1.0)          // dead or spectating: nothing new to show
 			continue;
-		if (len > max - 8000)
-			break;
 		get_user_name(id, name, charsmax(name));
 		feed_text(name, ename, charsmax(ename));
 		feed_text(g_cur[id] ? g_trgName[g_cur[id]] : "", espot, charsmax(espot));
@@ -5495,29 +5518,51 @@ public task_Feed()
 			tago = floatround((now - g_lvAt[id]) * 1000.0);
 			feed_text(g_trickName[g_lvTrick[id]], etrick, charsmax(etrick));
 		}
-		len += formatex(g_feed[len], max - len, "^nP|%d|%s|%s|%s|%s|%d|%s|%d|%d|",
+		// one player's line, then into the row (a new row when it would not fit)
+		new pl = formatex(piece, charsmax(piece), "^nP|%d|%s|%s|%s|%s|%d|%s|%d|%d|",
 			get_user_userid(id), g_steam[id], ename, ezone, espot, tdb, etrick, tms, tago);
-		for (new j = 0; watched && j < g_lvN[id]; j++)
+		for (new j = 0; watched && j < g_lvN[id] && pl < charsmax(piece) - 60; j++)
 		{
 			new k = (g_lvHead[id] - g_lvN[id] + j + FEED_MAX) % FEED_MAX;
 			if (now - g_lvS[id][k][0] > FEED_WINDOW)
 				continue;
-			len += formatex(g_feed[len], max - len, "%d,%d,%d,%d,%d,%d,%d;",
+			pl += formatex(piece[pl], charsmax(piece) - pl, "%d,%d,%d,%d,%d,%d,%d;",
 				floatround(g_lvS[id][k][0] * 1000.0), floatround(g_lvS[id][k][1] * 10.0), floatround(g_lvS[id][k][2] * 10.0),
 				floatround(g_lvS[id][k][3] * 10.0), floatround(g_lvS[id][k][4] * 10.0), floatround(g_lvS[id][k][5] * 10.0),
 				floatround(g_lvS[id][k][6]));
 		}
+		if (len + pl > FEED_ROW && count > 0)
+		{
+			feed_row_send(len);
+			if (++row > FEED_ROWS)
+				break;
+			len = feed_row_start(row, sys, nowMs);
+		}
+		len += copy(g_feed[len], charsmax(g_feed) - len, piece);
 		count++;
 	}
-	len += formatex(g_feed[len], max - len, "')");
-	// nobody playing: one write every few seconds is enough to say the server is up
-	if (!count)
+	if (row <= FEED_ROWS)
 	{
-		if (g_feedEmpty && now - g_feedBeat < 5.0 && now >= g_feedBeat)
-			return;
-		g_feedBeat = now;
+		// nobody playing: one write every few seconds is enough to say the server is up
+		if (!count)
+		{
+			if (g_feedEmpty && now - g_feedBeat < 5.0 && now >= g_feedBeat)
+				return;
+			g_feedBeat = now;
+		}
+		g_feedEmpty = (count == 0);
+		feed_row_send(len);
 	}
-	g_feedEmpty = (count == 0);
+}
+
+feed_row_start(row, sys, nowMs)
+{
+	return formatex(g_feed, charsmax(g_feed), "REPLACE INTO tj_live_feed (id, updated, map, data) VALUES (%d, %d, '%s', 'v1|%d", row, sys, g_map, nowMs);
+}
+
+feed_row_send(len)
+{
+	formatex(g_feed[len], charsmax(g_feed) - len, "')");
 	SQL_ThreadQuery(g_tuple, "sql_Ignore", g_feed);
 }
 
