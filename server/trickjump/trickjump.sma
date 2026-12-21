@@ -41,7 +41,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.18"
+#define VERSION "5.19"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -90,7 +90,11 @@
 #define TASK_DTP      58800         // + player
 #define TASK_ZSPAWN   58900         // + player
 #define TASK_HUBHUD   59000
-#define TASK_FEED     59100
+#define TASK_FEED     59050         // (was 59100, the same as TASK_SPEED)
+#define TASK_WATCH    59060
+#define WATCH_EVERY   3.0           // how often we ask whether the live page is open
+#define WATCH_KEEP    30            // seconds after the last visit that the full feed keeps running
+#define IDLE_FEED     3.0           // nobody watching: a light write (who is on) this often
 
 // duels
 #define MAX_DUELS     16
@@ -180,6 +184,8 @@ new g_recHead[33], g_recCount[33];
 new Float:g_lvS[33][FEED_MAX][REC_CELLS], g_lvN[33], g_lvHead[33], Float:g_lvLast[33];
 new g_lvTrick[33] = { -1, ... }, g_lvMs[33], Float:g_lvAt[33];
 new bool:g_feedEmpty, Float:g_feedBeat;
+new g_watchAge = 99999, Float:g_idleFeedAt;
+new g_lineSeq, g_drawSlice, g_beamLife = 6;
 new g_feed[160000];
 new Float:g_recLast[33];
 // a #1 run waiting for its last frames before it is saved
@@ -484,6 +490,7 @@ public plugin_init()
 	set_task(1.0, "task_Respawn", TASK_RESPAWN, _, _, "b");
 	set_task(LIVE_EVERY, "task_Live", TASK_LIVE, _, _, "b");
 	set_task(FEED_EVERY, "task_Feed", TASK_FEED, _, _, "b");
+	set_task(WATCH_EVERY, "task_Watch", TASK_WATCH, _, _, "b");
 	set_task(RATES_EVERY, "task_Rates", TASK_RATES, _, _, "b");
 	set_task(POLL_EVERY, "task_Poll", TASK_POLL, _, _, "b");
 	set_task(60.0, "task_LoadAdmins", TASK_ADMINS, _, _, "b");
@@ -2443,6 +2450,7 @@ db_init()
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_replay_frames (trick_id INT UNSIGNED NOT NULL, chunk SMALLINT UNSIGNED NOT NULL, data TEXT NOT NULL, PRIMARY KEY (trick_id, chunk)) DEFAULT CHARSET=ascii");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_chat (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, src TINYINT NOT NULL DEFAULT 0, steamid VARCHAR(32) NOT NULL DEFAULT '', name VARCHAR(64) NOT NULL DEFAULT '', text VARCHAR(200) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0, delivered TINYINT NOT NULL DEFAULT 0, KEY idx_web (src, delivered)) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_live_feed (id TINYINT NOT NULL PRIMARY KEY, updated INT UNSIGNED NOT NULL DEFAULT 0, map VARCHAR(64) NOT NULL DEFAULT '', data MEDIUMTEXT NOT NULL) DEFAULT CHARSET=utf8mb4");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_live_watch (id TINYINT NOT NULL PRIMARY KEY, at INT UNSIGNED NOT NULL DEFAULT 0)");
 		// run stats (columns that already exist fail quietly)
 		sql_exec_quiet("ALTER TABLE tj_times ADD COLUMN max_speed SMALLINT UNSIGNED NULL");
 		sql_exec_quiet("ALTER TABLE tj_times ADD COLUMN avg_speed SMALLINT UNSIGNED NULL");
@@ -5087,10 +5095,15 @@ create_box(id)
 public task_Draw()
 {
 	new Float:dist = get_pcvar_float(cv_drawdist);
+	// route lines are sent a quarter at a time (each lives 2.2 s), so a player never gets
+	// a burst of 160 lines at once - that choked their connection and made others jump around
+	g_drawSlice = (g_drawSlice + 1) % 4;
+	g_beamLife = 22;
 	for (new id = 1; id <= 32; id++)
 	{
 		if (!is_user_connected(id))
 			continue;
+		g_lineSeq = id;          // players get their quarters on different ticks
 
 		// HUD: current trigger + trick being created
 		if (is_user_alive(id))
@@ -5219,6 +5232,8 @@ draw_box(id, const Float:mn[3], const Float:mx[3], r, g, b)
 
 draw_line(id, Float:x1, Float:y1, Float:z1, Float:x2, Float:y2, Float:z2, r, g, b)
 {
+	if (g_beamLife > 6 && (g_lineSeq++ % 4) != g_drawSlice)
+		return;
 	message_begin(MSG_ONE_UNRELIABLE, SVC_TEMPENTITY, _, id);
 	write_byte(TE_BEAMPOINTS);
 	write_coord(floatround(x1));
@@ -5230,7 +5245,7 @@ draw_line(id, Float:x1, Float:y1, Float:z1, Float:x2, Float:y2, Float:z2, r, g, 
 	write_short(g_beam);
 	write_byte(0);
 	write_byte(0);
-	write_byte(6);      // life 0.6s (redrawn every 0.5s)
+	write_byte(g_beamLife);      // life in tenths of a second
 	write_byte(6);      // width
 	write_byte(0);
 	write_byte(r);
@@ -5448,6 +5463,14 @@ public task_Feed()
 	if (g_tuple == Empty_Handle || !g_mysql)
 		return;
 	new Float:now = get_gametime();
+	// nobody has the live page open: just say who is on, every few seconds, without positions
+	new bool:watched = g_watchAge < WATCH_KEEP;
+	if (!watched)
+	{
+		if (now - g_idleFeedAt < IDLE_FEED && now >= g_idleFeedAt)
+			return;
+		g_idleFeedAt = now;
+	}
 	new max = charsmax(g_feed);
 	new len = formatex(g_feed, max, "REPLACE INTO tj_live_feed (id, updated, map, data) VALUES (1, %d, '%s', 'v1|%d", get_systime(), g_map, floatround(now * 1000.0));
 	new count = 0, name[32], ename[80], espot[80], ezone[80], etrick[80];
@@ -5474,7 +5497,7 @@ public task_Feed()
 		}
 		len += formatex(g_feed[len], max - len, "^nP|%d|%s|%s|%s|%s|%d|%s|%d|%d|",
 			get_user_userid(id), g_steam[id], ename, ezone, espot, tdb, etrick, tms, tago);
-		for (new j = 0; j < g_lvN[id]; j++)
+		for (new j = 0; watched && j < g_lvN[id]; j++)
 		{
 			new k = (g_lvHead[id] - g_lvN[id] + j + FEED_MAX) % FEED_MAX;
 			if (now - g_lvS[id][k][0] > FEED_WINDOW)
@@ -5496,6 +5519,24 @@ public task_Feed()
 	}
 	g_feedEmpty = (count == 0);
 	SQL_ThreadQuery(g_tuple, "sql_Ignore", g_feed);
+}
+
+// is anyone watching the live page? (the website marks tj_live_watch on every visit)
+public task_Watch()
+{
+	if (g_tuple == Empty_Handle || !g_mysql)
+		return;
+	SQL_ThreadQuery(g_tuple, "sql_Watch", "SELECT UNIX_TIMESTAMP() - at FROM tj_live_watch WHERE id = 1");
+}
+
+public sql_Watch(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	if (failstate != TQUERY_SUCCESS)
+	{
+		g_watchAge = 99999;
+		return;
+	}
+	g_watchAge = SQL_NumResults(query) ? SQL_ReadResult(query, 0) : 99999;
 }
 
 queue_replay(id, t, ms)

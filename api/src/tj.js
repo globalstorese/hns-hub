@@ -153,8 +153,23 @@ async function recentCompletions(db) {
   return list;
 }
 
+// The game server only writes the full 60-a-second feed while someone has the live page open:
+// every request here marks tj_live_watch, and trickjump.amxx 5.19 checks it every few seconds.
+let watchMarked = 0, watchReady = false;
+async function markWatched(db) {
+  const ms = Date.now();
+  if (ms - watchMarked < 5000) return;
+  watchMarked = ms;
+  if (!watchReady) {
+    await db.query('CREATE TABLE IF NOT EXISTS tj_live_watch (id TINYINT NOT NULL PRIMARY KEY, at INT UNSIGNED NOT NULL DEFAULT 0)').catch(() => {});
+    watchReady = true;
+  }
+  await db.query('INSERT INTO tj_live_watch (id, at) VALUES (1, UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE at = UNIX_TIMESTAMP()').catch(() => {});
+}
+
 export async function liveFeed(db) {
   await ensureFeed(db);
+  markWatched(db);
   const t = now();
   const [[row]] = await db.query('SELECT updated, map, data FROM tj_live_feed WHERE id = 1');
   const [[srv]] = await db.query('SELECT updated, hostname, players, max_players, address FROM tj_live WHERE id = 1');
