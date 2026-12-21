@@ -185,7 +185,26 @@ function gameIcon(key) {
 }
 
 // Pages that belong to one section; opening one switches to that section.
-const TJ_PAGES = ['tj-home', 'tj', 'tj-live', 'trick', 'replay', 'tj-leaders', 'tj-ranked', 'inventory'];
+const TJ_PAGES = ['tj-home', 'tj', 'tj-live', 'tj-create', 'trick', 'replay', 'tj-leaders', 'tj-ranked', 'inventory'];
+
+// Trick creator: only TAdmins see the menu link (asked once per sign-in)
+let creatorFor, creatorCheck = Promise.resolve(false);
+function checkCreator() {
+  const acc = typeof play !== 'undefined' && play && play.account;
+  const key = acc ? acc.steam64 || acc.steamid || acc.name : null;
+  if (key === creatorFor) return creatorCheck;
+  creatorFor = key;
+  creatorCheck = (async () => {
+    let ok = false;
+    if (acc && hns.account && hns.account.call) {
+      try { ok = !!(await hns.account.call('GET', '/tjcreate')).admin; } catch { ok = false; }
+    }
+    const link = document.getElementById('nav-tjcreate');
+    if (link) link.hidden = !ok;
+    return ok;
+  })();
+  return creatorCheck;
+}
 const HNS_PAGES = ['play', 'home', 'mix-live', 'matches', 'match', 'ranked', 'duel'];
 let lastTj = null; // latest Trick Jump overview (sidebar status)
 function savedGame() {
@@ -1393,6 +1412,38 @@ async function screenMixLive() {
   play();
 }
 
+// Create trick: TAdmins fly around the map as a ghost and click triggers to make a trick.
+async function screenTjCreate() {
+  document.body.classList.add('lv-wide');
+  if (window.friendsMakeRoom) window.friendsMakeRoom(true);
+  view.innerHTML = `
+    <section class="page-head">
+      <div><h1>Create a trick</h1>
+      <p class="sub">Fly around the map, press <b>Add trigger</b> and click the triggers in the order the trick goes. Green is the start, yellow the steps and red the end. Name it, pick a tier and save: it is in the game a few seconds later.</p></div>
+    </section>
+    <section class="card rv tc-card" id="tc-root"><div class="loading">Loading…</div></section>`;
+  const box = () => document.getElementById('tc-root');
+  const acc = typeof play !== 'undefined' && play && play.account;
+  if (!acc) { box().innerHTML = '<div class="empty">Sign in with Steam to make tricks.</div>'; return; }
+  try {
+    if (!(await checkCreator())) {
+      box().innerHTML = '<div class="empty">Only Trick Jump TAdmins can make tricks. Ask an admin if you think you should be one.</div>';
+      return;
+    }
+    await loadScript('replay.js');
+    if (!box()) return;
+    replayView = await window.KTReplay.mountCreator(box(), {
+      loadTriggers: () => hns.account.call('GET', '/tjcreate/triggers'),
+      save: (body) => hns.account.call('POST', '/tjcreate/tricks', body),
+      status: (id) => hns.account.call('GET', '/tjcreate/tricks/' + encodeURIComponent(id)),
+      onSaved: (res) => toast(`Trick ${res.name} saved.`, 'ok')
+    });
+    if (!box()) stopReplay();
+  } catch (err) {
+    if (box()) box().innerHTML = `<div class="empty">${esc(cleanError(err))}</div>`;
+  }
+}
+
 // Live Gameplay: everyone on the Trick Jump server in 3D, about a second behind the game.
 async function screenTjLive(watch) {
   // the live view gets the whole width: the friends list folds into its rail while you're here
@@ -2018,6 +2069,7 @@ async function loadPage(quiet) {
   stopReplay();
   const hash = location.hash || (play.account && game === 'cs16' ? '#/play' : '#/home');
   const [, page, arg, arg2] = hash.split('/');
+  checkCreator();
   // Each section (HNS Matches / Trick Jump) has its own pages: follow the page.
   if (TJ_PAGES.includes(page) && game !== 'tj' && !GAMES[game].soon) setGame('tj');
   if (HNS_PAGES.includes(page) && game === 'tj') {
@@ -2051,6 +2103,7 @@ async function loadPage(quiet) {
       case 'trick': await screenTrick(decodeURIComponent(arg || '')); break;
       case 'replay': await screenReplay(decodeURIComponent(arg || '')); break;
       case 'tj-live': await screenTjLive(decodeURIComponent(arg || '')); break;
+      case 'tj-create': await screenTjCreate(); break;
       case 'mix-live': await screenMixLive(); break;
       case 'player': await screenPlayer(decodeURIComponent(arg || '')); break;
       case 'settings': await screenSettings(); break;
@@ -2113,8 +2166,8 @@ window.addEventListener('DOMContentLoaded', async function start() {
       if (GAMES[game].soon || (location.hash || '').startsWith('#/games')) return;
       const h = location.hash || '#/home';
       if (document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) return; // don't redraw while typing
-      if (h.startsWith('#/tj-live')) {
-        // Live Gameplay keeps itself up to date: redrawing it would reset the view and camera
+      if (h.startsWith('#/tj-live') || h.startsWith('#/tj-create')) {
+        // Live Gameplay keeps itself up to date; the trick creator must not lose a half-made route: redrawing it would reset the view and camera
         try { lastTj = await hns.tj(); } catch { /* keep the last one */ }
         renderSideStatus();
       } else if (h.startsWith('#/home') || h.startsWith('#/tj')) {

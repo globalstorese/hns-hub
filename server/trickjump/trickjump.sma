@@ -41,7 +41,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.19"
+#define VERSION "5.20"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -92,6 +92,9 @@
 #define TASK_HUBHUD   59000
 #define TASK_FEED     59050         // (was 59100, the same as TASK_SPEED)
 #define TASK_WATCH    59060
+#define TASK_TRIGWEB  59070
+#define TW_PER_TICK   350           // trigger surfaces written per tenth of a second
+#define TW_CHUNK      13500         // characters per database row
 #define WATCH_EVERY   3.0           // how often we ask whether the live page is open
 #define WATCH_KEEP    30            // seconds after the last visit that the full feed keeps running
 #define IDLE_FEED     3.0           // nobody watching: a light write (who is on) this often
@@ -186,6 +189,10 @@ new g_lvTrick[33] = { -1, ... }, g_lvMs[33], Float:g_lvAt[33];
 new bool:g_feedEmpty, Float:g_feedBeat;
 new g_watchAge = 99999, Float:g_idleFeedAt;
 new g_lineSeq, g_drawSlice, g_beamLife = 6;
+// trigger shapes for the website's trick creator (tj_trig_web): written a little at a time
+new g_twVer, g_twStage, g_twPos, g_twChunk, g_twLen;
+new bool:g_twHasFace[MAX_TRG];
+new g_twBuf[TW_CHUNK + 2600];
 new g_feed[16384];
 #define FEED_ROW      15000         // characters per live feed row (AMX Mod X sends at most 16 384)
 #define FEED_ROWS     8
@@ -547,6 +554,7 @@ public plugin_cfg()
 	db_init();
 	load_tricks();
 	load_replays();
+	set_task(8.0, "task_TrigWebStart", TASK_TRIGWEB);
 
 	// replay bots left over from the last map
 	new bname[32];
@@ -788,7 +796,7 @@ public task_Poll()
 	g_polling = true;
 	// trick changes for another map wait until that map is played
 	new q[512];
-	formatex(q, charsmax(q), "SELECT id, action, arg, created FROM tj_commands WHERE status = 'pending' AND (action NOT IN ('trick_del', 'replay_del', 'times') OR arg IN (SELECT CAST(id AS CHAR) FROM tj_tricks WHERE map IN (%s))) ORDER BY id LIMIT 5", g_mapList);
+	formatex(q, charsmax(q), "SELECT id, action, arg, created FROM tj_commands WHERE status = 'pending' AND (action NOT IN ('trick_del', 'replay_del', 'times', 'trick_add') OR arg IN (SELECT CAST(id AS CHAR) FROM tj_tricks WHERE map IN (%s))) ORDER BY id LIMIT 5", g_mapList);
 	SQL_ThreadQuery(g_tuple, "sql_Poll", q);
 }
 
@@ -834,6 +842,14 @@ public sql_Poll(failstate, Handle:query, error[], errnum, data[], size, Float:qu
 				finish_command(cid, "done", msg);
 			}
 		}
+		else if (equal(action, "trick_add"))
+		{
+			// made on the website's trick creator: load it from the database
+			new q[256], d[1];
+			d[0] = cid;
+			formatex(q, charsmax(q), "SELECT id, name, tier, route, start_x, start_y, start_z, start_yaw, map, creator_name FROM tj_tricks WHERE id = %d AND deleted = 0", str_to_num(arg));
+			SQL_ThreadQuery(g_tuple, "sql_TrickAdd", q, d, 1);
+		}
 		else if (t - created > 120)
 			finish_command(cid, "expired", "Too old - the server was offline");
 		else if (equal(action, "map"))
@@ -858,6 +874,195 @@ public sql_Poll(failstate, Handle:query, error[], errnum, data[], size, Float:qu
 			finish_command(cid, "failed", "Unknown command");
 		SQL_NextRow(query);
 	}
+}
+
+public sql_TrickAdd(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime)
+{
+	new cid = data[0];
+	if (failstate != TQUERY_SUCCESS)
+	{
+		log_amx("[TJ] SQL error: %s", error);
+		finish_command(cid, "failed", "Database error");
+		return;
+	}
+	if (!SQL_NumResults(query))
+	{
+		finish_command(cid, "failed", "Trick not found");
+		return;
+	}
+	new dbid = SQL_ReadResult(query, 0);
+	if (trick_by_dbid(dbid) >= 0)
+	{
+		finish_command(cid, "done", "Already loaded");
+		return;
+	}
+	if (g_trickCount >= MAX_TRICKS)
+	{
+		finish_command(cid, "failed", "Too many tricks on this map");
+		return;
+	}
+	new zname[64];
+	SQL_ReadResult(query, 8, zname, charsmax(zname));
+	new z = zone_by_name(zname);
+	if (z < 0)
+	{
+		finish_command(cid, "failed", "That map is not part of this server's map");
+		return;
+	}
+	new t = g_trickCount++;
+	g_trickDbId[t] = dbid;
+	SQL_ReadResult(query, 1, g_trickName[t], charsmax(g_trickName[]));
+	g_trickTier[t] = clamp(SQL_ReadResult(query, 2), 1, MAX_TIERS);
+	new route[256], num[12], Float:f;
+	SQL_ReadResult(query, 3, route, charsmax(route));
+	for (new k = 0; k < 4; k++)
+	{
+		SQL_ReadResult(query, 4 + k, f);
+		g_trickStart[t][k] = f;
+	}
+	g_trickZone[t] = z;
+	for (new k = 0; k < 3; k++)
+		g_trickStart[t][k] += g_zoneOff[z][k];
+	new base = g_hub ? z * ZONE_BASE : 0;
+	g_trickLen[t] = 0;
+	new j = 0;
+	for (new i = 0; ; i++)
+	{
+		if (route[i] == ',' || !route[i])
+		{
+			num[j] = 0;
+			if (j && g_trickLen[t] < MAX_ROUTE)
+				g_trickRoute[t][g_trickLen[t]++] = str_to_num(num) + base;
+			j = 0;
+			if (!route[i])
+				break;
+		}
+		else if (j < charsmax(num))
+			num[j++] = route[i];
+	}
+	g_recMs[t] = 0;
+	for (new i = 1; i <= 32; i++)
+		g_pbMs[i][t] = 0;
+	g_trickActive[t] = route_valid(t);
+	if (!g_trickActive[t])
+	{
+		finish_command(cid, "failed", "The route uses a trigger this server does not have");
+		return;
+	}
+	new by[64], names[1024];
+	SQL_ReadResult(query, 9, by, charsmax(by));
+	route_names(g_trickRoute[t], g_trickLen[t], names, charsmax(names));
+	client_print_color(0, print_team_default, "^4[TJ]^1 New trick ^4%s^1 (Tier %d) by ^3%s^1 (made on kaytos.xyz): %s", g_trickName[t], g_trickTier[t], by, names);
+	log_amx("[TJ] Website: %s added trick %s (tier %d, id %d)", by, g_trickName[t], g_trickTier[t], dbid);
+	new msg[128];
+	formatex(msg, charsmax(msg), "Added %s", g_trickName[t]);
+	finish_command(cid, "done", msg);
+}
+
+// ---------------------------------------------------------------------
+// Trigger shapes for the website's trick creator. Written in hub (world)
+// coordinates after the map has loaded, a few hundred surfaces per tick:
+//   Z <name> <offset x y z>         one per map inside the hub
+//   T <id> <kind> <name>            id is the server's id (zone * 256 + id on a hub)
+//   F <id> <n> x y z ...            a face to draw (standing surfaces for triggers with no face)
+//   B <id> minx miny minz maxx maxy maxz
+// Rows of tj_trig_web share a version; tj_trig_web_meta says which version is complete.
+// ---------------------------------------------------------------------
+public task_TrigWebStart()
+{
+	if (g_tuple == Empty_Handle || !g_mysql)
+		return;
+	for (new i = 0; i < MAX_TRG; i++)
+		g_twHasFace[i] = false;
+	for (new p = 0; p < g_polyCount; p++)
+		if (g_polyType[p] == POLY_FACE)
+			g_twHasFace[g_polyTrg[p]] = true;
+	g_twVer = get_systime();
+	g_twStage = 0;
+	g_twPos = 0;
+	g_twChunk = 0;
+	g_twLen = 0;
+	g_twBuf[0] = 0;
+	set_task(0.1, "task_TrigWeb", TASK_TRIGWEB, _, _, "b");
+}
+
+tw_line(const line[])
+{
+	new esc[2600];
+	sql_escape(line, esc, charsmax(esc));
+	if (g_twLen + strlen(esc) + 2 > TW_CHUNK)
+		tw_flush();
+	g_twLen += formatex(g_twBuf[g_twLen], charsmax(g_twBuf) - g_twLen, "%s%s", g_twLen ? "^n" : "", esc);
+}
+
+tw_flush()
+{
+	if (!g_twLen)
+		return;
+	static q[TW_CHUNK + 2700];
+	formatex(q, charsmax(q), "INSERT INTO tj_trig_web (ver, chunk, data) VALUES (%d, %d, '%s')", g_twVer, g_twChunk++, g_twBuf);
+	SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
+	g_twLen = 0;
+	g_twBuf[0] = 0;
+}
+
+public task_TrigWeb()
+{
+	new line[2400], len;
+	if (g_twStage == 0)
+	{
+		for (new z = 0; z < g_zoneCount; z++)
+		{
+			formatex(line, charsmax(line), "Z %s %.1f %.1f %.1f", g_zoneName[z], g_zoneOff[z][0], g_zoneOff[z][1], g_zoneOff[z][2]);
+			tw_line(line);
+		}
+		for (new id = 1; id <= g_trgMax; id++)
+		{
+			if (!g_trgUsed[id])
+				continue;
+			formatex(line, charsmax(line), "T %d %d %s", id, g_trgKind[id], g_trgName[id]);
+			tw_line(line);
+		}
+		g_twStage = 1;
+		return;
+	}
+	if (g_twStage == 1)
+	{
+		new last = min(g_twPos + TW_PER_TICK, g_polyCount);
+		for (new p = g_twPos; p < last; p++)
+		{
+			new id = g_polyTrg[p];
+			if (g_polyType[p] == POLY_CROUCH || (g_polyType[p] == POLY_STAND && g_twHasFace[id]))
+				continue;
+			// standing surfaces sit at the player's centre height: drawn at the feet
+			new Float:dz = (g_polyType[p] == POLY_STAND) ? -35.0 : 0.0;
+			new nv = min(g_polyNum[p], 40);
+			len = formatex(line, charsmax(line), "F %d %d", id, nv);
+			for (new v = 0; v < nv; v++)
+			{
+				new vi = g_polyFirst[p] + v;
+				len += formatex(line[len], charsmax(line) - len, " %.0f %.0f %.0f", g_vert[vi][0], g_vert[vi][1], g_vert[vi][2] + dz);
+			}
+			tw_line(line);
+		}
+		g_twPos = last;
+		if (g_twPos >= g_polyCount)
+			g_twStage = 2;
+		return;
+	}
+	for (new b = 0; b < g_boxCount; b++)
+	{
+		formatex(line, charsmax(line), "B %d %.0f %.0f %.0f %.0f %.0f %.0f", g_boxTrg[b], g_boxMin[b][0], g_boxMin[b][1], g_boxMin[b][2], g_boxMax[b][0], g_boxMax[b][1], g_boxMax[b][2]);
+		tw_line(line);
+	}
+	tw_flush();
+	remove_task(TASK_TRIGWEB);
+	new q[300];
+	formatex(q, charsmax(q), "REPLACE INTO tj_trig_web_meta (id, ver, chunks, map, updated) VALUES (1, %d, %d, '%s', %d)", g_twVer, g_twChunk, g_map, get_systime());
+	SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
+	formatex(q, charsmax(q), "DELETE FROM tj_trig_web WHERE ver <> %d", g_twVer);
+	SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
+	log_amx("[TJ] Trigger shapes for the website: %d rows", g_twChunk);
 }
 
 finish_command(cid, const status[], const result[])
@@ -2453,6 +2658,8 @@ db_init()
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_chat (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, src TINYINT NOT NULL DEFAULT 0, steamid VARCHAR(32) NOT NULL DEFAULT '', name VARCHAR(64) NOT NULL DEFAULT '', text VARCHAR(200) NOT NULL DEFAULT '', created INT UNSIGNED NOT NULL DEFAULT 0, delivered TINYINT NOT NULL DEFAULT 0, KEY idx_web (src, delivered)) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_live_feed (id TINYINT NOT NULL PRIMARY KEY, updated INT UNSIGNED NOT NULL DEFAULT 0, map VARCHAR(64) NOT NULL DEFAULT '', data MEDIUMTEXT NOT NULL) DEFAULT CHARSET=utf8mb4");
 		sql_exec("CREATE TABLE IF NOT EXISTS tj_live_watch (id TINYINT NOT NULL PRIMARY KEY, at INT UNSIGNED NOT NULL DEFAULT 0)");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_trig_web (ver INT UNSIGNED NOT NULL, chunk SMALLINT UNSIGNED NOT NULL, data MEDIUMTEXT NOT NULL, PRIMARY KEY (ver, chunk)) DEFAULT CHARSET=utf8mb4");
+		sql_exec("CREATE TABLE IF NOT EXISTS tj_trig_web_meta (id TINYINT NOT NULL PRIMARY KEY, ver INT UNSIGNED NOT NULL DEFAULT 0, chunks SMALLINT UNSIGNED NOT NULL DEFAULT 0, map VARCHAR(64) NOT NULL DEFAULT '', updated INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
 		// run stats (columns that already exist fail quietly)
 		sql_exec_quiet("ALTER TABLE tj_times ADD COLUMN max_speed SMALLINT UNSIGNED NULL");
 		sql_exec_quiet("ALTER TABLE tj_times ADD COLUMN avg_speed SMALLINT UNSIGNED NULL");
@@ -2665,7 +2872,7 @@ save_trick_route(t)
 	route_names(g_trickRoute[t], g_trickLen[t], names, charsmax(names));
 	sql_escape(names, enames, charsmax(enames));
 	formatex(query, charsmax(query), "UPDATE tj_tricks SET route='%s', route_names='%s' WHERE id=%d", route, enames, g_trickDbId[t]);
-	sql_exec(query);
+	SQL_ThreadQuery(g_tuple, "sql_Ignore", query);
 }
 
 // =====================================================================
@@ -4602,11 +4809,9 @@ public mh_PickTier(id, key)
 		}
 		new query[128];
 		formatex(query, charsmax(query), "UPDATE tj_tricks SET tier=%d WHERE id=%d", tier, g_trickDbId[t]);
-		if (sql_exec(query))
-		{
-			g_trickTier[t] = tier;
-			client_print_color(id, print_team_default, "^4[TJ]^1 ^4%s^1 moved to Tier %d.", g_trickName[t], tier);
-		}
+		SQL_ThreadQuery(g_tuple, "sql_Ignore", query);
+		g_trickTier[t] = tier;
+		client_print_color(id, print_team_default, "^4[TJ]^1 ^4%s^1 moved to Tier %d.", g_trickName[t], tier);
 		show_trick(id, t);
 	}
 	return PLUGIN_HANDLED;
@@ -5024,7 +5229,7 @@ merge_triggers(id, from, into)
 			g_trickActive[i] = false;
 			new query[128];
 			formatex(query, charsmax(query), "UPDATE tj_tricks SET deleted=1 WHERE id=%d", g_trickDbId[i]);
-			sql_exec(query);
+			SQL_ThreadQuery(g_tuple, "sql_Ignore", query);
 			client_print_color(id, print_team_red, "^4[TJ]^1 Trick ^3%s^1 was removed (its route became one trigger).", g_trickName[i]);
 		}
 		else

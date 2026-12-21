@@ -5,6 +5,7 @@ import * as pub from './public.js';
 import * as adm from './admin.js';
 import { processPending } from './ratings.js';
 import * as tj from './tj.js';
+import * as tjcreator from './tjcreator.js';
 import * as player from './player.js';
 import * as queue from './queue.js';
 import * as friends from './friends.js';
@@ -77,6 +78,16 @@ async function route(request, env, db) {
   if (method === 'POST' && a === 'tj' && b === 'chat' && !c) {
     const me = await player.authPlayer(db, env, request);
     return tj.sendChat(db, me, await readBody(request));
+  }
+
+  // Trick creator (TAdmins): trigger shapes, save a trick, has the game loaded it
+  if (a === 'tjcreate') {
+    const me = await player.authPlayer(db, env, request);
+    if (method === 'GET' && !b) return tjcreator.info(db, me);
+    if (method === 'GET' && b === 'triggers' && !c) return tjcreator.triggerShapes(db, me);
+    if (method === 'POST' && b === 'tricks' && !c) return tjcreator.saveTrick(db, me, await readBody(request));
+    if (method === 'GET' && b === 'tricks' && c) return tjcreator.trickStatus(db, me, c);
+    throw new HttpError(404, 'Not found.');
   }
 
   // Signed-in players: queue and queue mixes
