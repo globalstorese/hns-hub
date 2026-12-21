@@ -187,21 +187,27 @@ function gameIcon(key) {
 // Pages that belong to one section; opening one switches to that section.
 const TJ_PAGES = ['tj-home', 'tj', 'tj-live', 'tj-create', 'trick', 'replay', 'tj-leaders', 'tj-ranked', 'inventory'];
 
-// Trick creator: only TAdmins see the menu link (asked once per sign-in)
-let creatorFor, creatorCheck = Promise.resolve(false);
-function checkCreator() {
+// Trick creator: every signed-in player sees the menu link; TAdmins also see how many tricks
+// players have asked for (checked once per sign-in, and again after deciding on one)
+let creatorFor, creatorCheck = Promise.resolve(null);
+function checkCreator(force) {
   const acc = typeof play !== 'undefined' && play && play.account;
   const key = acc ? acc.steam64 || acc.steamid || acc.name : null;
-  if (key === creatorFor) return creatorCheck;
+  if (key === creatorFor && !force) return creatorCheck;
   creatorFor = key;
   creatorCheck = (async () => {
-    let ok = false;
+    let info = null;
     if (acc && hns.account && hns.account.call) {
-      try { ok = !!(await hns.account.call('GET', '/tjcreate')).admin; } catch { ok = false; }
+      try { info = await hns.account.call('GET', '/tjcreate'); } catch { info = null; }
     }
     const link = document.getElementById('nav-tjcreate');
-    if (link) link.hidden = !ok;
-    return ok;
+    if (link) {
+      link.hidden = !acc;
+      const badge = link.querySelector('.nav-badge');
+      const n = info && info.admin ? info.pending : 0;
+      if (badge) { badge.textContent = n; badge.hidden = !n; }
+    }
+    return info;
   })();
   return creatorCheck;
 }
@@ -1412,35 +1418,84 @@ async function screenMixLive() {
   play();
 }
 
-// Create trick: TAdmins fly around the map as a ghost and click triggers to make a trick.
+// Create trick: fly around the map as a ghost and click triggers to make a trick. A TAdmin's trick
+// goes straight into the game; anyone else's is sent to the TAdmins, who accept or deny it here.
 async function screenTjCreate() {
   document.body.classList.add('lv-wide');
   if (window.friendsMakeRoom) window.friendsMakeRoom(true);
   view.innerHTML = `
     <section class="page-head">
       <div><h1>Create a trick</h1>
-      <p class="sub">Fly around the map, press <b>Add trigger</b> and click the triggers in the order the trick goes. Green is the start, yellow the steps and red the end. Name it, pick a tier and save: it is in the game a few seconds later.</p></div>
+      <p class="sub" id="tc-sub">Fly around the map, press <b>Add trigger</b> and click the triggers in the order the trick goes. Green is the start, yellow the steps and red the end. Then name it and pick a tier.</p></div>
     </section>
-    <section class="card rv tc-card" id="tc-root"><div class="loading">Loading…</div></section>`;
+    <section class="card rv tc-card" id="tc-root"><div class="loading">Loading…</div></section>
+    <section class="card tc-reqs" id="tc-reqs" hidden></section>`;
   const box = () => document.getElementById('tc-root');
   const acc = typeof play !== 'undefined' && play && play.account;
   if (!acc) { box().innerHTML = '<div class="empty">Sign in with Steam to make tricks.</div>'; return; }
+  let info = null;
   try {
-    if (!(await checkCreator())) {
-      box().innerHTML = '<div class="empty">Only Trick Jump TAdmins can make tricks. Ask an admin if you think you should be one.</div>';
-      return;
-    }
+    info = await checkCreator(true);
+    if (!info) throw new Error('Could not reach the server. Try again in a moment.');
+    const sub = document.getElementById('tc-sub');
+    if (sub) sub.insertAdjacentHTML('beforeend', info.admin
+      ? ' As a TAdmin your tricks go straight into the game, and the tricks players ask for are listed under the map.'
+      : ' When you send it, the Trick Jump admins look at it and accept or deny it.');
     await loadScript('replay.js');
     if (!box()) return;
+    const call = (m, p, b) => hns.account.call(m, p, b);
     replayView = await window.KTReplay.mountCreator(box(), {
-      loadTriggers: () => hns.account.call('GET', '/tjcreate/triggers'),
-      save: (body) => hns.account.call('POST', '/tjcreate/tricks', body),
-      status: (id) => hns.account.call('GET', '/tjcreate/tricks/' + encodeURIComponent(id)),
-      onSaved: (res) => toast(`Trick ${res.name} saved.`, 'ok')
+      admin: info.admin,
+      loadTriggers: () => call('GET', '/tjcreate/triggers'),
+      save: (body) => call('POST', '/tjcreate/tricks', body),
+      status: (id) => call('GET', '/tjcreate/tricks/' + encodeURIComponent(id)),
+      decide: (id, what, body) => call('POST', `/tjcreate/requests/${encodeURIComponent(id)}/${what}`, body),
+      onSaved: (res) => { toast(res.requested ? `${res.name} sent to the admins.` : `Trick ${res.name} saved.`, 'ok'); showRequests(); },
+      onDecided: () => { showRequests(); checkCreator(true); }
     });
-    if (!box()) stopReplay();
+    if (!box()) { stopReplay(); return; }
+    showRequests();
   } catch (err) {
     if (box()) box().innerHTML = `<div class="empty">${esc(cleanError(err))}</div>`;
+  }
+
+  // Under the map: TAdmins get the requests to accept or deny; players see their own requests
+  async function showRequests() {
+    const el = document.getElementById('tc-reqs');
+    if (!el) return;
+    let r;
+    try { r = await hns.account.call('GET', '/tjcreate/requests'); } catch (err) { el.hidden = false; el.innerHTML = `<div class="empty">${esc(cleanError(err))}</div>`; return; }
+    if (!document.getElementById('tc-reqs')) return;
+    const route = (q) => `<span class="tc-req-route">${esc(q.routeNames)}</span>`;
+    const status = (q) => q.status === 'pending' ? '<span class="tc-pill wait">Waiting</span>'
+      : q.status === 'accepted' ? `<span class="tc-pill ok">Accepted${q.decidedBy ? ' by ' + esc(q.decidedBy) : ''}</span>`
+      : `<span class="tc-pill no">Denied${q.decidedBy ? ' by ' + esc(q.decidedBy) : ''}</span>`;
+    el.hidden = false;
+    if (r.admin) {
+      el.innerHTML = `
+        <div class="card-head"><h2>Requested tricks</h2><span class="small muted">${r.pending.length ? r.pending.length + ' waiting' : 'Nothing waiting'}</span></div>
+        ${r.pending.length ? r.pending.map((q) => `
+          <div class="tc-req">
+            <div class="tc-req-main"><b>${esc(q.name)}</b> <span class="muted">Tier ${q.tier} · ${esc(q.map)} · by ${esc(q.by)} · ${esc(when(q.created * 1000))}</span>${route(q)}</div>
+            <div class="tc-req-act">
+              <button type="button" class="btn primary small" data-look="${q.id}">Look at it</button>
+            </div>
+          </div>`).join('') : '<div class="empty">When players send tricks, they show up here for you to look at, then accept or deny.</div>'}
+        ${r.decided.length ? `<h3 class="tc-req-h">Recently decided</h3>${r.decided.map((q) => `
+          <div class="tc-req done"><div class="tc-req-main"><b>${esc(q.name)}</b> <span class="muted">by ${esc(q.by)} · ${esc(when(q.decidedAt * 1000))}</span>${q.reason ? `<span class="tc-req-route">${esc(q.reason)}</span>` : ''}</div>${status(q)}</div>`).join('')}` : ''}`;
+      for (const b of el.querySelectorAll('[data-look]')) {
+        b.addEventListener('click', () => {
+          const q = r.pending.find((x) => String(x.id) === b.dataset.look);
+          if (q && replayView && replayView.review) { replayView.review(q); document.getElementById('tc-root').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+        });
+      }
+    } else {
+      el.innerHTML = `
+        <div class="card-head"><h2>Your requests</h2><span class="small muted">Tricks you sent to the admins</span></div>
+        ${r.mine.length ? r.mine.map((q) => `
+          <div class="tc-req done"><div class="tc-req-main"><b>${esc(q.name)}</b> <span class="muted">Tier ${q.tier} · ${esc(q.map)} · ${esc(when(q.created * 1000))}</span>${route(q)}${q.reason ? `<span class="tc-req-route">Why: ${esc(q.reason)}</span>` : ''}</div>${status(q)}</div>`).join('')
+        : '<div class="empty">Nothing sent yet. Make a trick above and send it.</div>'}`;
+    }
   }
 }
 

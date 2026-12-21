@@ -38,6 +38,12 @@ export async function mountCreator(root, opts) {
         <label class="tc-field"><span>Name</span><input class="tc-name" maxlength="31" placeholder="e.g. Roof to crane" autocomplete="off"></label>
         <div class="tc-field"><span>Tier</span><div class="tc-tiers" role="group" aria-label="Tier"></div></div>
         <button type="button" class="btn primary tc-save" disabled>Save trick</button>
+        <div class="tc-review" hidden>
+          <p class="tc-review-who"></p>
+          <div class="tc-row"><button type="button" class="btn primary small tc-accept">Accept</button><button type="button" class="btn ghost small tc-deny">Deny</button></div>
+          <input class="tc-reason" maxlength="200" placeholder="Why it is denied (the player sees this)" autocomplete="off">
+          <button type="button" class="linkbtn tc-close">Close without deciding</button>
+        </div>
         <p class="tc-msg" role="status"></p>
         <div class="tc-legend">
           <span><i style="--c:#30d158"></i>Start</span><span><i style="--c:#ffd60a"></i>Steps</span><span><i style="--c:#ff453a"></i>End</span>
@@ -128,7 +134,9 @@ export async function mountCreator(root, opts) {
 
   // ---------------------------------------------------------------- route
   const route = [];
-  let tier = 0, hover = null, adding = false, busy = false;
+  let tier = 0, hover = null, adding = false, busy = false, reviewing = null;
+  const admin = !!opts.admin;
+  $('.tc-save').textContent = admin ? 'Save trick' : 'Send to the admins';
   const zoneName = (z) => (data.zones[z] && data.zones[z].name) || data.map;
 
   function label(text, color) {
@@ -192,6 +200,11 @@ export async function mountCreator(root, opts) {
     $('.tc-add').classList.toggle('on', adding);
     $('.tc-add').textContent = adding ? 'Click a trigger…' : 'Add trigger';
     $('.tc-save').disabled = busy || route.length < 2 || !$('.tc-name').value.trim() || !tier;
+    $('.tc-save').hidden = !!reviewing;
+    $('.tc-review').hidden = !reviewing;
+    $('.tc-accept').disabled = busy || route.length < 2 || !$('.tc-name').value.trim() || !tier;
+    $('.tc-deny').disabled = busy;
+    $('.tc-side-head h3').textContent = reviewing ? 'Requested trick' : 'New trick';
     for (const b of root.querySelectorAll('[data-tier]')) b.classList.toggle('on', Number(b.dataset.tier) === tier);
     hint();
   }
@@ -315,20 +328,40 @@ export async function mountCreator(root, opts) {
   $('.tc-tiers').addEventListener('click', (e) => { const b = e.target.closest('[data-tier]'); if (b) { tier = Number(b.dataset.tier); paint(); } });
   $('.tc-save').addEventListener('click', async () => {
     if (busy || route.length < 2) return;
-    const first = trigs.get(route[0]), second = trigs.get(route[1]);
-    // start spot: standing on the first trigger, facing the next one
-    const at = toGame(first.top), next = toGame(second.center);
-    const start = [Math.round(at[0]), Math.round(at[1]), Math.round(at[2] + 37), Math.round(Math.atan2(next[1] - at[1], next[0] - at[0]) * 180 / Math.PI)];
+    const start = startFor(route);
     busy = true; paint();
     msg('Saving…');
     try {
       const res = await opts.save({ name: $('.tc-name').value.trim(), tier, route: route.slice(), start });
+      if (res.requested) {
+        route.length = 0; $('.tc-name').value = ''; tier = 0;
+        busy = false; paint();
+        msg(`Sent ${res.name} to the admins. You will see below when they have looked at it.`, 'ok');
+        if (opts.onSaved) opts.onSaved(res);
+        return;
+      }
       msg(`Saved ${res.name} (Tier ${res.tier}). Waiting for the server to load it…`, 'ok');
       const savedRoute = route.slice();
       route.length = 0; $('.tc-name').value = ''; tier = 0;
       busy = false; paint();
       if (opts.onSaved) opts.onSaved(res, savedRoute);
-      // the game loads it within a few seconds
+      waitForGame(res);
+    } catch (err) {
+      busy = false; paint();
+      msg(err.message || 'Could not save the trick.', 'bad');
+    }
+  });
+
+  // start spot: standing on the first trigger, facing the next one
+  function startFor(r) {
+    const first = trigs.get(r[0]), second = trigs.get(r[1]);
+    const at = toGame(first.top), next = toGame(second.center);
+    return [Math.round(at[0]), Math.round(at[1]), Math.round(at[2] + 37), Math.round(Math.atan2(next[1] - at[1], next[0] - at[0]) * 180 / Math.PI)];
+  }
+
+  // the game loads a new trick within a few seconds
+  async function waitForGame(res) {
+    try {
       for (let i = 0; i < 15 && !dead; i++) {
         await new Promise((r) => setTimeout(r, 2000));
         const s = await opts.status(res.id).catch(() => null);
@@ -338,9 +371,68 @@ export async function mountCreator(root, opts) {
         return;
       }
       if (!dead) msg(`${res.name} is saved. The server will load it when it is next online.`, 'ok');
+    } catch { /* the trick is saved either way */ }
+  }
+
+  // ---------------------------------------------------------------- reviewing a request (TAdmins)
+  function lookAt(ids) {
+    const box = new THREE.Box3();
+    for (const id of ids) { const tr = trigs.get(id); if (tr) box.expandByPoint(tr.center); }
+    if (box.isEmpty()) return;
+    const c = box.getCenter(new THREE.Vector3()), size = Math.max(500, box.getSize(new THREE.Vector3()).length());
+    camera.position.copy(c).add(new THREE.Vector3(0, size * 0.9 + 250, size * 0.9 + 250));
+    const d = new THREE.Vector3().subVectors(c, camera.position);
+    yaw = Math.atan2(-d.x, -d.z);
+    pitch = Math.atan2(d.y, Math.hypot(d.x, d.z));
+  }
+  function review(req) {
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    reviewing = req;
+    adding = false;
+    route.length = 0;
+    const missing = req.route.filter((id) => !trigs.has(id));
+    for (const id of req.route) if (trigs.has(id)) route.push(id);
+    $('.tc-name').value = req.name;
+    tier = req.tier;
+    $('.tc-reason').value = '';
+    $('.tc-review-who').innerHTML = `From <b>${esc(req.by)}</b> on ${esc(req.map)}. Fly around to check it; you can change the name, tier or triggers before you accept.`;
+    msg(missing.length ? 'Some of its triggers are not on the server any more.' : '', missing.length ? 'bad' : '');
+    lookAt(route);
+    paint();
+  }
+  function endReview(text, kind) {
+    reviewing = null;
+    route.length = 0; $('.tc-name').value = ''; tier = 0;
+    busy = false;
+    paint();
+    msg(text || '', kind);
+  }
+  $('.tc-close').addEventListener('click', () => endReview(''));
+  $('.tc-accept').addEventListener('click', async () => {
+    if (!reviewing || busy || route.length < 2) return;
+    const req = reviewing;
+    busy = true; paint(); msg('Accepting…');
+    try {
+      const res = await opts.decide(req.id, 'accept', { name: $('.tc-name').value.trim(), tier, route: route.slice(), start: startFor(route) });
+      endReview(`Accepted ${res.name} by ${req.by}. Waiting for the server to load it…`, 'ok');
+      if (opts.onDecided) opts.onDecided(req, res);
+      waitForGame(res);
     } catch (err) {
       busy = false; paint();
-      msg(err.message || 'Could not save the trick.', 'bad');
+      msg(err.message || 'Could not accept it.', 'bad');
+    }
+  });
+  $('.tc-deny').addEventListener('click', async () => {
+    if (!reviewing || busy) return;
+    const req = reviewing;
+    busy = true; paint(); msg('Denying…');
+    try {
+      await opts.decide(req.id, 'deny', { reason: $('.tc-reason').value.trim() });
+      endReview(`Denied ${req.name} by ${req.by}.`, 'ok');
+      if (opts.onDecided) opts.onDecided(req, null);
+    } catch (err) {
+      busy = false; paint();
+      msg(err.message || 'Could not deny it.', 'bad');
     }
   });
 
@@ -377,6 +469,7 @@ export async function mountCreator(root, opts) {
   raf = requestAnimationFrame(frame);
 
   return {
+    review,
     destroy() {
       dead = true;
       cancelAnimationFrame(raf);

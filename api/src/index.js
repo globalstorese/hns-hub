@@ -80,13 +80,15 @@ async function route(request, env, db) {
     return tj.sendChat(db, me, await readBody(request));
   }
 
-  // Trick creator (TAdmins): trigger shapes, save a trick, has the game loaded it
+  // Trick creator: trigger shapes, save a trick (TAdmins) or ask for one (everyone else), accept/deny requests
   if (a === 'tjcreate') {
     const me = await player.authPlayer(db, env, request);
     if (method === 'GET' && !b) return tjcreator.info(db, me);
     if (method === 'GET' && b === 'triggers' && !c) return tjcreator.triggerShapes(db, me);
     if (method === 'POST' && b === 'tricks' && !c) return tjcreator.saveTrick(db, me, await readBody(request));
     if (method === 'GET' && b === 'tricks' && c) return tjcreator.trickStatus(db, me, c);
+    if (method === 'GET' && b === 'requests' && !c) return tjcreator.requests(db, me);
+    if (method === 'POST' && b === 'requests' && c && (d === 'accept' || d === 'deny')) return tjcreator.decide(db, me, c, d, await readBody(request));
     throw new HttpError(404, 'Not found.');
   }
 
