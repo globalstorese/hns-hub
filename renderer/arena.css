@@ -1,0 +1,219 @@
+/* =====================================================================
+   KAYTOS "Arena" theme: near-black, big condensed uppercase headings,
+   round cards and pill buttons, a top menu instead of the sidebar.
+   HNS uses lime, Trick Jump uses ice blue. Loaded last; only overrides.
+   ===================================================================== */
+@font-face{font-family:'Barlow Condensed';font-style:normal;font-weight:700;font-display:swap;src:url(fonts/barlow-condensed-latin-700-normal.woff2) format('woff2')}
+@font-face{font-family:'Barlow Condensed';font-style:normal;font-weight:800;font-display:swap;src:url(fonts/barlow-condensed-latin-800-normal.woff2) format('woff2')}
+
+:root, body {
+  --acc-rgb: 214, 255, 61;
+  --accent: #d6ff3d;
+  --accent-hover: #e6ff86;
+  --accent-soft: rgba(214, 255, 61, .10);
+  --cyan: var(--accent);
+  --bg: #07080a;
+  --side: #07080a;
+  --panel: #121418;
+  --panel-hover: #171a1f;
+  --line: rgba(255, 255, 255, .08);
+  --line-soft: rgba(255, 255, 255, .05);
+  --text: #f2f3f5;
+  --muted: #9aa0aa;
+  --faint: #6c727c;
+  --frost: var(--accent);
+  --hud: #ffc94d;
+  --head: 'Barlow Condensed', 'Rajdhani', Inter, sans-serif;
+  --glass: #121418;
+  --glow: none;
+  --a: #ff6a88; --a-text: #ff8fa6;
+  --b: #5ac8ff; --b-text: #8fdcff;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+body.sec-tj {
+  --acc-rgb: 126, 232, 255;
+  --accent: #7ee8ff;
+  --accent-hover: #b0f2ff;
+  --accent-soft: rgba(126, 232, 255, .10);
+  --cyan: var(--accent);
+  --frost: var(--accent);
+}
+
+html, body { background: var(--bg); }
+body { background: var(--bg); }
+::selection { background: rgba(var(--acc-rgb), .3); }
+::-webkit-scrollbar-thumb { background: #22262d; border-color: var(--bg); }
+
+/* ------------------------------------------------------------ top menu */
+.app { flex-direction: column; }
+.side {
+  position: sticky; top: 0; z-index: 30; flex: none; height: auto; overflow: visible;
+  flex-direction: row; align-items: center; gap: 18px; padding: 14px 40px;
+  background: rgba(7, 8, 10, .82); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  border: 0; border-bottom: 1px solid rgba(255, 255, 255, .06); box-shadow: none;
+}
+.side::before, .side::after { display: none; }
+body:not(.web) .side { padding-top: 44px; padding-right: 150px; }     /* desktop: below the title bar */
+.brand { padding: 0; gap: 10px; flex: none; }
+.brand .logo { width: 30px; height: 30px; border-radius: 8px; }
+.brand-name { font: 800 24px/1 var(--head); letter-spacing: 4px; }
+
+.game-switch { margin: 0; flex: none; }
+.gs-pill { display: flex; align-items: center; padding: 3px; border-radius: 99px; border: 1px solid rgba(255, 255, 255, .12); }
+.gs-opt, .gs-more { display: inline-flex; align-items: center; justify-content: center; height: 30px; padding: 0 12px; border-radius: 99px;
+  font: 800 14px/1 var(--head); letter-spacing: 2px; color: var(--muted); transition: background .15s, color .15s; }
+.gs-opt:hover, .gs-more:hover { color: #fff; }
+.gs-opt.on { background: var(--accent); color: #07080a; }
+.gs-more { padding: 0 8px; }
+.gs-more svg { width: 16px; height: 16px; }
+.gs-more.on { background: #ffc94d; color: #07080a; }
+
+.nav-list { flex: 1 1 auto; min-width: 0; flex-direction: row; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.nav-list::-webkit-scrollbar { display: none; }
+.nav-group { display: none !important; }
+.nav { flex: none; min-height: 38px; padding: 0 14px; gap: 8px; border-radius: 99px; white-space: nowrap;
+  font-size: 14px; font-weight: 600; color: #9aa0aa; border: 0; margin: 0; }
+.nav svg { display: none; }
+.nav:hover { background: rgba(255, 255, 255, .06); color: #fff; transform: none; }
+.nav.active { background: #f2f3f5; color: #07080a; font-weight: 700; }
+body.sec-tj .nav.active { background: var(--accent); }
+.nav.active::before { display: none; }
+.nav-badge { background: rgba(255, 255, 255, .1); color: var(--text); }
+.nav.active .nav-badge { background: rgba(0, 0, 0, .12); color: #07080a; }
+.nav-badge.hot { background: #ff3d5e; color: #fff; box-shadow: none; }
+.nav-play { color: #dfe3e9; }
+
+/* Admin, Settings and Desktop app: round icon buttons at the end */
+.nav.nav-util { width: 38px; padding: 0; justify-content: center; font-size: 0; gap: 0; border: 1px solid rgba(255, 255, 255, .1); margin-left: 4px; }
+.nav.nav-util svg { display: block; width: 17px; height: 17px; }
+.nav.nav-util:first-of-type { margin-left: 10px; }
+.nav.nav-util.active { color: #07080a; }
+
+/* Cash Matches: a gold pill */
+.nav.nav-cash { color: #ffd98a; padding: 0 14px; margin: 0 2px; border: 1px solid rgba(255, 201, 77, .4);
+  background: linear-gradient(90deg, rgba(255, 201, 77, .16), rgba(255, 201, 77, .05)); box-shadow: none; }
+.nav.nav-cash:hover { color: #fff2d2; background: rgba(255, 201, 77, .22); }
+.nav.nav-cash.active { background: #ffc94d; color: #07080a; border-color: #ffc94d; }
+.nav.nav-cash .nc-label { flex: none; overflow: visible; }
+.nc-tag { font: 800 11px/1 var(--head); letter-spacing: 1px; padding: 3px 7px; border-radius: 99px; background: #ffc94d; color: #07080a; box-shadow: none; max-width: 80px; }
+.nav.nav-cash.active .nc-tag { background: #07080a; color: #ffc94d; }
+
+/* server status, admin and account on the right */
+.side-status { margin: 0; flex: none; padding: 0; background: none; border: 0; border-radius: 0; box-shadow: none; gap: 0;
+  font-size: 13px; color: var(--muted); white-space: nowrap; }
+.side-status > div:first-child { font-weight: 500 !important; }
+.side-status .small { display: none; }
+.side-status .dot { background: var(--accent); box-shadow: none; animation: none; }
+.side-status .dot.off { background: #ff3d5e; }
+.side-status .dot.grey { background: var(--faint); }
+.admin-link { flex: none; margin: 0 !important; padding: 0; flex-direction: row; align-items: center; gap: 8px; font-size: 12px; }
+.admin-link:empty { display: none; }
+.admin-link .small { white-space: nowrap; }
+.account-card { flex: none; border: 0; padding: 0; margin: 0; }
+.acc { gap: 10px; }
+.acc .avatar.sm { width: 38px; height: 38px; border-radius: 50%; box-shadow: 0 0 0 2px var(--accent); }
+.acc-names { line-height: 1.15; }
+.acc-name { font-size: 13px; max-width: 120px; }
+.acc .linkbtn { font-size: 12px; min-height: 0; color: var(--muted); }
+
+/* update notice and queue status float at the bottom */
+.update-card { position: fixed; left: 20px; bottom: 20px; width: 290px; margin: 0 !important; z-index: 45;
+  background: #121418; border: 1px solid rgba(var(--acc-rgb), .35); border-radius: 20px; box-shadow: 0 20px 50px rgba(0, 0, 0, .6); }
+.queue-card { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 45; min-width: 300px; margin: 0;
+  flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 12px 14px 12px 20px; border-radius: 99px;
+  background: #15181d; border: 1px solid rgba(255, 255, 255, .12); box-shadow: 0 20px 50px rgba(0, 0, 0, .65); }
+.queue-card[hidden] { display: none; }
+.queue-card .btn { width: auto; }
+.queue-card .qc-link { flex-direction: row; align-items: center; gap: 12px; }
+.queue-card.mine { background: #1e1016; border-color: rgba(255, 61, 94, .5); }
+.queue-card .qc-title { font: 800 18px/1 var(--head); letter-spacing: 1px; text-transform: uppercase; }
+
+/* ---------------------------------------------------------- pages */
+.main { padding: 30px 48px 72px; gap: 24px; max-width: none; width: 100%; margin: 0 auto; }
+.main::after { display: none; }
+.main::before { height: 560px; opacity: .55;
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, .9), rgba(0, 0, 0, .45) 45%, transparent 100%);
+          mask-image: linear-gradient(180deg, rgba(0, 0, 0, .9), rgba(0, 0, 0, .45) 45%, transparent 100%); }
+h1 { font: 800 clamp(48px, 6vw, 92px)/.9 var(--head); letter-spacing: .5px; text-transform: uppercase; text-shadow: 0 4px 40px rgba(0, 0, 0, .5); }
+.page-head { padding-top: 34px; gap: 18px; }
+.page-head .titles { gap: 10px; }
+.page-head .titles::before { content: 'KAYTOS · CS 1.6'; background: none; padding-left: 0; margin-bottom: 0;
+  font: 700 14px/1 var(--head); letter-spacing: 4px; color: var(--accent); }
+body.sec-tj .page-head .titles::before { content: 'TRICK JUMP · KAYTOS'; }
+.page-head .sub { color: #c3c7ce; font-size: 15px; max-width: 640px; }
+h2 { font-family: var(--head); }
+
+/* cards */
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 22px; box-shadow: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none; }
+.card:hover { border-color: rgba(255, 255, 255, .14); box-shadow: none; }
+.card-head h2 { font: 800 24px/1 var(--head); letter-spacing: .5px; text-transform: uppercase; }
+.card-head .small { font: 700 14px/1 var(--head); letter-spacing: 1px; text-transform: none; color: var(--accent); }
+.card-head .small:hover { color: #fff; }
+.card.list { padding: 22px 10px 10px; }
+
+/* rows */
+.row { border-top-color: var(--line-soft); border-radius: 12px; }
+a.row:hover { background: rgba(255, 255, 255, .04); }
+a.row:hover::before { display: none; }
+
+/* buttons */
+.btn { border-radius: 99px; font: 800 15px/1 var(--head); letter-spacing: 2px; text-transform: uppercase; min-height: 44px; padding: 0 22px; }
+.btn.sm { min-height: 34px; padding: 0 14px; font-size: 13px; letter-spacing: 1.5px; }
+.btn.big { min-height: 54px; padding: 0 30px; font-size: 18px; }
+.btn.primary { background: var(--accent); color: #07080a; box-shadow: none; }
+.btn.primary::after { display: none; }
+.btn.primary:hover { background: var(--accent-hover); color: #07080a; box-shadow: 0 10px 30px -12px rgba(var(--acc-rgb), .8); }
+.btn.ghost { background: rgba(255, 255, 255, .04); border-color: rgba(255, 255, 255, .16); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.btn.ghost:hover { border-color: rgba(255, 255, 255, .34); background: rgba(255, 255, 255, .07); box-shadow: none; }
+.btn.danger { border-radius: 99px; }
+.pill, .chip { border-radius: 99px; }
+.pill { font: 700 12px/1 var(--head); letter-spacing: 1.5px; }
+.chip { background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .08); color: #c3c7ce; }
+.tab, .seg a, .seg button { border-radius: 99px; }
+
+/* inputs */
+input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea { border-radius: 12px; }
+input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+
+/* big numbers */
+.tj-stats .v, .score .num, .rank-big, .q-count b, .tile .v, .tj-psum .v, .stat .v { font-family: var(--head); font-weight: 800; }
+.tj-stats .k, .tile .k, .overline, .tj-psum .k { font: 700 13px/1 var(--head); letter-spacing: 2.5px; color: var(--muted); }
+.tj-time { font-family: var(--head); font-weight: 800; font-size: 19px; }
+.tj-recflag { color: var(--hud); text-shadow: none; }
+.tj-tno { border-radius: 8px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tc, #5fe39b) 50%, transparent); }
+
+/* live dot: red like a stream */
+.dot { box-shadow: none; }
+.pill.on .dot, .live .dot { background: #ff3d5e; }
+
+/* friends drawer */
+.fr { background: #0c0d10; border-left: 1px solid var(--line); box-shadow: -30px 0 60px rgba(0, 0, 0, .6); border-radius: 22px 0 0 22px; }
+.fr-tab { background: #121418; border: 1px solid var(--line); border-right: 0; border-radius: 16px 0 0 16px; box-shadow: none; }
+.fr-tab:hover { box-shadow: none; background: #171a1f; }
+.fr-row, .fr-icon, .fr-btn, .fr-search input, .fr-input, .fr-send { border-radius: 12px; }
+.fr-row .avatar.sm, .fr-chat-who .avatar.sm { border-radius: 50%; }
+.fr-btn.ok, .fr-send { background: var(--accent); color: #07080a; box-shadow: none; }
+.fr-title > span:first-child { font-weight: 800; }
+
+/* game picker */
+.game-card { border-radius: 24px; overflow: hidden; }
+.game-current { border-radius: 99px; }
+
+/* dialogs and toasts */
+.dialog { border-radius: 24px; }
+.toast { border-radius: 16px; }
+
+/* ------------------------------------------------- smaller windows */
+@media (max-width: 1280px) {
+  .side { gap: 12px; padding-left: 24px; padding-right: 24px; }
+  .acc-names { display: none; }
+  .side-status { display: none; }
+}
+@media (max-width: 960px) {
+  .side { flex-wrap: wrap; row-gap: 10px; }
+  .nav-list { order: 10; flex-basis: 100%; }
+  .account-card { margin-left: auto; }
+  .main { padding: 20px 18px 72px; }
+}
+@media (prefers-reduced-motion: reduce) { .gs-opt, .nav { transition: none; } }

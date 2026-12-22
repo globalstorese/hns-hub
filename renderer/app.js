@@ -229,11 +229,11 @@ const gameSwitch = document.getElementById('game-switch');
 function renderGameSwitch() {
   const g = GAMES[game];
   gameSwitch.innerHTML = `
-    <a class="game-current" href="#/games" title="Switch game">
-      <span class="game-tile ${g.key}" aria-hidden="true">${gameIcon(g.key)}</span>
-      <span class="game-names"><span class="game-name">${esc(g.short)}</span><span class="game-hint">${g.soon ? 'Coming soon' : esc(g.group) + ' · switch'}</span></span>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 9l4-4 4 4M8 15l4 4 4-4"/></svg>
-    </a>`;
+    <div class="gs-pill" role="group" aria-label="Game">
+      <a href="#" class="gs-opt${g.key === 'cs16' ? ' on' : ''}" data-game="cs16" title="HNS Matches"${g.key === 'cs16' ? ' aria-current="true"' : ''}>HNS</a>
+      <a href="#" class="gs-opt${g.key === 'tj' ? ' on' : ''}" data-game="tj" title="Trick Jump"${g.key === 'tj' ? ' aria-current="true"' : ''}>TJ</a>
+      <a href="#/games" class="gs-more${g.soon ? ' on' : ''}" title="All games" aria-label="All games"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg></a>
+    </div>`;
   document.body.classList.toggle('game-soon', !!g.soon);
   document.body.classList.toggle('sec-tj', g.key === 'tj');
 }

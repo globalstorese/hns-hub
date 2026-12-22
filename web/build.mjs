@@ -46,7 +46,7 @@ swap('<title>KAYTOS</title>', `<title>KAYTOS</title>
 swap('<body>', '<body class="web">');
 // Admin and Settings live in the desktop client; offer the client instead.
 swap('<div class="nav-group">More</div>', `<div class="nav-group">More</div>
-      <a class="nav" href="https://github.com/globalstorese/hns-hub/releases/latest" target="_blank" rel="noopener">
+      <a class="nav nav-util" href="https://github.com/globalstorese/hns-hub/releases/latest" target="_blank" rel="noopener" title="Desktop app">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Desktop app</a>`);
 swap('<script src="admin.js"></script>', '<script src="web.js"></script>\n<script src="admin.js"></script>');
 writeFileSync(file, html);
