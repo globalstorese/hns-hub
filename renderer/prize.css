@@ -170,3 +170,4 @@ body:not(.web) .fr.collapsed { padding-top: 0; }
 .fr-tab-label { writing-mode: vertical-rl; transform: rotate(180deg); font: 700 12px/1 var(--head); letter-spacing: 3px; text-transform: uppercase; color: var(--text); }
 .fr-tab-count { font: 700 11px/1 var(--head); color: #5fe39b; }
 .fr-tab .fr-badge { position: absolute; top: -7px; left: -7px; }
+.pz-dyn { display: flex; flex-direction: column; gap: 24px; }

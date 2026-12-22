@@ -99,19 +99,35 @@ async function screenCash(arg) {
   if (arg === 'requests') return screenPrizeRequests();
   const d = await pzCall('GET', '/prize');
   pz.offset = d.now - Date.now() / 1000;
-  const scr = d.matches.filter((m) => m.kind === 'scramble' && !['done', 'canceled'].includes(m.state));
-  const cash = d.matches.filter((m) => m.kind === 'cash' && !['done', 'canceled'].includes(m.state));
-  const past = d.matches.filter((m) => ['done', 'canceled'].includes(m.state));
-  const unclaimed = d.claims.filter((c) => !c.sent && !c.paid);
+  // The header and the admin form are drawn once; only the lists below refresh, so an
+  // open form, what you typed and where you scrolled stay as they are.
   view.innerHTML = `
     <div class="page-head"><div class="titles"><h1>Cash Matches</h1>
       <div class="sub">Prize matches put up by KAYTOS: free to join, the winners split the prize. Leaving one bans you from prize matches for 24 hours, doubling every time.</div></div>
       <div class="btns"><a class="btn ghost" href="#/teams">${PZ_ICON.team}${d.myTeam ? esc(d.myTeam.name) : 'Make a team'}</a>
       ${d.admin ? `<a class="btn ghost" href="#/cash/requests">${PZ_ICON.cash}Prize requests</a>` : ''}</div></div>
+    ${d.admin ? pzCreateForm() : ''}
+    <div id="pz-dyn" class="pz-dyn"></div>`;
+  pzBindCreate();
+  pz.cashHtml = '';
+  pzPaintCash(d);
+  pz.timer = setInterval(async () => {
+    if (!(location.hash || '').startsWith('#/cash') || (location.hash || '').startsWith('#/cash/requests')) return;
+    try { pzPaintCash(await pzCall('GET', '/prize')); } catch { /* next time */ }
+  }, 8000);
+}
+
+function pzPaintCash(d) {
+  const box = document.getElementById('pz-dyn');
+  if (!box) return;
+  const scr = d.matches.filter((m) => m.kind === 'scramble' && !['done', 'canceled'].includes(m.state));
+  const cash = d.matches.filter((m) => m.kind === 'cash' && !['done', 'canceled'].includes(m.state));
+  const past = d.matches.filter((m) => ['done', 'canceled'].includes(m.state));
+  const unclaimed = d.claims.filter((c) => !c.sent && !c.paid);
+  const html = `
     ${d.ban ? `<div class="pz-banner bad">${esc(d.ban)}</div>` : ''}
     ${unclaimed.map((c) => `<a class="pz-banner win" href="#/prize/${c.prizeId}">${PZ_ICON.trophy}<span>You won <b>${esc(c.amount)}</b> in ${esc(c.title)} - send your PayPal to get it.</span></a>`).join('')}
     ${d.active ? `<a class="pz-banner live" href="#/prize/${d.active.id}">${PZ_ICON.play}<span><b>${esc(d.active.title)}</b> - ${esc(PZ_STATE[d.active.state])}. Open it.</span></a>` : ''}
-    ${d.admin ? pzCreateForm() : ''}
     <section class="pz-section">
       <div class="pz-sec-head"><h2>${PZ_ICON.dice}Scramble Money Matches</h2><span class="muted small">Sign up alone. At 10 players the teams are split fairly and a map is spun.</span></div>
       <div class="pz-grid">${scr.length ? scr.map(pzCard).join('') : '<div class="pz-empty">No scramble is open right now.</div>'}</div>
@@ -129,19 +145,17 @@ async function screenCash(arg) {
         ${past.length ? `<ul class="pz-past">${past.map((m) => `<li><a href="#/prize/${m.id}"><span class="ellipsis">${esc(m.title)}</span><span class="muted small">${m.state === 'done' ? esc(m.note || 'Finished') : 'Canceled'}</span><b>${esc(m.prizeText)}</b></a></li>`).join('')}</ul>` : '<div class="muted small">No finished prize matches yet.</div>'}
       </section>
     </div>`;
-  pzBindCreate();
-  view.querySelectorAll('[data-pzjoin]').forEach((b) => b.addEventListener('click', async (e) => {
+  if (html === pz.cashHtml) return;   // nothing changed: leave the page alone
+  pz.cashHtml = html;
+  box.innerHTML = html;
+  box.querySelectorAll('[data-pzjoin]').forEach((b) => b.addEventListener('click', async (e) => {
     e.preventDefault();
-    if (await pzAct(b, 'POST', `/prize/${b.dataset.pzjoin}/join`, null, "You're signed up. Keep KAYTOS open: you get a notification when it starts.")) route(true);
+    if (await pzAct(b, 'POST', `/prize/${b.dataset.pzjoin}/join`, null, "You're signed up. Keep KAYTOS open: you get a notification when it starts.")) pzPaintCash(await pzCall('GET', '/prize'));
   }));
-  view.querySelectorAll('[data-pzleave]').forEach((b) => b.addEventListener('click', async (e) => {
+  box.querySelectorAll('[data-pzleave]').forEach((b) => b.addEventListener('click', async (e) => {
     e.preventDefault();
-    if (await pzAct(b, 'POST', `/prize/${b.dataset.pzleave}/leave`, null, 'Signed off.')) route(true);
+    if (await pzAct(b, 'POST', `/prize/${b.dataset.pzleave}/leave`, null, 'Signed off.')) pzPaintCash(await pzCall('GET', '/prize'));
   }));
-  pz.timer = setInterval(() => {
-    if (document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
-    if ((location.hash || '').startsWith('#/cash')) route(true);
-  }, 10000);
 }
 
 function pzCard(m) {
@@ -186,7 +200,10 @@ function pzBindCreate() {
   f.addEventListener('submit', async (e) => {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(f).entries());
-    if (await pzAct(f.querySelector('button'), 'POST', '/prize', body, 'Posted. Players can sign up now.')) route(true);
+    if (await pzAct(f.querySelector('button'), 'POST', '/prize', body, 'Posted. Players can sign up now.')) {
+      f.reset();
+      pzPaintCash(await pzCall('GET', '/prize'));
+    }
   });
 }
 
