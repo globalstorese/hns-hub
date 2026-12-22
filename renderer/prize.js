@@ -616,6 +616,10 @@ async function pzWatch() {
       badge.hidden = !n;
       badge.textContent = r.active ? '!' : String(r.unclaimed);
     }
+    const tag = document.getElementById('nav-cash-tag');
+    const nav = document.getElementById('nav-cash');
+    if (tag) tag.textContent = r.top ? r.top : 'Prizes';
+    if (nav) nav.classList.toggle('has-open', Boolean(r.open));
     const key = r.active ? r.active.id + ':' + r.active.state : '';
     if (r.active && key !== pz.lastActive && (r.active.state === 'lobby' || r.active.state === 'server')) {
       const title = r.active.state === 'lobby'

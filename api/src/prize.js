@@ -669,5 +669,8 @@ export async function mine(db, me) {
     `SELECT p.id, p.state, p.kind, p.title FROM kt_prize_players x JOIN kt_prize p ON p.id = x.prize_id
       WHERE x.steamid = ? AND p.state IN (${inList(ACTIVE)}) ORDER BY p.id DESC LIMIT 1`, [me.steamid, ...ACTIVE]);
   const [[cl]] = await db.query("SELECT COUNT(*) AS n FROM kt_prize_claims WHERE steamid = ? AND paypal = '' AND paid_at = 0", [me.steamid]);
-  return { active: r ? { id: r.id, state: r.state, kind: r.kind, title: r.title } : null, unclaimed: Number(cl.n) };
+  const [[top]] = await db.query("SELECT prize_cents, currency FROM kt_prize WHERE state = 'open' ORDER BY prize_cents DESC LIMIT 1");
+  const [[cnt]] = await db.query("SELECT COUNT(*) AS n FROM kt_prize WHERE state = 'open'");
+  return { active: r ? { id: r.id, state: r.state, kind: r.kind, title: r.title } : null, unclaimed: Number(cl.n),
+    open: Number(cnt.n), top: top ? money(top.prize_cents, top.currency) : '' };
 }
