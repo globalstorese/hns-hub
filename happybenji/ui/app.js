@@ -246,9 +246,11 @@ function renderSwitches() {
   $$('.seg[data-set-seg]').forEach((s) => $$('button', s).forEach((b) => b.classList.toggle('on', String(S.settings[s.dataset.setSeg]) === b.dataset.v)));
 }
 async function saveSettings(msg) {
-  const st = await api('saveSettings', { settings: S.settings });
-  S.settings = st.settings; renderSwitches();
-  if (msg) toast(msg);
+  try {
+    const st = await api('saveSettings', { settings: S.settings });
+    S.settings = st.settings; renderSwitches();
+    if (msg) toast(msg);
+  } catch (e) { toast(e.message, true); }
 }
 $$('.sw[data-set]').forEach((b) => b.addEventListener('click', () => {
   S.settings[b.dataset.set] = !S.settings[b.dataset.set]; renderSwitches(); saveSettings();
@@ -261,6 +263,45 @@ $('#saveSmooth').addEventListener('click', () => {
   const n = (id) => parseInt($(id).value, 10) || 0;
   Object.assign(S.settings, { width: n('#resW'), height: n('#resH'), refresh: n('#refresh'), extraArgs: $('#extraArgs').value.trim() });
   saveSettings('Saved. Used the next time you start CS.');
+});
+
+/* ---------- FPS test ---------- */
+let fpsPoll = null, lastFps = null;
+function cls(v, good, mid) { return v >= good ? 'good' : v >= mid ? 'mid' : 'bad'; }
+function showFps(r, label) {
+  const prev = lastFps;
+  const diff = (k, d = 0) => prev ? ` <small>${r[k] - prev[k] >= 0 ? '+' : ''}${(r[k] - prev[k]).toFixed(d)} vs last</small>` : '';
+  $('#fpsRes').innerHTML = `<div class="stats">
+    <div class="st ${cls(r.avg, 98, 90)}"><span>Average</span><b>${r.avg.toFixed(1)}</b><small>fps</small></div>
+    <div class="st ${cls(r.low1, 90, 70)}"><span>1% low</span><b>${r.low1.toFixed(0)}</b><small>fps</small></div>
+    <div class="st ${cls(r.steady, 97, 90)}"><span>Steady frames</span><b>${r.steady.toFixed(0)}%</b><small>within 1 ms</small></div>
+    <div class="st ${r.stutters <= 2 ? 'good' : r.stutters <= 20 ? 'mid' : 'bad'}"><span>Stutters</span><b>${r.stutters}</b><small>frames over ${(r.medianMs * 2).toFixed(0)} ms</small></div>
+    <div class="st ${r.worstMs < 15 ? 'good' : r.worstMs < 30 ? 'mid' : 'bad'}"><span>Worst frame</span><b>${r.worstMs.toFixed(1)}</b><small>ms</small></div>
+  </div>
+  <div class="verdict">${esc(r.verdict)} <small>${esc(label)} · ${esc(r.map)} · ${r.frames} frames${diff('steady')}</small></div>`;
+  lastFps = r;
+}
+$('#fpsRun').addEventListener('click', async () => {
+  const m = $('#fpsMap').value;
+  try { await api('fpsTest', { map: m }); } catch (e) { return toast(e.message, true); }
+  $('#fpsRes').innerHTML = '<div class="running"><i></i>CS is starting. After the map loads, run and jump for 10 seconds. The result shows here.</div>';
+  clearInterval(fpsPoll);
+  const t0 = Date.now();
+  fpsPoll = setInterval(async () => {
+    try {
+      const r = await api('fpsResult', { file: '' });
+      if (!r.pending) { clearInterval(fpsPoll); showFps(r, 'FPS test'); toast('FPS test done'); loadDemos(); }
+    } catch (e) { clearInterval(fpsPoll); toast(e.message, true); }
+    if (Date.now() - t0 > 5 * 60 * 1000) { clearInterval(fpsPoll); $('#fpsRes').innerHTML = '<div class="empty">No test result came back. If CS was closed early, run it again.</div>'; }
+  }, 2500);
+});
+async function loadDemos() {
+  const ds = await api('demos');
+  $('#demoPick').innerHTML = ds.length ? ds.map((d) => `<option value="${esc(d.name)}">${esc(d.name)} · ${new Date(d.when).toLocaleDateString()}</option>`).join('') : '<option value="">No demos in your cstrike folder</option>';
+}
+$('#demoCheck').addEventListener('click', async () => {
+  const f = $('#demoPick').value; if (!f) return;
+  try { showFps(await api('fpsResult', { file: f }), f); } catch (e) { toast(e.message, true); }
 });
 
 /* ---------- viewmodel ---------- */
@@ -286,6 +327,45 @@ $('#vmReset').addEventListener('click', async () => {
   catch (e) { toast(e.message, true); }
 });
 
+/* ---------- HUD editor ---------- */
+let hud = null, hudDirty = false;
+function rangeFill(el) { el.style.setProperty('--p', ((el.value - el.min) / (el.max - el.min)) * 100 + '%'); }
+function renderHudList() {
+  $('#hudList').innerHTML = Object.keys(HUD_NAMES).map((id) =>
+    `<div class="hud-item${hud.selected === id ? ' sel' : ''}" data-id="${id}"><span>${HUD_NAMES[id]}</span><button class="sw" role="switch" aria-label="Show ${HUD_NAMES[id]}" aria-checked="${hud.layout[id].on}"></button></div>`).join('');
+  $$('.hud-item').forEach((it) => {
+    it.addEventListener('click', (e) => {
+      const id = it.dataset.id;
+      if (e.target.closest('.sw')) { hud.set(id, 'on', !hud.layout[id].on); renderHudList(); return; }
+      hud.select(id);
+    });
+  });
+  const id = hud.selected, p = id && hud.layout[id];
+  $('#hudProps').hidden = !p;
+  if (p) {
+    $('#hpScale').value = p.scale; $('#hpOp').value = p.opacity;
+    $('#hpScaleV').textContent = Math.round(p.scale * 100) + '%'; $('#hpOpV').textContent = Math.round(p.opacity * 100) + '%';
+    rangeFill($('#hpScale')); rangeFill($('#hpOp'));
+  }
+}
+function initHud() {
+  hud = createHud($('#hudStage'), S.settings.hudLayout, {
+    edit: true,
+    onSelect: () => renderHudList(),
+    onChange: (L, id, done) => { hudDirty = true; if (done) renderHudList(); },
+  });
+  renderHudList();
+  $('#hpScale').addEventListener('input', (e) => { hud.set(hud.selected, 'scale', +e.target.value); renderHudList(); });
+  $('#hpOp').addEventListener('input', (e) => { hud.set(hud.selected, 'opacity', +e.target.value); renderHudList(); });
+  $('#hudMode').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    $$('#hudMode button').forEach((x) => x.classList.toggle('on', x === b));
+    hud.setEdit(b.dataset.v === 'edit'); renderHudList();
+  });
+  $('#hudSave').addEventListener('click', async () => { S.settings.hudLayout = hud.layout; await saveSettings('HUD layout saved'); hudDirty = false; });
+  $('#hudReset').addEventListener('click', () => { hud.reset(); renderHudList(); toast('Back to the default layout. Press Save to keep it.'); });
+}
+
 /* ---------- settings ---------- */
 $$('[data-open]').forEach((b) => b.addEventListener('click', () => api('open', { what: b.dataset.open })));
 
@@ -299,11 +379,13 @@ async function boot() {
   $('#refresh').value = S.settings.refresh || ''; $('#extraArgs').value = S.settings.extraArgs || '';
   $('#hlPath').textContent = S.hl; $('#gameFound').textContent = S.gameFound ? 'Yes' : 'No — put happybenji.exe next to hl.exe';
   $('#version').textContent = S.version;
-  const pn = $('#pluginNote');
-  pn.className = 'note' + (S.pluginReady ? ' ok' : '');
-  pn.textContent = S.pluginReady ? 'Practice plugin installed. Coach and HUD run in Practice.' : 'Coach and HUD run on your Practice server and on servers with the Happy Benji plugin. The practice plugin comes in the next update.';
   $$('.opt.plug').forEach((o) => (o.style.opacity = S.pluginReady ? 1 : 0.55));
   renderTabs(); renderServers(); renderFriends(); renderMaps(); renderSeg(); hint(); renderSwitches(); renderVM();
+  initHud();
+  const fm = $('#fpsMap');
+  fm.innerHTML = S.maps.map((m) => `<option${m === (P.map || 'de_dust2') ? ' selected' : ''}>${esc(m)}</option>`).join('');
+  loadDemos();
+  if (S.boostNote) { $('#boostNote').hidden = false; $('#boostNote').textContent = S.boostNote; }
   if (!S.gameFound) toast('CS 1.6 was not found. Put happybenji.exe in your Half-Life folder, next to hl.exe.', true);
   refresh(); scanFriends();
   setInterval(refresh, 15000);

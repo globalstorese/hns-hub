@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Happy Benji</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="hud.css">
 </head>
 <body>
 <div class="bgfx" aria-hidden="true"><div class="glow g1"></div><div class="glow g2"></div><div class="grid"></div></div>
@@ -20,7 +21,7 @@
     <button class="nav" data-page="practice"><span class="ic">◎</span>Practice</button>
     <button class="nav" data-page="coach"><span class="ic">✦</span>Coach &amp; HUD</button>
     <button class="nav" data-page="viewmodel"><span class="ic">✋</span>Viewmodel</button>
-    <button class="nav" data-page="smooth"><span class="ic">≋</span>Smooth</button>
+    <button class="nav" data-page="smooth"><span class="ic">≋</span>Smooth+</button>
     <button class="nav" data-page="settings"><span class="ic">⚙</span>Settings</button>
   </nav>
   <button class="start" id="startGame"><span>START CS 1.6</span><small>Main menu</small></button>
@@ -75,19 +76,26 @@
     </div>
   </section>
 
-  <!-- COACH -->
+  <!-- COACH & HUD -->
   <section class="page" id="page-coach">
-    <header class="ph"><div><div class="kick">Tells you what went wrong</div><h1>Coach &amp; HUD</h1></div></header>
-    <div class="two">
-      <div class="panel">
-        <div class="tg"><div><b>Movement coach</b><p>After each SGS, bhop and strafe it tells you what you did wrong, like a late duck or holding A and D together.</p></div><button class="sw" data-set="coach" role="switch" aria-label="Movement coach"></button></div>
-        <div class="tg"><div><b>Happy Benji HUD</b><p>Speed, keys, sync and jump stats on screen.</p></div><button class="sw" data-set="hud" role="switch" aria-label="HUD"></button></div>
-        <div class="note" id="pluginNote"></div>
+    <header class="ph">
+      <div><div class="kick">Drag anything · it shows like this in game</div><h1>Coach &amp; HUD</h1></div>
+      <div class="seg" id="hudMode"><button data-v="edit" class="on">Edit</button><button data-v="preview">Preview</button></div>
+    </header>
+    <div class="hud-ed">
+      <div>
+        <div class="h-stage" id="hudStage"></div>
+        <p class="small">Drag a piece to move it. It snaps to the middle of the screen. Your layout is saved now; showing it over CS (window or borderless window) comes in the next update.</p>
       </div>
-      <div class="coachdemo">
-        <div class="toast bad"><span>SGS</span><div><b>Duck was 2 frames late</b><small>You lost 18 u/s. Tap duck the moment you land.</small></div></div>
-        <div class="toast good"><span>BHOP</span><div><b>Perfect · 4 in a row</b><small>Jump timing is spot on.</small></div></div>
-        <div class="toast warn"><span>STRAFE</span><div><b>A and D overlapped 3 frames</b><small>Let go of A fully before pressing D.</small></div></div>
+      <div class="panel" style="padding-top:12px">
+        <div class="tg"><div><b>Movement coach</b><p>Tells you what went wrong on SGS, bhop and strafes.</p></div><button class="sw" data-set="coach" role="switch" aria-label="Movement coach"></button></div>
+        <div class="tg" style="margin-bottom:12px"><div><b>HUD</b><p>Everything on the left, over your game.</p></div><button class="sw" data-set="hud" role="switch" aria-label="HUD"></button></div>
+        <div class="hud-list" id="hudList"></div>
+        <div class="hud-props" id="hudProps" hidden>
+          <div class="sl"><div class="slh"><b>Size</b><span id="hpScaleV"></span></div><input type="range" id="hpScale" min="0.5" max="2" step="0.05" aria-label="Size"></div>
+          <div class="sl"><div class="slh"><b>See-through</b><span id="hpOpV"></span></div><input type="range" id="hpOp" min="0.2" max="1" step="0.05" aria-label="See-through"></div>
+        </div>
+        <div class="row gap"><button class="btn" id="hudSave">Save layout</button><button class="btn ghost" id="hudReset">Reset</button></div>
       </div>
     </div>
   </section>
@@ -112,22 +120,44 @@
 
   <!-- SMOOTH -->
   <section class="page" id="page-smooth">
-    <header class="ph"><div><div class="kick">Used every time Happy Benji starts CS</div><h1>Smooth</h1></div></header>
+    <header class="ph"><div><div class="kick">Used every time Happy Benji starts CS</div><h1>Smooth+</h1></div></header>
+
+    <div class="panel fps" id="fpsPanel">
+      <div class="fpsh">
+        <div><b class="t">FPS test</b><p>Starts a practice server, records 10 seconds while you run and jump, then measures every frame.</p></div>
+        <div class="row">
+          <select id="fpsMap" aria-label="Map for the test"></select>
+          <button class="big sm" id="fpsRun">RUN TEST</button>
+        </div>
+      </div>
+      <div class="fpsres" id="fpsRes"><div class="empty">No test yet. You can also check one of your demos:</div></div>
+      <div class="row demo-pick"><select id="demoPick" aria-label="Check a demo"></select><button class="btn ghost" id="demoCheck">Check demo</button></div>
+    </div>
+
     <div class="two">
       <div class="panel">
-        <div class="opt"><label>FPS limit</label><div class="seg" data-set-seg="fpsMax"><button data-v="100">100</button><button data-v="200">200</button><button data-v="300">300</button><button data-v="1000">Max</button></div><p class="small">Most HNS servers lock you to 100. Higher only helps where the server allows it.</p></div>
-        <div class="tg"><div><b>Raw mouse input</b><p>Your mouse goes straight into the game, no Windows acceleration.</p></div><button class="sw" data-set="rawInput" role="switch" aria-label="Raw mouse input"></button></div>
-        <div class="tg"><div><b>V-Sync</b><p>Off gives the least input lag.</p></div><button class="sw" data-set="vsync" role="switch" aria-label="V-Sync"></button></div>
-        <div class="tg"><div><b>High priority</b><p>Windows gives CS first pick of your CPU.</p></div><button class="sw" data-set="highPrio" role="switch" aria-label="High priority"></button></div>
+        <h3>In the game</h3>
+        <div class="opt"><label>FPS limit</label><div class="seg" data-set-seg="fpsMax"><button data-v="100">100</button><button data-v="200">200</button><button data-v="300">300</button><button data-v="1000">Max</button></div><p class="small">Keep 100 for HNS. Above 100 needs fps_override 1, which KAYTOS and most HNS servers don't allow.</p></div>
+        <div class="tg"><div><b>Raw mouse input</b><p>Your mouse goes straight into the game. Mouse smoothing (m_filter) is always off.</p></div><button class="sw" data-set="rawInput" role="switch" aria-label="Raw mouse input"></button></div>
+        <div class="tg"><div><b>Snappy corrections</b><p>Small position fixes snap instead of slide (cl_smoothtime 0.01).</p></div><button class="sw" data-set="snapSmooth" role="switch" aria-label="Snappy corrections"></button></div>
         <div class="tg"><div><b>Best network rates</b><p>rate 100000, updaterate 102, cmdrate 105, interp 0.01.</p></div><button class="sw" data-set="netRates" role="switch" aria-label="Best network rates"></button></div>
+        <div class="tg"><div><b>V-Sync</b><p>Off gives the least input lag.</p></div><button class="sw" data-set="vsync" role="switch" aria-label="V-Sync"></button></div>
         <div class="tg"><div><b>Show FPS</b><p>Small FPS counter in the corner.</p></div><button class="sw" data-set="showFps" role="switch" aria-label="Show FPS"></button></div>
       </div>
       <div class="panel">
+        <h3>On your PC</h3>
+        <div class="tg"><div><b>PC boost while CS runs</b><p>High performance power plan while you play. Your normal plan comes back when you close CS.</p></div><button class="sw" data-set="pcBoost" role="switch" aria-label="PC boost while CS runs"></button></div>
+        <div class="tg"><div><b>Fullscreen optimizations off</b><p>Windows setting for hl.exe only. Turn this off again to put it back.</p></div><button class="sw" data-set="fsoOff" role="switch" aria-label="Fullscreen optimizations off"></button></div>
+        <div class="tg"><div><b>High priority</b><p>Windows gives CS first pick of your CPU.</p></div><button class="sw" data-set="highPrio" role="switch" aria-label="High priority"></button></div>
         <div class="tg"><div><b>Fullscreen</b><p>Off starts CS in a window.</p></div><button class="sw" data-set="fullscreen" role="switch" aria-label="Fullscreen"></button></div>
-        <div class="opt"><label>Resolution</label><div class="row"><input class="num" id="resW" inputmode="numeric" placeholder="auto" aria-label="Width"><span class="x">×</span><input class="num" id="resH" inputmode="numeric" placeholder="auto" aria-label="Height"></div></div>
-        <div class="opt"><label>Refresh rate (Hz)</label><input class="num" id="refresh" inputmode="numeric" placeholder="auto" aria-label="Refresh rate"></div>
+        <div class="opt"><label>Resolution · refresh</label><div class="row"><input class="num" id="resW" inputmode="numeric" placeholder="auto" aria-label="Width"><span class="x">×</span><input class="num" id="resH" inputmode="numeric" placeholder="auto" aria-label="Height"><input class="num" id="refresh" inputmode="numeric" placeholder="Hz" aria-label="Refresh rate"></div></div>
         <div class="opt"><label>Extra launch options</label><input class="wide" id="extraArgs" placeholder="-nojoy" aria-label="Extra launch options"></div>
         <button class="btn" id="saveSmooth">Save</button>
+        <div class="note" id="boostNote" hidden></div>
+        <div class="check">
+          <b>Do once in your graphics driver</b>
+          <ul><li>Low latency mode: On (NVIDIA) or Anti-Lag (AMD)</li><li>Power management: Prefer maximum performance</li><li>Vertical sync: Off</li><li>Close Discord and Steam overlays while you play</li></ul>
+        </div>
       </div>
     </div>
   </section>
@@ -145,6 +175,7 @@
 </main>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
+<script src="hud.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

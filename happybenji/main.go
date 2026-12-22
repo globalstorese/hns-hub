@@ -19,15 +19,18 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const Version = "1.0.0"
+const Version = "1.1.0"
 
 type App struct {
-	HL       string
-	Data     string
-	Store    Store
-	Settings *Settings
-	mu       sync.Mutex
-	token    string
+	HL             string
+	Data           string
+	Store          Store
+	Settings       *Settings
+	mu             sync.Mutex
+	token          string
+	watching       bool
+	boostNote      string
+	fpsTestStarted time.Time
 }
 
 var app = &App{}
@@ -51,6 +54,7 @@ func main() {
 	app.Data = filepath.Join(app.HL, "happybenji")
 	os.MkdirAll(app.Data, 0o755)
 	app.load()
+	app.boostRecover()
 
 	tb := make([]byte, 16)
 	rand.Read(tb)
@@ -92,7 +96,7 @@ func (a *App) state() map[string]any {
 		"version": Version, "hl": a.HL, "gameFound": fileExists(filepath.Join(a.HL, "hl.exe")),
 		"settings": a.Store.Settings, "tabs": a.Store.Tabs, "favs": a.Store.Favs, "friends": a.Store.Friends,
 		"practice": a.Store.Practice, "maps": a.maps(),
-		"pluginReady": fileExists(filepath.Join(a.HL, "cstrike", "addons", "amxmodx", "plugins", "happybenji.amxx")),
+		"boostNote": a.boostNote, "pluginReady": fileExists(filepath.Join(a.HL, "cstrike", "addons", "amxmodx", "plugins", "happybenji.amxx")),
 	}
 }
 
@@ -103,7 +107,11 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	}
 	var in map[string]json.RawMessage
 	json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in)
-	get := func(k string, v any) { if raw, ok := in[k]; ok { json.Unmarshal(raw, v) } }
+	get := func(k string, v any) {
+		if raw, ok := in[k]; ok {
+			json.Unmarshal(raw, v)
+		}
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	name := strings.TrimPrefix(r.URL.Path, "/api/")
@@ -176,8 +184,27 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		get("friends", &a.Store.Friends)
 		reply(w, a.state(), a.save())
 	case "saveSettings":
+		prevFSO := a.Settings.FSOOff
 		get("settings", &a.Store.Settings)
-		reply(w, a.state(), a.save())
+		var err error
+		if prevFSO != a.Settings.FSOOff {
+			err = a.applyFSO()
+		}
+		if e := a.save(); err == nil {
+			err = e
+		}
+		reply(w, a.state(), err)
+	case "fpsTest":
+		var m string
+		get("map", &m)
+		reply(w, map[string]bool{"ok": true}, a.FpsTest(m))
+	case "fpsResult":
+		var f string
+		get("file", &f)
+		r, err := a.FpsResult(f)
+		reply(w, r, err)
+	case "demos":
+		reply(w, a.Demos(), nil)
 	case "launch":
 		var addr string
 		get("addr", &addr)

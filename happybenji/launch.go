@@ -75,7 +75,12 @@ func (a *App) writeSmoothCfg() error {
 	b.WriteString("// Written by Happy Benji on every launch. Change these in Happy Benji, not here.\n")
 	fmt.Fprintf(&b, "fps_max %d\n", s.FpsMax)
 	fmt.Fprintf(&b, "fps_override %d\n", btoi(s.FpsMax > 100))
-	fmt.Fprintf(&b, "m_rawinput %d\n", btoi(s.RawInput))
+	fmt.Fprintf(&b, "m_rawinput %d\nm_filter 0\n", btoi(s.RawInput))
+	if s.SnapSmooth {
+		b.WriteString("cl_smoothtime 0.01\n")
+	} else {
+		b.WriteString("cl_smoothtime 0.1\n")
+	}
 	fmt.Fprintf(&b, "gl_vsync %d\n", btoi(s.VSync))
 	fmt.Fprintf(&b, "cl_showfps %d\n", btoi(s.ShowFps))
 	if s.NetRates {
@@ -125,7 +130,11 @@ func (a *App) start(args []string) error {
 	}
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = a.HL
-	return cmd.Start()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	a.boostStart()
+	return nil
 }
 
 func (a *App) Launch(connect string) error {
@@ -140,14 +149,14 @@ func (a *App) Launch(connect string) error {
 }
 
 type PracticeOpts struct {
-	Map      string `json:"map"`
-	Gravity  int    `json:"gravity"`
-	Air      int    `json:"air"`
-	Noclip   bool   `json:"noclip"`
-	NoclipKey string `json:"noclipKey"`
-	HP       int    `json:"hp"`
-	Checkpoints bool `json:"checkpoints"`
-	Team     string `json:"team"`
+	Map         string `json:"map"`
+	Gravity     int    `json:"gravity"`
+	Air         int    `json:"air"`
+	Noclip      bool   `json:"noclip"`
+	NoclipKey   string `json:"noclipKey"`
+	HP          int    `json:"hp"`
+	Checkpoints bool   `json:"checkpoints"`
+	Team        string `json:"team"`
 }
 
 func (a *App) Practice(o PracticeOpts) error {

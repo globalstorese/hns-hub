@@ -19,38 +19,51 @@ type Friend struct {
 }
 
 type Settings struct {
-	FpsMax      int     `json:"fpsMax"`
-	RawInput    bool    `json:"rawInput"`
-	VSync       bool    `json:"vsync"`
-	HighPrio    bool    `json:"highPrio"`
-	NetRates    bool    `json:"netRates"`
-	Fullscreen  bool    `json:"fullscreen"`
-	Width       int     `json:"width"`
-	Height      int     `json:"height"`
-	Refresh     int     `json:"refresh"`
-	ShowFps     bool    `json:"showFps"`
-	Coach       bool    `json:"coach"`
-	Hud         bool    `json:"hud"`
-	VMDist      float32 `json:"vmDist"`
-	VMHeight    float32 `json:"vmHeight"`
-	VMSide      float32 `json:"vmSide"`
-	VMOn        bool    `json:"vmOn"`
-	VMAppliedAt time.Time `json:"vmAppliedAt"`
-	ExtraArgs   string  `json:"extraArgs"`
-	Accent      string  `json:"accent"`
+	FpsMax      int                `json:"fpsMax"`
+	RawInput    bool               `json:"rawInput"`
+	VSync       bool               `json:"vsync"`
+	HighPrio    bool               `json:"highPrio"`
+	NetRates    bool               `json:"netRates"`
+	Fullscreen  bool               `json:"fullscreen"`
+	Width       int                `json:"width"`
+	Height      int                `json:"height"`
+	Refresh     int                `json:"refresh"`
+	ShowFps     bool               `json:"showFps"`
+	Coach       bool               `json:"coach"`
+	Hud         bool               `json:"hud"`
+	VMDist      float32            `json:"vmDist"`
+	VMHeight    float32            `json:"vmHeight"`
+	VMSide      float32            `json:"vmSide"`
+	VMOn        bool               `json:"vmOn"`
+	VMAppliedAt time.Time          `json:"vmAppliedAt"`
+	ExtraArgs   string             `json:"extraArgs"`
+	Accent      string             `json:"accent"`
+	HudLayout   map[string]HudItem `json:"hudLayout"`
+	SnapSmooth  bool               `json:"snapSmooth"`
+	PCBoost     bool               `json:"pcBoost"`
+	FSOOff      bool               `json:"fsoOff"`
+}
+
+type HudItem struct {
+	X       float64 `json:"x"`
+	Y       float64 `json:"y"`
+	Scale   float64 `json:"scale"`
+	Opacity float64 `json:"opacity"`
+	On      bool    `json:"on"`
 }
 
 type Store struct {
-	Settings Settings `json:"settings"`
-	Tabs     []string `json:"tabs"`
-	Favs     []Fav    `json:"favs"`
-	Friends  []Friend `json:"friends"`
-	Practice map[string]any `json:"practice"`
+	Settings     Settings       `json:"settings"`
+	Tabs         []string       `json:"tabs"`
+	Favs         []Fav          `json:"favs"`
+	Friends      []Friend       `json:"friends"`
+	Practice     map[string]any `json:"practice"`
+	PowerRestore string         `json:"powerRestore"`
 }
 
 func defaultStore() Store {
 	return Store{
-		Settings: Settings{FpsMax: 100, RawInput: true, HighPrio: true, NetRates: true, Fullscreen: true, ShowFps: true, Coach: true, Hud: true, Accent: "ocean"},
+		Settings: Settings{FpsMax: 100, RawInput: true, HighPrio: true, NetRates: true, Fullscreen: true, ShowFps: true, Coach: true, Hud: true, Accent: "ocean", SnapSmooth: true},
 		Tabs:     []string{"KAYTOS", "HNS", "Trick Jump"},
 		Favs: []Fav{
 			{Addr: "134.255.252.60:27017", Name: "KAYTOS MIX", Tab: "KAYTOS"},
