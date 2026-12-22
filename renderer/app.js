@@ -1358,7 +1358,7 @@ async function screenMixLive() {
   view.innerHTML = `
     <section class="page-head">
       <div><h1>Live &amp; Replays</h1>
-      <p class="sub">The mix server in 3D: Terrorists on the left, Counter-Terrorists on the right, both at exactly the same moment. Below, replay any round of the last 15 mixes.</p></div>
+      <p class="sub">The mix server in 3D: Terrorists on the left, Counter-Terrorists on the right, both at exactly the same moment. Live gameplay is shown <b>30 seconds</b> after it happens. Below, replay any round of the last 15 mixes.</p></div>
     </section>
     <div id="mx-live"><div class="card loading">Loading live gameplay…</div></div>
     <section class="card mx-rep-card">

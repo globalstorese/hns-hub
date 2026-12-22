@@ -46,6 +46,35 @@ const pzCall = (method, path, body) => hns.account.call(method, path, body);
 function pzStop() {
   clearInterval(pz.timer); pz.timer = null;
   clearInterval(pz.anim); pz.anim = null;
+  pzLiveOff();
+}
+
+// The 3D live view (30 s behind the game) under a match that is being played. It lives outside
+// the part of the page that refreshes, so its delay buffer is never thrown away.
+function pzLiveOff() {
+  if (pz.live) { try { pz.live.destroy(); } catch { /* gone */ } pz.live = null; }
+  const w = document.getElementById('pz-live-wrap');
+  if (w) w.innerHTML = '';
+  pz.liveFor = 0;
+}
+async function pzLiveSync() {
+  const d = pz.data;
+  const wrap = document.getElementById('pz-live-wrap');
+  if (!wrap) return;
+  if (!d || d.state !== 'playing') { if (pz.liveFor) pzLiveOff(); return; }
+  if (pz.liveFor === d.id) return;
+  pz.liveFor = d.id;
+  wrap.innerHTML = `<section class="card pz-livecard"><div class="pz-box-head"><h2>${PZ_ICON.play}Watch live</h2>
+      <span class="muted small">Shown 30 seconds after it happens, so it can't be used to see where players are.</span></div><div id="pz-live"></div></section>`;
+  try {
+    await loadScript('replay.js');
+    const box = document.getElementById('pz-live');
+    if (!box || pz.liveFor !== d.id) return;
+    pz.live = await window.KTReplay.mountMixLive(box, { fetchFeed: () => hns.mixLive(), delay: 30 });
+  } catch (err) {
+    const box = document.getElementById('pz-live');
+    if (box) box.innerHTML = `<div class="empty">${esc(cleanError(err))}</div>`;
+  }
 }
 
 function pzSigned() {
@@ -214,7 +243,7 @@ function pzBindCreate() {
 async function screenPrize(id) {
   pzStop();
   if (!pzSigned()) return;
-  view.innerHTML = '<div id="pz-root" class="pz-room"><div class="loading">Loading…</div></div>';
+  view.innerHTML = '<div id="pz-root" class="pz-room"><div class="loading">Loading…</div></div><div id="pz-live-wrap"></div>';
   pz.data = null;
   pz.lastHtml = '';
   const load = async () => {
@@ -259,6 +288,7 @@ function pzRenderRoom(force) {
     pzBindRoom();
   }
   pzTickLobby();
+  pzLiveSync();
 }
 
 function pzSteps(state) {
@@ -410,7 +440,7 @@ function pzServer(d) {
         </div></div>`
     : `<div class="pz-join is-live">${pzMapArt(d.map, 'big')}<div class="pz-join-text"><h2>Live on ${esc(pzMapName(d.map))}</h2>
         <p class="muted">15 minute mix. Leaving gives you 5 minutes to come back before a prize-match ban.</p>
-        <div class="btns"><a class="btn ghost" href="#/mix-live">${PZ_ICON.play}Watch live</a>${d.mine ? `<a class="btn ghost" href="#" data-join="${esc(d.server)}">Rejoin the server</a>` : ''}</div></div></div>`;
+        <div class="btns"><a class="btn ghost" href="#" data-pzwatch>${PZ_ICON.play}Watch live (30 s delay)</a>${d.mine ? `<a class="btn ghost" href="#" data-join="${esc(d.server)}">Rejoin the server</a>` : ''}</div></div></div>`;
   return `<section class="card pz-box">${top}<div class="pz-cols">${col(1)}<div class="pz-mid"><span class="pz-prize big"><b>${esc(d.prizeText)}</b><span>${esc(d.shareText)} each</span></span></div>${col(2)}</div>
     ${d.admin ? `<div class="btns"><button class="btn danger sm" type="button" data-pzcancel="${d.id}">Cancel match</button></div>` : ''}</section>`;
 }
@@ -485,6 +515,11 @@ function pzBindRoom() {
     const paypal = claim.querySelector('input').value;
     if (await pzAct(claim.querySelector('button'), 'POST', `/prize/${pz.data.id}/claim`, { paypal }, 'Sent! KAYTOS gets your prize request.')) { pz.editClaim = false; again(); }
   });
+  root.querySelectorAll('[data-pzwatch]').forEach((b) => b.addEventListener('click', (e) => {
+    e.preventDefault();
+    const w = document.getElementById('pz-live-wrap');
+    if (w) w.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }));
   root.querySelectorAll('[data-pzedit]').forEach((b) => b.addEventListener('click', () => { pz.editClaim = true; pzRenderRoom(true); }));
   pzBindRequests(root, again);
 }

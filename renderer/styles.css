@@ -1359,3 +1359,5 @@ body.lv-wide .main { max-width: none; }
 .tc-pill.wait { background: rgba(255,214,10,.14); color: #ffd60a; }
 .tc-pill.ok { background: rgba(48,209,88,.14); color: #30d158; }
 .tc-pill.no { background: rgba(255,69,58,.14); color: #ff6b6b; }
+.mx-top .mx-delay { display: inline-flex; align-items: center; padding: 4px 8px; border-radius: 6px; font: 700 11px/1 var(--head, sans-serif); letter-spacing: 1px; text-transform: uppercase;
+  color: #ffd98a; background: rgba(255, 195, 90, .12); border: 1px solid rgba(255, 195, 90, .35); }

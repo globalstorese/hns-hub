@@ -8,6 +8,7 @@ import { ensureRigs, rigsReady, buildPlayer, buildWorldNade } from './rig.mjs';
 const POLL_MS = 500;
 const MARGIN = 1.0;            // live: seconds of buffer on top of the slowest recent delivery
 const KEEP = 8;                // live: seconds of positions kept per player
+const LIVE_DELAY = 30;         // live: the whole view runs this many seconds behind the game, so it can't be used to see where players are
 const SIDE_TINT = { 1: 0xfff0e6, 2: 0xeef6ff };   // a light touch on top of the real T and CT models
 const SIDE_NAME = { 1: 'T', 2: 'CT' };
 
@@ -476,7 +477,7 @@ function makeView(root, world, opts) {
 export async function mountMixLive(root, opts) {
   root.innerHTML = `
     <div class="mx-top">
-      <span class="lv-badge static"><i></i>LIVE</span>
+      <span class="lv-badge static"><i></i>LIVE</span><span class="mx-delay" title="Everything here is shown 30 seconds after it happens in the game">30 s delay</span>
       <span class="mx-map"></span><span class="mx-round"></span><span class="mx-clock"></span><span class="mx-score"></span>
     </div>
     <div class="mx-views">
@@ -499,6 +500,11 @@ export async function mountMixLive(root, opts) {
   let lags = [], lag = null, timer = 0, raf = 0, dead = false, last = performance.now(), walk = 0, listsKey = '', closestAt = 0, killsHtml = '';
   let events = [];
   const uidKey = (uid) => 'u' + uid;
+  // Delay: every answer from the server is held back and only shown LIVE_DELAY seconds later,
+  // positions, kills, flashes, clock and score alike.
+  const delay = opts.delay == null ? LIVE_DELAY : opts.delay;
+  const held = [];
+  let shownAny = false, firstAt = 0;
 
   closestBtn.addEventListener('click', () => {
     closest = !closest;
@@ -644,6 +650,7 @@ export async function mountMixLive(root, opts) {
 
     let msg = '';
     if (st.mapError) msg = st.mapError;
+    else if (!shownAny && held.length && delay) msg = `The live view runs ${delay} seconds behind the game - starting in ${Math.max(1, Math.ceil(firstAt + delay - performance.now() / 1000))} s`;
     else if (!st.online) msg = st.server ? 'Waiting for the mix server to send live gameplay.' : 'The mix server is offline right now.';
     else if (!world.players.size) msg = 'Nobody is playing right now.';
     tView.empty(msg && !ts.length ? msg : !ts.length && st.online ? 'No Terrorists right now.' : '');
@@ -653,8 +660,23 @@ export async function mountMixLive(root, opts) {
 
   async function poll() {
     if (dead) return;
-    try { await take(await opts.fetchFeed()); } catch { state = { online: false }; }
-    if (!dead) timer = setTimeout(poll, document.hidden ? POLL_MS * 3 : POLL_MS);
+    try {
+      const feed = await opts.fetchFeed();
+      const at = performance.now() / 1000;
+      if (!delay) await take(feed);
+      else {
+        if (!held.length && !shownAny) firstAt = at;
+        held.push({ at, feed });
+        while (held.length > 400) held.shift();
+        // everything that is now old enough goes in, in order
+        while (held.length && held[0].at <= at - delay) {
+          const { feed: due } = held.shift();
+          shownAny = true;
+          await take(due);
+        }
+      }
+    } catch { if (!delay) state = { online: false }; }
+    if (!dead) timer = setTimeout(poll, POLL_MS);   // keep asking in the background too, or the delayed view would have gaps
   }
   await poll();
   raf = requestAnimationFrame(update);

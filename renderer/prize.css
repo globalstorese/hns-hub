@@ -195,3 +195,5 @@ body:not(.web) .fr.collapsed { padding-top: 0; }
 .nc-tag { flex: none; max-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nc-tag { font-size: 10px; padding: 3px 5px; letter-spacing: .5px; }
 .nav.nav-cash:has(.nav-badge:not([hidden])) .nc-tag { display: none; }
+.pz-livecard { padding: 18px; display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
+.pz-livecard h2 { margin: 0; font-size: 18px; display: inline-flex; gap: 8px; align-items: center; }
