@@ -1643,35 +1643,33 @@ async function screenTrick(id) {
       <span class="tj-node-name">${esc(r)}</span>
     </li>`).join('');
 
+  const meId = play.account && play.account.steamid;
+  const mine = meId ? t.completedBy.find((p) => p.id === meId) : null;
+  const route = t.route.map((r, k) => `<span class="trx-step ${k === 0 ? 'start' : k === t.route.length - 1 ? 'end' : ''}">${k + 1} · ${esc(r)}</span>`).join('<span class="trx-arrow">→</span>');
+  const top10 = t.top.map((r) => `
+    <a class="trx-top" href="#/player/${encodeURIComponent(r.id)}"><b class="${r.rank === 1 ? 'gold' : ''}">${String(r.rank).padStart(2, '0')}</b>
+      <span class="ellipsis">${esc(r.name)}</span><span class="trx-t">${esc(tjTime(r.timeMs))}</span></a>`).join('');
+  const watch = t.replay && t.replay.watchable;
   view.innerHTML = `
-    <a class="back" href="#/tj/${esc(t.tier)}/${encodeURIComponent(t.map)}">${ICON_BACK}Tricks · ${esc(t.map)} · Tier ${esc(t.tier)}</a>
-    <section class="tj-head" style="--tc:${tjColor(t.tier)}">
-      <div class="titles">
-        <div class="name-line">${tjTier(t.tier, true)}<h1>${esc(t.name)}</h1></div>
-        <div class="sub">${esc(t.map)}${t.creator ? ' · made by ' + esc(t.creator) : ''}${t.created ? ' · ' + esc(dayFmt.format(new Date(t.created))) : ''}</div>
+    <section class="trx-hero" style="--img:url(${mapImg(t.map)});--tc:${tjColor(t.tier)}">
+      <div class="trx-l">
+        <div class="trx-tags"><span class="trx-tier">TIER ${esc(t.tier)}</span><a class="trx-map" href="#/tj/all/${encodeURIComponent(t.map)}">${esc(String(t.map).replace(/^[a-z]+_/, '').replace(/-/g, ' ').toUpperCase())}</a></div>
+        <h1>${esc(t.name)}</h1>
+        <div class="trx-sub">${t.creator ? 'Made by ' + esc(t.creator) + ' · ' : ''}${esc(t.players)} ${t.players === 1 ? 'player has' : 'players have'} done it</div>
       </div>
-      ${t.replay && t.replay.watchable ? `<a class="btn primary rv-watch" href="#/replay/${encodeURIComponent(t.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Watch the #1 run</a>` : ''}
+      <div class="trx-nums">
+        <div><span>RECORD</span><b class="gold">${rec ? esc(tjTime(rec.timeMs)) : '–'}</b></div>
+        <div><span>YOUR BEST</span><b>${mine ? esc(tjTime(mine.best)) : '–'}</b></div>
+      </div>
     </section>
-    <section class="card tj-path" aria-label="Route">
-      <div class="overline">Route · touch every trigger in this order</div>
-      <ol class="tj-nodes">${steps}</ol>
-    </section>
-    <section class="tiles" aria-label="Stats">${tiles}</section>
-    <div class="cols">
-      <section class="card list wide" aria-label="Top 10">
-        <div class="card-head"><h2>Top 10</h2><span class="small">Best run per player, with its speed, strafes and sync</span></div>
-        ${top || '<div class="empty">Nobody has done this trick yet. Be the first!</div>'}
-      </section>
-      <section class="card list narrow" aria-label="Latest runs">
-        <div class="card-head"><h2>Latest runs</h2></div>
-        ${recent || '<div class="empty">No runs yet.</div>'}
-      </section>
-    </div>
-    <section class="card list" aria-label="Completed by">
-      <div class="card-head"><h2>Completed by</h2><span class="small">${esc(t.players)} ${t.players === 1 ? 'player' : 'players'}, in the order they first did it</span></div>
-      <div class="row tj-done head"><span>Player</span><span class="right">Rank</span><span class="right">Best</span><span class="right">Runs</span><span class="right">First done</span></div>
-      ${done || '<div class="empty">Nobody yet.</div>'}
-    </section>`;
+    <section class="trx-route" aria-label="Route">${route}</section>
+    <div class="trx-grid">
+      <a class="trx-replay${watch ? '' : ' off'}" ${watch ? `href="#/replay/${encodeURIComponent(t.id)}"` : 'aria-disabled="true"'} style="--img:url(${mapImg(t.map)})">
+        ${rec ? `<span class="trx-rtag">${watch ? 'REPLAY' : 'RECORD'} · ${esc(rec.name)} · ${esc(tjTime(rec.timeMs))}</span>` : '<span class="trx-rtag">NO RUNS YET</span>'}
+        ${watch ? '<span class="trx-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span><span class="trx-rhint">Watch the #1 run in 3D</span>' : '<span class="trx-rhint">No replay saved for this trick yet</span>'}
+      </a>
+      <section class="trx-list"><h2>Top 10</h2>${top10 || '<div class="pzx-small">Nobody has done this trick yet. Be the first!</div>'}</section>
+    </div>`;
 }
 
 // Trick Jump part of a player profile.
