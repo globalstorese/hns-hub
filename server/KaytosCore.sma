@@ -26,7 +26,7 @@
 #include "kaytos_schema.inc"
 
 #define PLUGIN  "KAYTOS Core"
-#define VERSION "1.6"
+#define VERSION "1.7"
 #define AUTHOR  "KAYTOS"
 
 #define TASK_CHECK    71000
@@ -171,6 +171,47 @@ new Float:g_fLJLastVel[MAX_PLAYERS + 1][3];
 new bool:g_bLJLastGround[MAX_PLAYERS + 1];
 new bool:g_bLJMsg[MAX_PLAYERS + 1];
 
+// Solid team colour player models (blue CT, red T), only in prize matches. They are only
+// precached on a map loaded for a prize match, so normal mixes need no extra download.
+new const PRIZE_CT_MODELS[4][] = { "ktb_urban", "ktb_gsg9", "ktb_sas", "ktb_gign" };
+new const PRIZE_T_MODELS[4][] = { "ktr_terror", "ktr_leet", "ktr_arctic", "ktr_guerilla" };
+new bool:g_bPrizeModels;
+new bool:g_bPrizeTried;          // this map was loaded for a prize match (models or not): never reload again
+new g_szPrizeFlag[160];
+
+public plugin_precache() {
+	new szData[128];
+	get_datadir(szData, charsmax(szData));
+	formatex(g_szPrizeFlag, charsmax(g_szPrizeFlag), "%s/kaytos_prize_models.txt", szData);
+	if (!file_exists(g_szPrizeFlag)) {
+		return;
+	}
+	new szLine[16], f = fopen(g_szPrizeFlag, "rt");
+	if (f) {
+		fgets(f, szLine, charsmax(szLine));
+		fclose(f);
+	}
+	delete_file(g_szPrizeFlag);
+	if (get_systime() - str_to_num(szLine) > 900) {
+		return;   // old flag: not for this map
+	}
+	g_bPrizeTried = true;
+	new szPath[96];
+	for (new i = 0; i < 4; i++) {
+		formatex(szPath, charsmax(szPath), "models/player/%s/%s.mdl", PRIZE_CT_MODELS[i], PRIZE_CT_MODELS[i]);
+		if (!file_exists(szPath)) return;
+		formatex(szPath, charsmax(szPath), "models/player/%s/%s.mdl", PRIZE_T_MODELS[i], PRIZE_T_MODELS[i]);
+		if (!file_exists(szPath)) return;
+	}
+	for (new i = 0; i < 4; i++) {
+		formatex(szPath, charsmax(szPath), "models/player/%s/%s.mdl", PRIZE_CT_MODELS[i], PRIZE_CT_MODELS[i]);
+		precache_model(szPath);
+		formatex(szPath, charsmax(szPath), "models/player/%s/%s.mdl", PRIZE_T_MODELS[i], PRIZE_T_MODELS[i]);
+		precache_model(szPath);
+	}
+	g_bPrizeModels = true;
+}
+
 public plugin_init() {
 	register_plugin(PLUGIN, VERSION, AUTHOR);
 
@@ -218,6 +259,7 @@ public plugin_init() {
 	g_tQReadyP = TrieCreate();
 	g_tLJRound = TrieCreate();
 	RegisterHookChain(RG_CBasePlayer_PostThink, "OnLJThink", true);
+	RegisterHookChain(RG_CBasePlayer_Spawn, "OnPrizeSpawn", true);
 	RegisterHookChain(RG_CBasePlayer_TakeDamage, "OnLJDamage", false);
 	RegisterHookChain(RG_CBasePlayer_Killed, "OnQKilled", true);
 
@@ -826,6 +868,21 @@ public qhQRoster(failstate, Handle:query, error[], errnum, data[], size, Float:q
 
 	new szMap[64];
 	get_mapname(szMap, charsmax(szMap));
+	// A prize match needs the team colour models: they load with the map, so reload it once.
+	if (g_iQPrize && !g_bPrizeModels && !g_bPrizeTried) {
+		new f = fopen(g_szPrizeFlag, "wt");
+		if (f) {
+			fprintf(f, "%d", get_systime());
+			fclose(f);
+		}
+		new szNext[64];
+		copy(szNext, charsmax(szNext), g_szQMap[0] && is_map_valid(g_szQMap) ? g_szQMap : szMap);
+		copy(g_szNextMap, charsmax(g_szNextMap), szNext);
+		chat_all("^4Prize match^1 is ready: loading ^3%s^1 with the ^4blue^1 / ^3red^1 team models in 5 seconds.", szNext);
+		remove_task(TASK_MAP);
+		set_task(5.0, "taskChangeMap", TASK_MAP);
+		return;
+	}
 	if (g_szQMap[0] && !equali(szMap, g_szQMap)) {
 		if (is_map_valid(g_szQMap)) {
 			copy(g_szNextMap, charsmax(g_szNextMap), g_szQMap);
@@ -1160,6 +1217,7 @@ q_clear(const szMsg[]) {
 	g_iQPrize = 0;
 	TrieClear(g_tQReadyP);
 	lj_round_stop();
+	prize_models_reset();
 	chat_all("%s", szMsg);
 }
 
@@ -2697,4 +2755,44 @@ public qhLJTop(failstate, Handle:query, error[], errnum, data[], size, Float:que
 		SQL_NextRow(query);
 	}
 	client_print_color(id, print_team_default, "%s", n == 1 ? "^4[KAYTOS]^1 No long jumps yet." : szLine);
+}
+
+/* ---- solid team colour models in prize matches ---- */
+
+public OnPrizeSpawn(id) {
+	if (!g_iQPrize || !g_bPrizeModels || !is_user_alive(id)) {
+		return HC_CONTINUE;
+	}
+	prize_model_apply(id);
+	return HC_CONTINUE;
+}
+
+prize_model_apply(id) {
+	new TeamName:team = TeamName:get_member(id, m_iTeam);
+	new ModelName:cls = ModelName:get_member(id, m_iModelName);
+	new k = id % 4;
+	if (team == TEAM_CT) {
+		switch (cls) {
+			case MODEL_CT_URBAN: k = 0;
+			case MODEL_CT_GSG9: k = 1;
+			case MODEL_CT_SAS: k = 2;
+			case MODEL_CT_GIGN: k = 3;
+		}
+		rg_set_user_model(id, PRIZE_CT_MODELS[k], true);
+	} else if (team == TEAM_TERRORIST) {
+		switch (cls) {
+			case MODEL_T_TERROR: k = 0;
+			case MODEL_T_LEET: k = 1;
+			case MODEL_T_ARCTIC: k = 2;
+			case MODEL_T_GUERILLA: k = 3;
+		}
+		rg_set_user_model(id, PRIZE_T_MODELS[k], true);
+	}
+}
+
+prize_models_reset() {
+	if (!g_bPrizeModels) return;
+	for (new id = 1; id <= MaxClients; id++) {
+		if (is_user_connected(id) && !is_user_hltv(id)) rg_reset_user_model(id, true);
+	}
 }
