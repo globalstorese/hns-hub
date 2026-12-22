@@ -1,0 +1,819 @@
+{
+ "version": 1,
+ "sets": [
+  {
+   "key": "mariner",
+   "name": "Mariner",
+   "group": "fav",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "6075dcc41433b0b9238919dc3cb4207c913df96a4f0da7f3c5de25dc86424261",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "715140496c2b14b0b61d71cf8658db10178640cff8e4e4598c97a50741ab2bbe",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "637985de881ed7dd53fe8a3a8c08df2a83ff6993c64327366d88b03d620beec9",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "stormbreaker",
+   "name": "Stormbreaker",
+   "group": "fav",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "a4f075af6ab2d60984f18bebb04c42e8a1d18b5a4651d8f2fc793969ecab1357",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "109ad1c0c875c4a6f2579517be6e3cbb91166658740fc6599717e987e9278b65",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "a86062644b4a17f8fcf60db91b789d98ed1ab0f372b10a5c64376023025a7fd3",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "pinkobsidian",
+   "name": "Pink Obsidian",
+   "group": "fav",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "ba0cc2e2a56c6dceb7cba19b52713d38f2e6ecbdf95745d165692cf2df7ba36f",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "5b3bee71c9c002ee9f118cf30aef5a8ef352b50c8f4a53f5b38272f82b7402c6",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "220e65d7310c41a98e32916314b2d4306df47101177008384da74fc0b8c6353a",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "azure",
+   "name": "Azure",
+   "group": "fav",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "5dfd952f80b839a5d7bd929fc5441714db00025d024a0b74d299a11a9977970e",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "4d96a945c02e67dfe252d2e3b015e4de97b23cf69d3b254cd9cfdb7f3fd96704",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "a07a3d1f7b458de4bb1d7e26716072db203fd0e3cc454d0256a6df98ffbce348",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "sakura",
+   "name": "Sakura",
+   "group": "fav",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "3f3d1585692ba2df8f43de35689e7be2dfe0575112384d0609dea1a20b6396ee",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "462a189d82bf8f35ec6fba3dba00b7df51d844dac5e852c2f45221b895f04acb",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "ba677f8582c6d2a690e9b56748d454304c5c2da97f8ba27faf7851338e615ee0",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "emberfall",
+   "name": "Emberfall",
+   "group": "yours",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "d703493ce7e0e5614efda2eb261777fbaac90e9e89b8c6b90458e912c77f8130",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "a3e09a442feeec9580153755321025b944c31092182dbd261eb198da42bca76b",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "cb471b2a2cfb03f84ae829aa8e7ff377308158908ba8bbcd636f58dfb2004630",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "sterling",
+   "name": "Sterling",
+   "group": "yours",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "d0e9db5f717d782b1ea9c668d097a96562d5bb7ae1a626b195607d7290e14e7a",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "8355b002f926fd1df41e76e3282e05d3b058a155d8eaf49c9d52a4ea71730906",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "ef32ca278e63a550cc7fce7f72f92c9c8603151be505beb27a4ff0aff6f41e6a",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "tidebreaker",
+   "name": "Tidebreaker",
+   "group": "yours",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "06960f183e7cbe57b24ee13c00c71b33b9a85b5a2f055ee213b832a7ddb1cd62",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "6df50b5f2bb5da16bf8133a44a4b0cb5cb9a31e098634beb8c10f037e457e56b",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "28a57b092ef29e9884f0f97e091df1f3fb9541b04d1c1999e9f6b9d5108998a5",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "amethyst",
+   "name": "Amethyst Royale",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "9a5053582291c35b57e7a7fae96c0e76974699e6f06320108f14bd871e409bcd",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "76c43b756f6fd18fd59815e83e2fdf041a6ad6cc01a98e5264128e3d37ac2282",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "041e183c3549ecfee63fd3fb1a69458fa0d0dd31c2b53012632d37a3c9c420b9",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "atlantis",
+   "name": "Atlantis",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "186895666595952798d091fe444158cabd827c230146e55f6e702b59cf468cd0",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "8bc119ad99ac4c1ed786673266c8fe7a40545ae6db8be1a78c33369a9353a9e0",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "baae15ed30c53033f34e3fc6fc51dbba91f4301ee0c9d17e2736cf4262067f91",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "aurora",
+   "name": "Aurora",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "ce2cec0af8824ac3b5d8cd53abba3efb6bb29e5d5c765307e0bed551549c5ca3",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "8a59640d4e11c62c585b488514ebb648959d11905890361cc41a877956c68f36",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "9e37ffc72b39fdc919a18d9dc70e0798ce96473f98dd8a41bd84e0b3cdbc3654",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "biolum",
+   "name": "Bioluminescent",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "4af7248bab5edeb3db59f3735c8e1e7fc5df73731f3e01869863a4c158b22014",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "a5aea1477ea7cfe88793bd59fd8b601b01c4356ac9c247d3328c76df7abbb766",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "30d3d02f359146ba2108cac415e05741f5b5c6710dbeb51d53d98876c48b8169",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "bubblegum",
+   "name": "Bubblegum",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "3a0fa3305814f0f3d2d4f6c5ede5c2675e43c2212b6fcbde250e8f145eb6e1ce",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "4e42ec50b7f95ae2f7974cd8e4405cfc33f0c7a6250ef44c6b710ea8936833c0",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "51485e8a51ddf2041137bb6677864b486bf5cf6fcb80a0339aee0c765dbd49d3",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "carbon",
+   "name": "Carbon Racer",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "e2d7a7e183e636917608fd9ef89785bc066c7d83b3df163bbba8513f449e3670",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "af75fae5b160ed37d4e5f3ce0e700a98326f818dba32f3180616061dc4fdadba",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "0852be864ba23c3136fb47770a0b6dc99f16fc2fbdbb5cf13523e7bef370ea7c",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "circuit",
+   "name": "Neural Circuit",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "bc1df3aa5a13901aaeac2805e91374497ccc6a7b7625b5e9bf232c993bbcaeac",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "1ffd59798def7d4c21b8d493095597614dc644c09b5b64b4930beeec9913c48f",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "0a9fef10c68f331c74c1f737cb2b8f18c14fdd1249e227f51db785f73eefc75f",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "coral",
+   "name": "Coral Reef",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "f3460ec8a880770d90c5d42e0329bdbcfe6244ba7b579f4b2e01f1fd1b3fbc4e",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "bf33e079d132289836741fa2cd52c1a6206bdff387253887b5bfbc5e69edc42a",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "4067db3220ed6767e8165e1a260e7e9ddd6adfb5eaa5f47dfcd9ddf0802b6027",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "damascus",
+   "name": "Damascus",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "7308f6a1e55eee1b27ccf9a2cc8696cc58a8c60034b09b6bc151bb878022a8d1",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "0ab1bfcee06ad8f157ac0077416bd2448d7ed6bfb52ad57db09430692c9886ed",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "c66f74f51081bd805748e9456644da1a1e872a6c7c5968a0607fbe77af63b356",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "deco",
+   "name": "Art Deco",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "6e62ba5a13eeb1b0ba945acaf494e55ad4f0a3c6d5159b9deeb83f2c8ae7ec84",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "0ab3b99d78a8812e5346d604d3e5d86673cd308180b7b7dba0ab7a571621b668",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "18881997742a17f2dda8d95d59cb28845957128932a43fcd88658d147c02064a",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "dragon",
+   "name": "Dragon Scale",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "a014e41ec183e5634569048cee9e807efde5967a61d637f5c843d35b8cf2cf01",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "6a55fb3c4d899729a8d6209c0476b0351235d0ce9eb7c5ac93366ed41a9ee90e",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "881b30f4050b81d615c8537277ca095ade3362ba0de1ae5139821546bfbb88af",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "frostbite",
+   "name": "Frostbite",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "20434d3e59d0bc4ddb477be21c099cfb6e4fc99299a973abe8df33b4eb7b54b1",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "d223ba6e3729da31ea75e365ad9108367d8242467bba1ba1918ac2b28e79a0c3",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "f80f1b1170d7a292dd019b1b06832df4c73e7fde74195a9f20bde3cc3ce46b0c",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "hazard",
+   "name": "Hazard",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "c5dcd61839a4edfb8c664cfd2eb3bb193d713630025b92219e7cd8d6277a5c0a",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "88fa7b35e660b99dee5605809cda3dba2962282c1c0a553c3c8b0276606f5d53",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "1cf37874d10cf7ecc30302ace7b3fec6dd0aa912986f2d6245e4fe7aab720c6e",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "hologram",
+   "name": "Hologram",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "59bc1b3fe3ce6efc9654ca11dc59c9ad7f901747b7379f95b67916f0ad82ad73",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "8e31ee5b3a349d0d9f9eaf41d4492e061fe9a228cde28f78e1aac7cb55f5c173",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "0b496eee83184845b00fe90c018b3406227b55f7735e26b504fda9f470c94a44",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "koi",
+   "name": "Koi Pond",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "a37c8e0727e0108d4af7ca71baea577c0633aa3dd41fe78f10887b564a22aff2",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "2acc193d01ce4e7f4a53ae731914293ba9379a7c6dd249078c1a570c9063d539",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "61986b0ef27040f17a6c53d9ea891ac57e2fc9397810ce82e69f5dbe2f5477d3",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "kraken",
+   "name": "Kraken",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "f47ad0b931aa30b3f0495a3348b8423348c45e7a92d48bdd3b087e68097270f6",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "633a21de43e3a60c061b2f619344e92b567cac15d174ac84113392253f2255ba",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "3d2b915df402664176000955bfda2b499b8729064e13fa89498fa88454aa4363",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "marble",
+   "name": "Marble Noir",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "afccc8b8c006e390a60e914d14c801b43f3f446204dff9e83195839f6e1d4d5b",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "76ebcb411a6ed07bc5dbb4de8713ec4a3db7ea89b92a7175ff81bbf1bf859718",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "507db9936a200b4b979e29f1fadb5844a18150e4aa647f427a7694a1f581e102",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "nebula",
+   "name": "Nebula",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "503123e2409a17dfcf90e76fb9a61589a11279dcfe0846289be1b35ba0b39a9c",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "8639619698b96e1ec99b2597ef4f6417667e41bde9b11013a08526e762003aed",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "220055190faf5e946b9ef8473ebafd08b2cc88ffda9108bde80db02cd89d4ab3",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "pearldiver",
+   "name": "Pearl Diver",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "e039d1c329e2ef113e309a1b14836782155739e533f9bb645d55c409b325f666",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "fa55b8ef36cc18e08deb9d1c63694d25ae6ab3135ebdb843048e56878483383d",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "3dbb610d894e6ec4c10f56f68e5b8b269120ed2c1339f7d244ae183b817bc911",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "pharaoh",
+   "name": "Pharaoh",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "4433563e410643c98cf4e9a9450e268ddc676deeb98c6a2d39d0611f3c5acf9f",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "ac925b2efed155671f79f61d80fb7b0473cde30a3bd35afc63b5e05f07c199a6",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "e449d966fb3cbe6b1d746cf9a977be48297d82544f351cb09a306f72369c3210",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "phoenix",
+   "name": "Phoenix",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "736a7cd928a6d35797b710b5d15d05c856685d4617edf87f6606327158a77e4f",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "e96c181bad8a00270a9abf230af0472f8e338dfd91274601b545cfec34011bf3",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "b81b38145ab4cc855a38b6ef6fb55986b45189e40b505ea9ff2f3e240d0c03d0",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "samurai",
+   "name": "Samurai",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "2f68056b458f2ca5065fffb2c3e9fe4bdaa50c3a6d137674347d1487d7a5b0a1",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "cd383502d5bc1ada97991538502aacc15915218ef7178913af2d5f5dccc1dae9",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "9266290666482371d2c4030a1888086d6062f9800abe9620ecafa1b4869c7d98",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "sapphire",
+   "name": "Sapphire",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "61f2e440f9713f0927cae712e28fe5f97b6fbcf3e7cfcec0fa904993a3ef7378",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "baed5ecfc207004e07fe45917a6d5b04ceddcf8c71687425e6eae9997d0c2473",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "0eece598681897a7d6eeaa8e28a25d6440e8b60332dad2b65ecf964204389fcf",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "seigaiha",
+   "name": "Seigaiha",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "36eee39e9f69ee1ff29c8f32c7021039b033f7bdd17834ba555a313466aa627e",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "ecaee8a961cc97e552dd873c62c53336b7703705b6507fd8bf25b3725940d425",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "4bf557591da2e0705cba51557ccc4ca716a794bb429a59e9d3ea9266b88b6eb8",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "shark",
+   "name": "Shark",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "63d717ac8e612c09ac37a32941701abfa045dff3a628d34021e0d7bebbfc6693",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "0c69e0049f6aeda5c65317d7a85903d6853e6211bdf67e4104ca02271bb3d27f",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "67708c46dafb9af0bacca3b176558f973051530d4df2ef2461964382863f9266",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "storm",
+   "name": "Storm Sea",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "f094b4900cf847eb11e56b340bfe9c8cab49fb2b50175d9657f3b3b0e0753f38",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "87e7472b440e5fd73f03d746bea31212edb35155947d79349f01825dbb2bf081",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "58648100da435b4cc490806790672c24b1354335b51d3372a7781a4e9c957de6",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "sverige",
+   "name": "Sverige",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "f0bcc5d470d211c49fbdbd97a9915189a65c5bc6f3b5022060411eea3b2ce8c3",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "8a5d7ddf25e70afb453ed88226e7f416909c35af7dc562b3030db64cbd99680e",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "b9ef6c72f638a71b93c5c8c9bf54f80ada6566082dcaf621d52db267f191bb66",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "synthwave",
+   "name": "Synthwave",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "46c8cdfecfbb1a443cf2ec70a39f18d379673e0541ed120cb861169319de6a7f",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "e61d62fb0a0738c44bc3563c38cb2f412b560c17e8b765f25bc42d4ca89b40b5",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "a8b2aa0851140ce6dee1cb73a9abaa90be8029f725deae3abd30c8541df7a7d6",
+     "size": 245788
+    }
+   ]
+  },
+  {
+   "key": "tiger",
+   "name": "Tiger Fang",
+   "group": "all",
+   "files": [
+    {
+     "name": "v_flashbang.mdl",
+     "sha256": "f8b464e6160bfe5e37fd30149b2a7445d665b56ead60b65bcf75b0820cd742f1",
+     "size": 245788
+    },
+    {
+     "name": "v_knife.mdl",
+     "sha256": "fe4551b6e5008e366c8deddd4deecf5fb161995f9ef6d670f50c3ae3d739f0b1",
+     "size": 443472
+    },
+    {
+     "name": "v_smokegrenade.mdl",
+     "sha256": "df95bf18c994bcae86f946f0303bce1cb143b46418160f18bc637eda61e2efdd",
+     "size": 245788
+    }
+   ]
+  }
+ ]
+}
