@@ -3,7 +3,7 @@
   "RT_MANIFEST": {
     "#1": {
       "0409": {
-        "identity": { "name": "HappyBenji", "version": "1.3.0.0" },
+        "identity": { "name": "HappyBenji", "version": "1.4.0.0" },
         "description": "Happy Benji - CS 1.6 client",
         "minimum-os": "win10",
         "execution-level": "as invoker",
@@ -15,8 +15,8 @@
   "RT_VERSION": {
     "#1": {
       "0000": {
-        "fixed": { "file_version": "1.3.0.0", "product_version": "1.3.0.0" },
-        "info": { "0409": { "FileDescription": "Happy Benji", "ProductName": "Happy Benji", "FileVersion": "1.3.0", "ProductVersion": "1.3.0", "OriginalFilename": "happybenji.exe" } }
+        "fixed": { "file_version": "1.4.0.0", "product_version": "1.4.0.0" },
+        "info": { "0409": { "FileDescription": "Happy Benji", "ProductName": "Happy Benji", "FileVersion": "1.4.0", "ProductVersion": "1.4.0", "OriginalFilename": "happybenji.exe" } }
       }
     }
   }

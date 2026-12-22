@@ -54,7 +54,7 @@ func (a *App) radarOne(m, bsp string, force bool) RadarMap {
 	if err != nil {
 		return RadarMap{m, "failed", err.Error()}
 	}
-	sig := fmt.Sprintf("%d-%d", st.Size(), st.ModTime().Unix())
+	sig := fmt.Sprintf("%d-%d-%s", st.Size(), st.ModTime().Unix(), a.Settings.RadarStyle)
 	a.mu.Lock()
 	done := a.Store.Radar[m] == sig
 	a.mu.Unlock()
@@ -62,7 +62,7 @@ func (a *App) radarOne(m, bsp string, force bool) RadarMap {
 	if done && !force && isOurs(csTxt) && fileExists(a.ovThumb(m)) {
 		return RadarMap{m, "ours", ""}
 	}
-	img, info, err := RenderOverview(bsp)
+	img, info, err := RenderOverview(bsp, a.Settings.RadarStyle != "clean", a.HL)
 	if err != nil {
 		return RadarMap{m, "failed", err.Error()}
 	}

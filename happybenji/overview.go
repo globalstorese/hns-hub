@@ -37,6 +37,17 @@ type floorPoly struct {
 	pts [][2]float64
 	z   float64
 	top float64
+	// for the realistic look
+	n       [3]float64 // plane normal
+	d       float64    // plane distance
+	sv, tv  [4]float64 // texture axes
+	tex     string
+	light   []byte // lightmap, 3 bytes a sample
+	lmw     int
+	lmh     int
+	lmu     float64 // lightmap start in texture space (/16)
+	lmv     float64
+	special bool // water or similar: no lightmap
 }
 
 var entRe = regexp.MustCompile(`\{([^{}]*)\}`)
@@ -45,13 +56,13 @@ var kvRe = regexp.MustCompile(`"([^"]*)"\s+"([^"]*)"`)
 var skipTex = []string{"sky", "clip", "null", "aaatrigger", "origin", "hint", "skip", "bevel", "black", "trigger"}
 var solidClass = map[string]bool{"func_wall": true, "func_breakable": true, "func_door": true, "func_door_rotating": true, "func_wall_toggle": true, "func_rotating": true, "func_illusionary": true, "func_pushable": true, "func_vehicle": true, "func_train": true, "func_tracktrain": true, "func_plat": true, "func_water": true}
 
-func readFloors(path string) ([]floorPoly, [][3]float64, error) {
+func readFloors(path string) ([]floorPoly, [][3]float64, *bspFile, []map[string]string, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	if len(b) < 124 || binary.LittleEndian.Uint32(b) != 30 {
-		return nil, nil, errors.New("not a CS 1.6 map")
+		return nil, nil, nil, nil, errors.New("not a CS 1.6 map")
 	}
 	f := &bspFile{b: b}
 	for i := 0; i < 15; i++ {
@@ -65,7 +76,7 @@ func readFloors(path string) ([]floorPoly, [][3]float64, error) {
 		}
 		ents = append(ents, e)
 	}
-	planes, verts, texl := f.lump(1), f.lump(3), f.lump(2)
+	planes, verts, texl, lighting := f.lump(1), f.lump(3), f.lump(2), f.lump(8)
 	texinfo, faces, edges, surf, models := f.lump(6), f.lump(7), f.lump(12), f.lump(13), f.lump(14)
 	texName := func(ti int) string {
 		if ti*40+40 > len(texinfo) || len(texl) < 4 {
@@ -119,9 +130,10 @@ func readFloors(path string) ([]floorPoly, [][3]float64, error) {
 			if pl*20+20 > len(planes) || ne < 3 {
 				continue
 			}
-			nz := float64(f32at(planes, pl*20+8))
+			nx, ny, nz := float64(f32at(planes, pl*20)), float64(f32at(planes, pl*20+4)), float64(f32at(planes, pl*20+8))
+			pd := float64(f32at(planes, pl*20+12))
 			if side != 0 {
-				nz = -nz
+				nx, ny, nz, pd = -nx, -ny, -nz, -pd
 			}
 			if nz < 0.35 {
 				continue
@@ -138,7 +150,16 @@ func readFloors(path string) ([]floorPoly, [][3]float64, error) {
 				continue
 			}
 			var fp floorPoly
+			fp.n, fp.d, fp.tex = [3]float64{nx, ny, nz}, pd, tn
+			if ti*40+40 <= len(texinfo) {
+				for k := 0; k < 4; k++ {
+					fp.sv[k] = float64(f32at(texinfo, ti*40+k*4))
+					fp.tv[k] = float64(f32at(texinfo, ti*40+16+k*4))
+				}
+				fp.special = i32at(texinfo, ti*40+36)&1 != 0
+			}
 			sum, top := 0.0, -1e18
+			minU, minV, maxU, maxV := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
 			for k := fe; k < fe+ne && k*4+4 <= len(surf); k++ {
 				se := int(i32at(surf, k*4))
 				var vi int
@@ -154,6 +175,9 @@ func readFloors(path string) ([]floorPoly, [][3]float64, error) {
 					vi = int(binary.LittleEndian.Uint16(edges[-se*4+2:]))
 				}
 				v := vert(vi)
+				u := v[0]*fp.sv[0] + v[1]*fp.sv[1] + v[2]*fp.sv[2] + fp.sv[3]
+				w := v[0]*fp.tv[0] + v[1]*fp.tv[1] + v[2]*fp.tv[2] + fp.tv[3]
+				minU, maxU, minV, maxV = math.Min(minU, u), math.Max(maxU, u), math.Min(minV, w), math.Max(maxV, w)
 				fp.pts = append(fp.pts, [2]float64{v[0], v[1]})
 				sum += v[2]
 				top = math.Max(top, v[2])
@@ -162,6 +186,14 @@ func readFloors(path string) ([]floorPoly, [][3]float64, error) {
 				continue
 			}
 			fp.z, fp.top = sum/float64(len(fp.pts)), top
+			if lo := int(i32at(faces, o+16)); lo >= 0 && !fp.special && faces[o+12] != 255 {
+				bu, bv := math.Floor(minU/16), math.Floor(minV/16)
+				fp.lmw, fp.lmh = int(math.Ceil(maxU/16)-bu)+1, int(math.Ceil(maxV/16)-bv)+1
+				fp.lmu, fp.lmv = bu, bv
+				if n := fp.lmw * fp.lmh * 3; fp.lmw > 0 && fp.lmh > 0 && fp.lmw < 512 && fp.lmh < 512 && lo+n <= len(lighting) {
+					fp.light = lighting[lo : lo+n]
+				}
+			}
 			out = append(out, fp)
 		}
 	}
@@ -175,9 +207,9 @@ func readFloors(path string) ([]floorPoly, [][3]float64, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, nil, errors.New("no floors found in this map")
+		return nil, nil, nil, nil, errors.New("no floors found in this map")
 	}
-	return out, spawns, nil
+	return out, spawns, f, ents, nil
 }
 
 func pct(s []float64, p float64) float64 {
@@ -188,8 +220,8 @@ func pct(s []float64, p float64) float64 {
 	return s[i]
 }
 
-// fill a convex polygon into a float buffer
-func fillPoly(buf []float64, w, h int, pts [][2]float64, v float64) {
+// fill a convex polygon, calling put for every pixel inside
+func fillPoly(w, h int, pts [][2]float64, put func(x, y int)) {
 	minY, maxY := math.Inf(1), math.Inf(-1)
 	for _, p := range pts {
 		minY, maxY = math.Min(minY, p[1]), math.Max(maxY, p[1])
@@ -210,9 +242,8 @@ func fillPoly(buf []float64, w, h int, pts [][2]float64, v float64) {
 			continue
 		}
 		x0, x1 := int(math.Max(0, math.Ceil(xl-0.5))), int(math.Min(float64(w-1), math.Floor(xr-0.5)))
-		row := buf[y*w:]
 		for x := x0; x <= x1; x++ {
-			row[x] = v
+			put(x, y)
 		}
 	}
 }
@@ -278,8 +309,8 @@ type OverviewInfo struct {
 }
 
 // RenderOverview draws the map and returns the picture (1024x768) and its placement.
-func RenderOverview(bsp string) (*image.RGBA, *OverviewInfo, error) {
-	floors, spawns, err := readFloors(bsp)
+func RenderOverview(bsp string, realistic bool, hl string) (*image.RGBA, *OverviewInfo, error) {
+	floors, spawns, bf, ents, err := readFloors(bsp)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -373,13 +404,66 @@ func RenderOverview(bsp string) (*image.RGBA, *OverviewInfo, error) {
 	for i := range hb {
 		hb[i] = math.Inf(-1)
 	}
+	var texs map[string]*texImg
+	var col []float64 // realistic colour per sub-pixel
+	if realistic {
+		texs = loadTextures(bf, ents, hl)
+		col = make([]float64, bw*bh*3)
+	}
 	sort.Slice(floors, func(i, j int) bool { return floors[i].top < floors[j].top })
 	for _, f := range floors {
+		f := f
 		px := make([][2]float64, len(f.pts))
 		for i, p := range f.pts { // ROTATED 0: left->right = +y -> -y, top->bottom = +x -> -x
 			px[i] = [2]float64{((cy-p[1])/upp + W/2) * SS, ((cx-p[0])/upp + H/2) * SS}
 		}
-		fillPoly(hb, bw, bh, px, f.z)
+		var t *texImg
+		if realistic {
+			t = texs[f.tex]
+		}
+		fillPoly(bw, bh, px, func(x, y int) {
+			i := y*bw + x
+			if !realistic {
+				hb[i] = f.z
+				return
+			}
+			// back to world space
+			wy := cy - ((float64(x)+0.5)/SS-W/2)*upp
+			wx := cx - ((float64(y)+0.5)/SS-H/2)*upp
+			wz := f.z
+			if f.n[2] > 0.01 {
+				wz = (f.d - f.n[0]*wx - f.n[1]*wy) / f.n[2]
+			}
+			u := wx*f.sv[0] + wy*f.sv[1] + wz*f.sv[2] + f.sv[3]
+			v := wx*f.tv[0] + wy*f.tv[1] + wz*f.tv[2] + f.tv[3]
+			var r, g, b float64
+			if t != nil {
+				tx := int(math.Floor(u)) % t.w
+				ty := int(math.Floor(v)) % t.h
+				if tx < 0 {
+					tx += t.w
+				}
+				if ty < 0 {
+					ty += t.h
+				}
+				k := ty*t.w + tx
+				if !t.alpha[k] {
+					return // see-through part of a fence or grate
+				}
+				r, g, b = float64(t.rgb[k*3]), float64(t.rgb[k*3+1]), float64(t.rgb[k*3+2])
+			} else {
+				c := rampColor((f.z - zlo) / zr)
+				r, g, b = c[0], c[1], c[2]
+			}
+			lr, lg, lb := 1.0, 1.0, 1.0
+			if f.light != nil {
+				lu := u/16 - f.lmu
+				lv := v/16 - f.lmv
+				lr, lg, lb = sampleLight(f, lu, lv)
+			}
+			hb[i] = f.z
+			col[i*3], col[i*3+1], col[i*3+2] = r*lr, g*lg, b*lb
+		})
 	}
 	inside := func(i int) bool { return !math.IsInf(hb[i], -1) }
 	hz := func(x, y int) float64 {
@@ -429,12 +513,23 @@ func RenderOverview(bsp string) (*image.RGBA, *OverviewInfo, error) {
 					if !inside(i) {
 						c = [3]float64{10, 10, 20}
 					} else {
-						c = rampColor((hb[i] - zlo) / zr)
-						k := 1 - 0.35*shadow[i]
-						if e2[i] > 0 {
-							k *= 0.35
+						if realistic {
+							c = [3]float64{col[i*3], col[i*3+1], col[i*3+2]}
+						} else {
+							c = rampColor((hb[i] - zlo) / zr)
 						}
-						c = [3]float64{c[0] * k, c[1] * k, c[2] * k}
+						k := 1 - 0.35*shadow[i]
+						if realistic {
+							k = 1 - 0.25*shadow[i]
+						}
+						if e2[i] > 0 {
+							if realistic {
+								k *= 0.55
+							} else {
+								k *= 0.35
+							}
+						}
+						c = [3]float64{math.Min(255, c[0]*k), math.Min(255, c[1]*k), math.Min(255, c[2]*k)}
 					}
 					acc[0], acc[1], acc[2] = acc[0]+c[0], acc[1]+c[1], acc[2]+c[2]
 				}
@@ -491,4 +586,23 @@ func writePNG(path string, img image.Image) error {
 	}
 	defer f.Close()
 	return png.Encode(f, img)
+}
+
+// sampleLight reads the baked lighting (bilinear), as a multiplier like the game uses
+func sampleLight(f floorPoly, u, v float64) (float64, float64, float64) {
+	u = math.Max(0, math.Min(float64(f.lmw-1), u))
+	v = math.Max(0, math.Min(float64(f.lmh-1), v))
+	x0, y0 := int(u), int(v)
+	x1, y1 := clampi(x0+1, 0, f.lmw-1), clampi(y0+1, 0, f.lmh-1)
+	fx, fy := u-float64(x0), v-float64(y0)
+	at := func(x, y, c int) float64 { return float64(f.light[(y*f.lmw+x)*3+c]) }
+	var out [3]float64
+	for c := 0; c < 3; c++ {
+		a := at(x0, y0, c)*(1-fx) + at(x1, y0, c)*fx
+		b := at(x0, y1, c)*(1-fx) + at(x1, y1, c)*fx
+		l := (a*(1-fy) + b*fy) / 255
+		// brighten like the game does, and keep dark corners readable on a radar
+		out[c] = math.Min(1.6, 0.30+math.Pow(l, 0.7)*1.35)
+	}
+	return out[0], out[1], out[2]
 }

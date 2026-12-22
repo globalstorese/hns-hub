@@ -308,6 +308,11 @@ $('#demoCheck').addEventListener('click', async () => {
 let RD = { on: true, maps: [] }, radarBusy = false;
 function renderRadar() {
   $('#radarOn').setAttribute('aria-checked', RD.on);
+  const st = S.settings.radarStyle || '';
+  $$('#radarStyle button').forEach((b) => b.classList.toggle('on', b.dataset.v === st));
+  $('#radarDesc').innerHTML = st === 'clean'
+    ? 'Every map drawn from above and coloured by height: <b class="lo">dark = street level</b>, <b class="mid">teal and green = boxes and low roofs</b>, <b class="hi">yellow and orange = the highest roofs</b>. Your radar and the overview use it, so the dots match where people really are.'
+    : 'Every map drawn from above with its real textures and the map\'s own lighting, like flying over it, with walls lightly outlined. Your radar and the overview use it, so the dots match where people really are.';
   const ms = RD.maps || [];
   const ours = ms.filter((m) => m.status === 'ours').length;
   $('#radarCount').textContent = RD.on ? (ms.length ? `${ours} maps with a clean radar` : 'Drawing your maps…') : 'Off: servers\' own overviews are used';
@@ -327,6 +332,10 @@ async function setRadar(on, force) {
 }
 $('#radarOn').addEventListener('click', () => setRadar(!RD.on));
 $('#radarRedo').addEventListener('click', () => setRadar(true, true));
+$('#radarStyle').addEventListener('click', async (e) => {
+  const b = e.target.closest('button'); if (!b || radarBusy) return;
+  S.settings.radarStyle = b.dataset.v; await saveSettings(); renderRadar(); setRadar(true, true);
+});
 
 /* ---------- skins ---------- */
 let SK = null;

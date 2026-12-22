@@ -85,7 +85,8 @@
       <div class="row"><span class="small" style="margin:0">Clean radar</span><button class="sw" id="radarOn" role="switch" aria-label="Clean radar maps"></button></div>
     </header>
     <div class="panel radarinfo">
-      <p>Happy Benji draws every map you have from above, coloured by height: <b class="lo">dark = street level</b>, <b class="mid">teal and green = boxes and low roofs</b>, <b class="hi">yellow and orange = the highest roofs</b>. Walls and edges are outlined. Your radar and the overview (spectating) use it, so the dots match where people really are.</p>
+      <p id="radarDesc"></p>
+      <div class="seg" id="radarStyle" style="margin:6px 0 4px"><button data-v="">Realistic</button><button data-v="clean">Clean colours</button></div>
       <p class="small">New maps you download get one automatically within 20 seconds. It shows the next time that map loads. Valve's own maps keep their normal overview. Turn the switch off to put the servers' overviews back.</p>
       <div class="row"><button class="btn ghost" id="radarRedo">Redraw all</button><span class="small" id="radarCount" style="margin:0"></span></div>
     </div>

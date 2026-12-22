@@ -44,6 +44,7 @@ type Settings struct {
 	FSOOff      bool               `json:"fsoOff"`
 	Skin        string             `json:"skin"`
 	RadarMaps   bool               `json:"radarMaps"`
+	RadarStyle  string             `json:"radarStyle"`
 }
 
 type HudItem struct {
