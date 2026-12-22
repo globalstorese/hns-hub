@@ -45,6 +45,14 @@ type Settings struct {
 	Skin        string             `json:"skin"`
 	RadarMaps   bool               `json:"radarMaps"`
 	RadarStyle  string             `json:"radarStyle"`
+	CrossOn     bool               `json:"crossOn"`
+	CrossSize   string             `json:"crossSize"`
+	CrossR      int                `json:"crossR"`
+	CrossG      int                `json:"crossG"`
+	CrossB      int                `json:"crossB"`
+	CrossSee    bool               `json:"crossSee"`
+	CrossMove   bool               `json:"crossMove"`
+	ReloadKey   string             `json:"reloadKey"`
 }
 
 type HudItem struct {
@@ -68,7 +76,7 @@ type Store struct {
 
 func defaultStore() Store {
 	return Store{
-		Settings: Settings{FpsMax: 100, RawInput: true, HighPrio: true, NetRates: true, Fullscreen: true, ShowFps: true, Coach: true, Hud: true, Accent: "ocean", SnapSmooth: true, RadarMaps: true},
+		Settings: Settings{FpsMax: 100, RawInput: true, HighPrio: true, NetRates: true, Fullscreen: true, ShowFps: true, Coach: true, Hud: true, Accent: "ocean", SnapSmooth: true, RadarMaps: true, CrossSize: "auto", CrossR: 50, CrossG: 250, CrossB: 50, CrossSee: true, CrossMove: true},
 		Tabs:     []string{"KAYTOS", "HNS", "Trick Jump"},
 		Favs: []Fav{
 			{Addr: "134.255.252.60:27017", Name: "KAYTOS MIX", Tab: "KAYTOS"},

@@ -283,3 +283,15 @@ select{height:42px;border-radius:12px;border:1px solid var(--line2);background:r
 .rc b{font:700 14px Chakra;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rc span{font-size:11px;color:var(--dim);white-space:nowrap}
 .rc span.ok{color:var(--lime)}.rc span.bad{color:var(--pink)}
+
+/* crosshair */
+.xprev{position:relative;border-radius:20px;overflow:hidden;border:1px solid var(--line2);aspect-ratio:16/9;background:#000}
+.xprev canvas{display:block;width:100%;height:100%}
+.xtag{position:absolute;left:14px;top:14px;padding:5px 12px;border-radius:99px;background:rgba(7,4,26,.8);border:1px solid var(--ocean);font:700 12px Chakra;letter-spacing:1px;color:var(--cyan)}
+.swatches{display:flex;flex-wrap:wrap;gap:8px}
+.swatch{width:38px;height:38px;border-radius:10px;border:2px solid transparent;box-shadow:inset 0 0 0 1px rgba(255,255,255,.15);transition:transform .12s,border-color .15s}
+.swatch:hover{transform:scale(1.08)}
+.swatch.on{border-color:#fff;box-shadow:0 0 12px rgba(255,255,255,.4)}
+input[type=color]{width:46px;height:40px;padding:3px;border-radius:10px;cursor:pointer}
+.cross .num{width:70px}
+.pill.upd{background:var(--pink);color:#fff}

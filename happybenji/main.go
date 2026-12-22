@@ -19,7 +19,7 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const Version = "1.4.0"
+const Version = "1.5.0"
 
 type App struct {
 	HL             string
@@ -58,6 +58,7 @@ func main() {
 	app.load()
 	app.boostRecover()
 	go app.radarWatch()
+	go cleanupOldExe()
 
 	tb := make([]byte, 16)
 	rand.Read(tb)
@@ -101,7 +102,7 @@ func (a *App) state() map[string]any {
 		"version": Version, "hl": a.HL, "gameFound": fileExists(filepath.Join(a.HL, "hl.exe")),
 		"settings": a.Store.Settings, "tabs": a.Store.Tabs, "favs": a.Store.Favs, "friends": a.Store.Friends,
 		"practice": a.Store.Practice, "maps": a.maps(),
-		"boostNote": a.boostNote, "pluginReady": fileExists(filepath.Join(a.HL, "cstrike", "addons", "amxmodx", "plugins", "happybenji.amxx")),
+		"boostNote": a.boostNote, "reloadKey": a.reloadKey(), "pluginReady": fileExists(filepath.Join(a.HL, "cstrike", "addons", "amxmodx", "plugins", "happybenji.amxx")),
 	}
 }
 
@@ -198,6 +199,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		if e := a.save(); err == nil {
 			err = e
 		}
+		if fileExists(filepath.Join(a.HL, "cstrike")) {
+			a.writeSmoothCfg() // so the reload key in game picks it up right away
+		}
 		reply(w, a.state(), err)
 	case "fpsTest":
 		var m string
@@ -247,6 +251,16 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		}
 		a.mu.Lock()
 		reply(w, map[string]any{"on": on, "maps": res}, nil)
+	case "updateCheck":
+		a.mu.Unlock()
+		u, err := CheckUpdate()
+		a.mu.Lock()
+		reply(w, u, err)
+	case "updateInstall":
+		a.mu.Unlock()
+		err := InstallUpdate()
+		a.mu.Lock()
+		reply(w, map[string]bool{"ok": err == nil}, err)
 	case "skins":
 		a.mu.Unlock()
 		idx, err := a.SkinIndex()

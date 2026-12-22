@@ -86,6 +86,18 @@ func (a *App) writeSmoothCfg() error {
 	if s.NetRates {
 		b.WriteString("rate 100000\ncl_updaterate 102\ncl_cmdrate 105\nex_interp 0.01\ncl_lc 1\ncl_lw 1\n")
 	}
+	if s.CrossOn {
+		size := s.CrossSize
+		if size != "small" && size != "medium" && size != "large" {
+			size = "auto"
+		}
+		cl := func(v int) int { return clampi(v, 0, 255) }
+		fmt.Fprintf(&b, "crosshair 1\ncl_crosshair_size \"%s\"\ncl_crosshair_color \"%d %d %d\"\ncl_crosshair_translucent %d\ncl_dynamiccrosshair %d\n",
+			size, cl(s.CrossR), cl(s.CrossG), cl(s.CrossB), btoi(s.CrossSee), btoi(s.CrossMove))
+	}
+	if k := a.reloadKey(); k != "" {
+		fmt.Fprintf(&b, "bind \"%s\" \"exec happybenji.cfg\"\n", k)
+	}
 	b.WriteString("echo \"Happy Benji settings loaded\"\n")
 	return os.WriteFile(filepath.Join(a.HL, "cstrike", "happybenji.cfg"), []byte(b.String()), 0o644)
 }
@@ -188,4 +200,28 @@ func (a *App) Practice(o PracticeOpts) error {
 	args := a.baseArgs()
 	args = append(args, "+sv_lan", "1", "+maxplayers", "2", "+exec", "happybenji_practice.cfg", "+map", o.Map)
 	return a.start(args)
+}
+
+// reloadKey: a free F-key that reloads Happy Benji's settings in game (picked once)
+func (a *App) reloadKey() string {
+	if a.Settings.ReloadKey != "" {
+		return a.Settings.ReloadKey
+	}
+	used := map[string]bool{}
+	if b, err := os.ReadFile(filepath.Join(a.HL, "cstrike", "config.cfg")); err == nil {
+		for _, ln := range strings.Split(string(b), "\n") {
+			f := strings.Fields(strings.ToLower(ln))
+			if len(f) >= 2 && f[0] == "bind" {
+				used[strings.Trim(f[1], "\"")] = true
+			}
+		}
+	}
+	for _, k := range []string{"f6", "f7", "f8", "f9", "f11", "f12"} {
+		if !used[k] {
+			a.Settings.ReloadKey = strings.ToUpper(k)
+			a.save()
+			return a.Settings.ReloadKey
+		}
+	}
+	return ""
 }

@@ -21,10 +21,11 @@
     <button class="nav" data-page="practice"><span class="ic">◎</span>Practice</button>
     <button class="nav" data-page="radar"><span class="ic">⌖</span>Radar maps</button>
     <button class="nav" data-page="coach"><span class="ic">✦</span>Coach &amp; HUD</button>
+    <button class="nav" data-page="cross"><span class="ic">✛</span>Crosshair</button>
     <button class="nav" data-page="skins"><span class="ic">◆</span>Skins</button>
     <button class="nav" data-page="viewmodel"><span class="ic">✋</span>Viewmodel</button>
     <button class="nav" data-page="smooth"><span class="ic">≋</span>Smooth+</button>
-    <button class="nav" data-page="settings"><span class="ic">⚙</span>Settings</button>
+    <button class="nav" data-page="settings"><span class="ic">⚙</span>Settings<span class="pill upd" id="updPill" hidden>NEW</span></button>
   </nav>
   <button class="start" id="startGame"><span>START CS 1.6</span><small>Main menu</small></button>
 </aside>
@@ -117,6 +118,31 @@
     </div>
   </section>
 
+  <!-- CROSSHAIR -->
+  <section class="page" id="page-cross">
+    <header class="ph">
+      <div><div class="kick">Changes show in game when you press your reload key</div><h1>Crosshair</h1></div>
+      <div class="row"><span class="small" style="margin:0">Use this crosshair</span><button class="sw" data-set="crossOn" role="switch" aria-label="Use this crosshair"></button></div>
+    </header>
+    <div class="two cross">
+      <div>
+        <div class="xprev" id="xPrev"><canvas id="xCanvas" aria-label="Crosshair preview"></canvas><span class="xtag" id="xTag">Standing still</span></div>
+        <div class="row gap" style="margin-top:12px"><div class="seg" id="xMode"><button data-v="still" class="on">Standing</button><button data-v="move">Running</button><button data-v="zoom">Close up</button></div></div>
+      </div>
+      <div class="panel">
+        <div class="opt"><label>Colour</label>
+          <div class="swatches" id="xSw"></div>
+          <div class="row" style="margin-top:12px"><input type="color" id="xPick" aria-label="Pick any colour"><input class="num" id="xR" inputmode="numeric" aria-label="Red"><input class="num" id="xG" inputmode="numeric" aria-label="Green"><input class="num" id="xB" inputmode="numeric" aria-label="Blue"></div>
+        </div>
+        <div class="opt"><label>Size</label><div class="seg" id="xSize"><button data-v="small">Small</button><button data-v="medium">Medium</button><button data-v="large">Large</button><button data-v="auto">Auto</button></div></div>
+        <div class="tg"><div><b>See-through</b><p>Blends with the map. Off gives a solid crosshair.</p></div><button class="sw" data-set="crossSee" role="switch" aria-label="See-through"></button></div>
+        <div class="tg"><div><b>Opens when you move</b><p>Off keeps it the same size when you run and jump.</p></div><button class="sw" data-set="crossMove" role="switch" aria-label="Opens when you move"></button></div>
+        <div class="note ok" id="xKey"></div>
+        <p class="small">Plain CS 1.6 has colour, four sizes, see-through and opening on move. Gap, thickness and a dot only exist in clients that hook into the game, which Happy Benji doesn't do.</p>
+      </div>
+    </div>
+  </section>
+
   <!-- SKINS -->
   <section class="page" id="page-skins">
     <header class="ph">
@@ -196,7 +222,9 @@
       <div class="kv"><span>Game folder</span><b id="hlPath"></b></div>
       <div class="kv"><span>CS 1.6 found</span><b id="gameFound"></b></div>
       <div class="kv"><span>Version</span><b id="version"></b></div>
-      <div class="row gap"><button class="btn" data-open="folder">Open game folder</button><button class="btn ghost" data-open="data">Open Happy Benji folder</button></div>
+      <div class="kv"><span>Updates</span><b id="updState">Not checked yet</b></div>
+      <div class="row gap"><button class="btn" id="updBtn">Check for update</button></div>
+      <div class="row gap"><button class="btn ghost" data-open="folder">Open game folder</button><button class="btn ghost" data-open="data">Open Happy Benji folder</button></div>
     </div>
   </section>
 </main>

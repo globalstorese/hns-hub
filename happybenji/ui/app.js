@@ -248,12 +248,12 @@ function renderSwitches() {
 async function saveSettings(msg) {
   try {
     const st = await api('saveSettings', { settings: S.settings });
-    S.settings = st.settings; renderSwitches();
+    S.settings = st.settings; S.reloadKey = st.reloadKey; renderSwitches();
     if (msg) toast(msg);
   } catch (e) { toast(e.message, true); }
 }
 $$('.sw[data-set]').forEach((b) => b.addEventListener('click', () => {
-  S.settings[b.dataset.set] = !S.settings[b.dataset.set]; renderSwitches(); saveSettings();
+  S.settings[b.dataset.set] = !S.settings[b.dataset.set]; renderSwitches(); saveSettings(); if (b.dataset.set.startsWith('cross')) drawCross();
 }));
 $$('.seg[data-set-seg]').forEach((s) => s.addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
@@ -335,6 +335,79 @@ $('#radarRedo').addEventListener('click', () => setRadar(true, true));
 $('#radarStyle').addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b || radarBusy) return;
   S.settings.radarStyle = b.dataset.v; await saveSettings(); renderRadar(); setRadar(true, true);
+});
+
+/* ---------- crosshair ---------- */
+const XSW = [['Classic green', 50, 250, 50], ['Cyan', 0, 255, 255], ['Ocean', 30, 155, 255], ['Yellow', 255, 255, 0], ['Pink', 255, 60, 200], ['Red', 255, 40, 40], ['White', 255, 255, 255], ['Lime', 170, 255, 0]];
+let xMode = 'still', xImg = new Image();
+xImg.src = 'img/game.jpg';
+const hex = (r, g, b) => '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
+function drawCross() {
+  const cv = $('#xCanvas'); if (!cv || !S) return;
+  const W = cv.clientWidth, H = cv.clientHeight; if (!W) return;
+  cv.width = W * devicePixelRatio; cv.height = H * devicePixelRatio;
+  const g = cv.getContext('2d'); g.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0); g.imageSmoothingEnabled = xMode !== 'zoom';
+  const z = xMode === 'zoom' ? 8 : 2.5;
+  // the picture is a 1920-wide screen; show the middle of it
+  const screenW = 1920, scale = W / (screenW / z);
+  if (xImg.complete) { const sw = xImg.width / z, sh = xImg.height / z; g.drawImage(xImg, (xImg.width - sw) / 2, (xImg.height - sh) / 2, sw, sh, 0, 0, W, H); }
+  const st = S.settings;
+  let size = st.crossSize; if (size === 'auto') size = 'large';
+  const base = { small: 1024, medium: 800, large: 640 }[size] || 640;
+  const k = screenW / base; // CS scales the crosshair with the screen
+  const moving = xMode === 'move' && st.crossMove;
+  const gap = (moving ? 13 : 4) * k, len = (moving ? 7 : 5) * k;
+  const cx = W / 2, cy = H / 2, t = Math.max(1, scale) * 1;
+  g.globalCompositeOperation = st.crossSee ? 'lighter' : 'source-over';
+  g.fillStyle = `rgba(${st.crossR},${st.crossG},${st.crossB},${st.crossSee ? 0.85 : 1})`;
+  const s = (v) => v * scale;
+  g.fillRect(cx - s(gap) - s(len), cy - t / 2, s(len), t);
+  g.fillRect(cx + s(gap), cy - t / 2, s(len), t);
+  g.fillRect(cx - t / 2, cy - s(gap) - s(len), t, s(len));
+  g.fillRect(cx - t / 2, cy + s(gap), t, s(len));
+  g.globalCompositeOperation = 'source-over';
+  $('#xTag').textContent = { still: 'Standing still', move: st.crossMove ? 'Running' : 'Running (stays the same)', zoom: 'Close up' }[xMode];
+}
+function renderCross() {
+  const st = S.settings;
+  $('#xSw').innerHTML = XSW.map(([n, r, g, b]) => `<button class="swatch${st.crossR === r && st.crossG === g && st.crossB === b ? ' on' : ''}" style="background:rgb(${r},${g},${b})" data-c="${r},${g},${b}" title="${n}" aria-label="${n}"></button>`).join('');
+  $$('.swatch').forEach((b) => b.addEventListener('click', () => { const [r, g, bl] = b.dataset.c.split(',').map(Number); setCross({ crossR: r, crossG: g, crossB: bl }); }));
+  $('#xPick').value = hex(st.crossR, st.crossG, st.crossB);
+  $('#xR').value = st.crossR; $('#xG').value = st.crossG; $('#xB').value = st.crossB;
+  $$('#xSize button').forEach((b) => b.classList.toggle('on', b.dataset.v === st.crossSize));
+  const key = S.reloadKey;
+  $('#xKey').innerHTML = key ? `Press <b>${esc(key)}</b> in game to load your changes right away. Without it, they're used the next time CS starts from Happy Benji.` : 'Your changes are used the next time CS starts from Happy Benji.';
+  drawCross();
+}
+let xSave = null;
+function setCross(p) {
+  Object.assign(S.settings, p, { crossOn: true });
+  renderCross(); renderSwitches();
+  clearTimeout(xSave); xSave = setTimeout(() => saveSettings(), 250);
+}
+$('#xPick').addEventListener('input', (e) => { const v = e.target.value; setCross({ crossR: parseInt(v.slice(1, 3), 16), crossG: parseInt(v.slice(3, 5), 16), crossB: parseInt(v.slice(5, 7), 16) }); });
+['#xR', '#xG', '#xB'].forEach((id, i) => $(id).addEventListener('change', (e) => { const v = Math.max(0, Math.min(255, parseInt(e.target.value, 10) || 0)); setCross({ ['crossR crossG crossB'.split(' ')[i]]: v }); }));
+$('#xSize').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setCross({ crossSize: b.dataset.v }); });
+$('#xMode').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; xMode = b.dataset.v; $$('#xMode button').forEach((x) => x.classList.toggle('on', x === b)); drawCross(); });
+xImg.onload = drawCross;
+new ResizeObserver(drawCross).observe($('#xPrev'));
+
+/* ---------- updates ---------- */
+let UPD = null;
+async function checkUpdate(quiet) {
+  try {
+    UPD = await api('updateCheck');
+    $('#updPill').hidden = !UPD.available;
+    $('#updState').textContent = UPD.available ? `Version ${UPD.latest} is ready` : `You have the newest (${UPD.current})`;
+    $('#updBtn').textContent = UPD.available ? `Update to ${UPD.latest}` : 'Check for update';
+    if (UPD.available && quiet) toast(`Happy Benji ${UPD.latest} is out. Update it in Settings.`);
+  } catch (e) { if (!quiet) toast(e.message, true); $('#updState').textContent = 'Could not check right now'; }
+}
+$('#updBtn').addEventListener('click', async () => {
+  if (!UPD || !UPD.available) return checkUpdate(false);
+  $('#updBtn').disabled = true; $('#updBtn').textContent = 'Updating…';
+  try { await api('updateInstall'); $('#updState').textContent = 'Restarting Happy Benji…'; }
+  catch (e) { toast(e.message, true); $('#updBtn').disabled = false; checkUpdate(false); }
 });
 
 /* ---------- skins ---------- */
@@ -451,6 +524,8 @@ async function boot() {
   initHud();
   loadSkins();
   loadRadar(); setInterval(loadRadar, 20000);
+  renderCross();
+  checkUpdate(true); setInterval(() => checkUpdate(true), 3 * 60 * 60 * 1000);
   const fm = $('#fpsMap');
   fm.innerHTML = S.maps.map((m) => `<option${m === (P.map || 'de_dust2') ? ' selected' : ''}>${esc(m)}</option>`).join('');
   loadDemos();
