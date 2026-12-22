@@ -153,3 +153,20 @@ body:not(.sec-tj)[data-page="cash"], body:not(.sec-tj)[data-page="prize"], body:
 
 .pz-lobby.placed .pz-wait { display: none; }
 .pz-lobby.placed .pz-lobby-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* ---------------------------------------------------------------------------
+   Layout: pages use the full width; the friends list slides out from the right edge
+   --------------------------------------------------------------------------- */
+.main { max-width: none; }
+.fr { position: fixed; right: 0; top: 0; height: 100vh; width: min(340px, 92vw); z-index: 40;
+  box-shadow: -24px 0 60px -20px rgba(0, 0, 0, .8), inset 1px 0 0 rgba(42, 228, 248, .06); animation: fr-slide .28s var(--ease, ease-out) both; }
+@keyframes fr-slide { from { transform: translateX(100%); } to { transform: none; } }
+.fr.collapsed { top: 50%; height: auto; width: auto; padding: 0; gap: 0; background: none; border: 0; box-shadow: none; transform: translateY(-50%); animation: none; }
+body:not(.web) .fr.collapsed { padding-top: 0; }
+.fr-tab { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 14px 9px; border-radius: 10px 0 0 10px; cursor: pointer;
+  border: 1px solid rgba(42, 228, 248, .28); border-right: 0; color: var(--cyan);
+  background: linear-gradient(180deg, rgba(14, 22, 36, .95), rgba(7, 11, 20, .97)); box-shadow: -8px 0 24px -12px rgba(42, 228, 248, .5); transition: padding .18s, box-shadow .18s; }
+.fr-tab:hover { padding-right: 14px; box-shadow: -10px 0 30px -10px rgba(42, 228, 248, .8); }
+.fr-tab-label { writing-mode: vertical-rl; transform: rotate(180deg); font: 700 12px/1 var(--head); letter-spacing: 3px; text-transform: uppercase; color: var(--text); }
+.fr-tab-count { font: 700 11px/1 var(--head); color: #5fe39b; }
+.fr-tab .fr-badge { position: absolute; top: -7px; left: -7px; }

@@ -16,10 +16,11 @@
     friend: null,
     tab: 'list',         // list | add
     results: null,
-    collapsed: false,
+    collapsed: true,
     sending: false
   };
-  try { st.collapsed = localStorage.getItem('kt_friends_collapsed') === '1'; } catch { /* default open */ }
+  // The list slides out from the right edge; closed unless the player left it open.
+  try { st.collapsed = localStorage.getItem('kt_friends_open') !== '1'; } catch { /* default closed */ }
 
   const call = (m, p, b) => hns.account.call(m, p, b);
   const signedIn = () => typeof play !== 'undefined' && play && play.account;
@@ -62,6 +63,15 @@
   // ------------------------------------------------------------------ render
   // a page that needs the width (Live Gameplay) can fold the dock into its rail for a while,
   // without changing the player's own choice; opening it again works as usual
+  // Clicking anywhere outside the open list slides it back in.
+  document.addEventListener('mousedown', (e) => {
+    if (st.collapsed || st.forced || dock.hidden || dock.contains(e.target)) return;
+    if (e.target.closest && e.target.closest('.toasts, .dialog, .gate')) return;
+    st.collapsed = true;
+    try { localStorage.setItem('kt_friends_open', '0'); } catch { /* fine */ }
+    render();
+  });
+
   window.friendsMakeRoom = (on) => { if (!!st.forced !== !!on) { st.forced = !!on; render(); } };
 
   function render() {
@@ -73,12 +83,11 @@
     const online = d.friends.filter((f) => f.online);
 
     if (st.collapsed || st.forced) {
+      // a small tab on the far right edge: click it and the list slides out
       dock.innerHTML = `
-        <button class="fr-rail-btn" type="button" data-fr="expand" title="Friends">${ICON.users}
-          ${d.unread || d.incoming.length ? `<span class="fr-badge">${d.unread + d.incoming.length}</span>` : ''}</button>
-        <div class="fr-rail">${online.slice(0, 12).map((f) => `
-          <button class="fr-rail-av" type="button" data-fr-open="${esc(f.id)}" title="${esc(f.name)}">${avatar(f.name, 'sm', f.avatar)}
-            <span class="fr-dot${f.game ? ' game' : ' on'}"></span>${f.unread ? '<span class="fr-badge sm"></span>' : ''}</button>`).join('')}</div>`;
+        <button class="fr-tab" type="button" data-fr="expand" title="Open friends" aria-label="Open friends">${ICON.users}
+          <span class="fr-tab-label">Friends</span><span class="fr-tab-count">${online.length}</span>
+          ${d.unread || d.incoming.length ? `<span class="fr-badge">${d.unread + d.incoming.length}</span>` : ''}</button>`;
       return;
     }
     if (st.open) { renderChat(); return; }
@@ -270,7 +279,7 @@
   }
 
   function saveCollapsed() {
-    try { localStorage.setItem('kt_friends_collapsed', st.collapsed ? '1' : '0'); } catch { /* fine */ }
+    try { localStorage.setItem('kt_friends_open', st.collapsed ? '0' : '1'); } catch { /* fine */ }
   }
 
   // ---------------------------------------------------------------- events
