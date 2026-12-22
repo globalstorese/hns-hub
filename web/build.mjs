@@ -15,6 +15,8 @@ cpSync(join(root, 'web', '_headers'), join(out, '_headers'));
 cpSync(join(root, 'web', 'inv.html'), join(out, 'inv.html'));
 cpSync(join(root, 'web', 'inv-page.js'), join(out, 'inv-page.js'));
 for (const f of ['pair.html', 'pair.js', 'qr.js']) cpSync(join(root, 'web', f), join(out, f));
+// Downloads shared by link, e.g. kaytos.xyz/files/Tidebreaker.zip
+cpSync(join(root, 'web', 'files'), join(out, 'files'), { recursive: true });
 
 // The in-game /inventory window runs in the game's own browser, which can be old.
 // Its two scripts get rewritten to older JavaScript (es2015) so they run there too.
