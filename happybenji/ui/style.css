@@ -246,3 +246,25 @@ select{height:42px;border-radius:12px;border:1px solid var(--line2);background:r
 .check{margin-top:18px;padding:14px 16px;border-radius:14px;border:1px dashed var(--line2)}
 .check ul{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:13px;line-height:1.7}
 @media (max-width:1180px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+/* skins */
+.inuse{padding:10px 16px;border-radius:14px;border:1px solid var(--ocean);background:rgba(30,155,255,.1);font-weight:600;white-space:nowrap}
+.inuse span{color:var(--muted);font-weight:500;margin-right:6px}
+.skinhint{margin:-6px 0 18px}
+.skinhint b{color:var(--cyan)}
+.sgh{font:700 20px Chakra;text-transform:uppercase;letter-spacing:1px;margin:22px 0 12px;color:var(--cyan)}
+.sgh:first-child{margin-top:0}
+.skins{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
+.sk{position:relative;border-radius:16px;overflow:hidden;border:1px solid var(--line);background:var(--panel);transition:transform .18s var(--ease),box-shadow .2s,border-color .2s}
+.sk:hover{transform:translateY(-3px);border-color:rgba(30,155,255,.7);box-shadow:0 0 22px rgba(30,155,255,.3)}
+.sk.on{border-color:var(--cyan);box-shadow:var(--glow)}
+.sk .im{aspect-ratio:2/1;background:#0b0820 center/cover;transition:transform .4s var(--ease)}
+.sk:hover .im{transform:scale(1.04)}
+.sk .orig{display:grid;place-items:center;color:var(--muted);font:700 15px Chakra;letter-spacing:1px;background:repeating-linear-gradient(45deg,rgba(140,110,255,.08) 0 12px,transparent 12px 24px)}
+.sk .bot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px}
+.sk b{font:700 16px Chakra;text-transform:uppercase;letter-spacing:.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sk .use{height:32px;padding:0 14px;border-radius:9px;border:1px solid var(--ocean);font:700 13px Chakra;letter-spacing:1px;color:#fff;background:rgba(30,155,255,.12);transition:all .16s;flex:none}
+.sk .use:hover{background:var(--ocean);box-shadow:0 0 14px rgba(30,155,255,.6)}
+.sk.on .use{background:var(--cyan);color:#07041a;border-color:var(--cyan);pointer-events:none}
+.sk.busy .use{opacity:.6;pointer-events:none}
+.sk .dl{position:absolute;right:10px;top:10px;font-size:11px;padding:3px 8px;border-radius:99px;background:rgba(7,4,26,.8);color:var(--muted)}

@@ -20,6 +20,7 @@
     <button class="nav" data-page="friends"><span class="ic">☻</span>Friends<span class="pill" id="friendsCount" hidden></span></button>
     <button class="nav" data-page="practice"><span class="ic">◎</span>Practice</button>
     <button class="nav" data-page="coach"><span class="ic">✦</span>Coach &amp; HUD</button>
+    <button class="nav" data-page="skins"><span class="ic">◆</span>Skins</button>
     <button class="nav" data-page="viewmodel"><span class="ic">✋</span>Viewmodel</button>
     <button class="nav" data-page="smooth"><span class="ic">≋</span>Smooth+</button>
     <button class="nav" data-page="settings"><span class="ic">⚙</span>Settings</button>
@@ -98,6 +99,16 @@
         <div class="row gap"><button class="btn" id="hudSave">Save layout</button><button class="btn ghost" id="hudReset">Reset</button></div>
       </div>
     </div>
+  </section>
+
+  <!-- SKINS -->
+  <section class="page" id="page-skins">
+    <header class="ph">
+      <div><div class="kick">Knife, hands, flash and smoke</div><h1>Skins</h1></div>
+      <div class="inuse" id="skinInUse"></div>
+    </header>
+    <p class="small skinhint">Pick a set any time, even with CS open. It shows after the next map change, or type <b>retry</b> in the console. Your viewmodel distance stays the same.</p>
+    <div id="skinGroups"><div class="skel" style="height:200px"></div></div>
   </section>
 
   <!-- VIEWMODEL -->

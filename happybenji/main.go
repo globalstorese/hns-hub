@@ -19,7 +19,7 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const Version = "1.1.0"
+const Version = "1.2.0"
 
 type App struct {
 	HL             string
@@ -68,6 +68,7 @@ func main() {
 	sub, _ := fs.Sub(uiFS, "ui")
 	mux.Handle("/", noCache(http.FileServer(http.FS(sub))))
 	mux.HandleFunc("/api/", app.api)
+	mux.HandleFunc("/skinimg/", app.skinPreview)
 	srv := &http.Server{Handler: mux}
 	go srv.Serve(ln)
 	url := fmt.Sprintf("http://%s/#t=%s", ln.Addr().String(), app.token)
@@ -221,19 +222,19 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		get("height", &h)
 		get("side", &s)
 		n, err := ApplyViewmodel(d, h, s)
-		if err == nil {
-			a.Settings.VMDist, a.Settings.VMHeight, a.Settings.VMSide, a.Settings.VMOn = d, h, s, true
-			a.Settings.VMAppliedAt = time.Now()
-			a.save()
-		}
 		reply(w, map[string]int{"files": n}, err)
 	case "viewmodelReset":
 		n, err := ResetViewmodel()
-		if err == nil {
-			a.Settings.VMDist, a.Settings.VMHeight, a.Settings.VMSide, a.Settings.VMOn = 0, 0, 0, false
-			a.save()
-		}
 		reply(w, map[string]int{"files": n}, err)
+	case "skins":
+		a.mu.Unlock()
+		idx, err := a.SkinIndex()
+		a.mu.Lock()
+		reply(w, idx, err)
+	case "useSkin":
+		var k string
+		get("key", &k)
+		reply(w, map[string]any{"ok": true, "running": gameRunning()}, a.UseSkin(k))
 	case "open":
 		var what string
 		get("what", &what)

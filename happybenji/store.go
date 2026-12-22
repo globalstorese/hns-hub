@@ -42,6 +42,7 @@ type Settings struct {
 	SnapSmooth  bool               `json:"snapSmooth"`
 	PCBoost     bool               `json:"pcBoost"`
 	FSOOff      bool               `json:"fsoOff"`
+	Skin        string             `json:"skin"`
 }
 
 type HudItem struct {
@@ -53,12 +54,13 @@ type HudItem struct {
 }
 
 type Store struct {
-	Settings     Settings       `json:"settings"`
-	Tabs         []string       `json:"tabs"`
-	Favs         []Fav          `json:"favs"`
-	Friends      []Friend       `json:"friends"`
-	Practice     map[string]any `json:"practice"`
-	PowerRestore string         `json:"powerRestore"`
+	Settings     Settings          `json:"settings"`
+	Tabs         []string          `json:"tabs"`
+	Favs         []Fav             `json:"favs"`
+	Friends      []Friend          `json:"friends"`
+	Practice     map[string]any    `json:"practice"`
+	PowerRestore string            `json:"powerRestore"`
+	Written      map[string]string `json:"written"`
 }
 
 func defaultStore() Store {

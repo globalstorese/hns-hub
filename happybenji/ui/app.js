@@ -304,6 +304,40 @@ $('#demoCheck').addEventListener('click', async () => {
   try { showFps(await api('fpsResult', { file: f }), f); } catch (e) { toast(e.message, true); }
 });
 
+/* ---------- skins ---------- */
+let SK = null;
+async function loadSkins() {
+  try { SK = await api('skins'); } catch (e) { $('#skinGroups').innerHTML = `<div class="empty" style="color:var(--dim)">${esc(e.message)}</div>`; return; }
+  renderSkins();
+}
+function renderSkins() {
+  const cur = S.settings.skin || '';
+  const curSet = SK.sets.find((s) => s.key === cur);
+  $('#skinInUse').innerHTML = `<span>In use</span>${esc(curSet ? curSet.name : 'Original')}`;
+  const card = (s) => `<div class="sk${s.key === cur ? ' on' : ''}" data-key="${esc(s.key)}">
+      ${s.key ? `<div class="im" style="background-image:url('/skinimg/${esc(s.key)}.jpg')"></div>` : '<div class="im orig">YOUR ORIGINAL MODELS</div>'}
+      ${s.key && !s.downloaded ? '<span class="dl">1 MB</span>' : ''}
+      <div class="bot"><b>${esc(s.name)}</b><button class="use">${s.key === cur ? 'IN USE' : 'USE'}</button></div></div>`;
+  const groups = [['Your favourites', 'fav'], ['Your sets', 'yours'], ['All sets', 'all']];
+  $('#skinGroups').innerHTML = groups.map(([t, g]) => {
+    const list = SK.sets.filter((s) => s.group === g);
+    if (g === 'fav') list.unshift({ key: '', name: 'Original', downloaded: true });
+    return list.length ? `<div class="sgh">${t}</div><div class="skins">${list.map(card).join('')}</div>` : '';
+  }).join('');
+  $$('.sk').forEach((c) => c.querySelector('.use').addEventListener('click', () => useSkin(c)));
+}
+async function useSkin(c) {
+  const key = c.dataset.key;
+  c.classList.add('busy'); c.querySelector('.use').textContent = key && !SK.sets.find((s) => s.key === key).downloaded ? 'GETTING…' : 'SWAPPING…';
+  try {
+    const r = await api('useSkin', { key });
+    S.settings.skin = key;
+    const set = SK.sets.find((s) => s.key === key); if (set) set.downloaded = true;
+    renderSkins();
+    toast(`${set ? set.name : 'Original'} is ready.` + (r.running ? ' It shows after the next map change, or type retry in the console.' : ''));
+  } catch (e) { c.classList.remove('busy'); renderSkins(); toast(e.message, true); }
+}
+
 /* ---------- viewmodel ---------- */
 const V = { dist: 0, height: 0, side: 0 };
 function renderVM() {
@@ -382,6 +416,7 @@ async function boot() {
   $$('.opt.plug').forEach((o) => (o.style.opacity = S.pluginReady ? 1 : 0.55));
   renderTabs(); renderServers(); renderFriends(); renderMaps(); renderSeg(); hint(); renderSwitches(); renderVM();
   initHud();
+  loadSkins();
   const fm = $('#fpsMap');
   fm.innerHTML = S.maps.map((m) => `<option${m === (P.map || 'de_dust2') ? ' selected' : ''}>${esc(m)}</option>`).join('');
   loadDemos();
