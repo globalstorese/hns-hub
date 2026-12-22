@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Happy Benji</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="bgfx" aria-hidden="true"><div class="glow g1"></div><div class="glow g2"></div><div class="grid"></div></div>
+
+<aside class="side">
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="16"/><circle class="eye" cx="14.5" cy="16" r="2.2"/><circle class="eye" cx="25.5" cy="16" r="2.2"/><path d="M12.5 23.5 Q20 31 27.5 23.5"/></svg>
+    <div><div class="b1">HAPPY</div><div class="b2">BENJI</div></div>
+  </div>
+  <nav aria-label="Main">
+    <button class="nav on" data-page="play"><span class="ic">▶</span>Servers</button>
+    <button class="nav" data-page="friends"><span class="ic">☻</span>Friends<span class="pill" id="friendsCount" hidden></span></button>
+    <button class="nav" data-page="practice"><span class="ic">◎</span>Practice</button>
+    <button class="nav" data-page="coach"><span class="ic">✦</span>Coach &amp; HUD</button>
+    <button class="nav" data-page="viewmodel"><span class="ic">✋</span>Viewmodel</button>
+    <button class="nav" data-page="smooth"><span class="ic">≋</span>Smooth</button>
+    <button class="nav" data-page="settings"><span class="ic">⚙</span>Settings</button>
+  </nav>
+  <button class="start" id="startGame"><span>START CS 1.6</span><small>Main menu</small></button>
+</aside>
+
+<main>
+  <!-- SERVERS -->
+  <section class="page on" id="page-play">
+    <header class="ph">
+      <div><div class="kick">Your servers · live</div><h1>Servers</h1></div>
+      <form class="addsrv" id="addServer">
+        <input id="addAddr" placeholder="Add server  ip:port" autocomplete="off" aria-label="Server address">
+        <button class="btn">Add</button>
+      </form>
+    </header>
+    <div class="tabs" id="tabs" role="tablist"></div>
+    <div class="split">
+      <div class="list" id="serverList"></div>
+      <aside class="detail" id="serverDetail"><div class="empty">Pick a server to see who is on it.</div></aside>
+    </div>
+  </section>
+
+  <!-- FRIENDS -->
+  <section class="page" id="page-friends">
+    <header class="ph">
+      <div><div class="kick">Found on your servers by name</div><h1>Friends</h1></div>
+      <form class="addsrv" id="addFriend">
+        <input id="friendName" placeholder="Friend's in-game name" autocomplete="off" aria-label="Friend name">
+        <button class="btn">Add friend</button>
+      </form>
+    </header>
+    <div class="cards" id="friendList"></div>
+  </section>
+
+  <!-- PRACTICE -->
+  <section class="page" id="page-practice">
+    <header class="ph">
+      <div><div class="kick">Your own server on your PC</div><h1>Practice</h1></div>
+      <input class="search" id="mapSearch" placeholder="Find a map" aria-label="Find a map">
+    </header>
+    <div class="maps" id="mapGrid"></div>
+    <div class="opts">
+      <div class="opt"><label>Gravity</label><div class="seg" data-k="gravity"><button data-v="800">800 normal</button><button data-v="600">600</button><button data-v="400">400</button></div></div>
+      <div class="opt"><label>Air accelerate</label><div class="seg" data-k="air"><button data-v="100">100 aa</button><button data-v="10">10 aa</button></div></div>
+      <div class="opt"><label>Noclip</label><div class="row"><div class="seg" data-k="noclip"><button data-v="true">On</button><button data-v="false">Off</button></div><span class="keylab">key</span><input class="key" id="noclipKey" maxlength="6" aria-label="Noclip key"></div></div>
+      <div class="opt plug"><label>Health <em>practice plugin</em></label><div class="seg" data-k="hp"><button data-v="100">100</button><button data-v="255">255</button><button data-v="9999">Never die</button></div></div>
+      <div class="opt plug"><label>Checkpoints <em>practice plugin</em></label><div class="seg" data-k="checkpoints"><button data-v="true">On</button><button data-v="false">Off</button></div></div>
+    </div>
+    <div class="go">
+      <button class="big" id="startPractice">▶ START PRACTICE</button>
+      <span class="hint" id="practiceHint"></span>
+    </div>
+  </section>
+
+  <!-- COACH -->
+  <section class="page" id="page-coach">
+    <header class="ph"><div><div class="kick">Tells you what went wrong</div><h1>Coach &amp; HUD</h1></div></header>
+    <div class="two">
+      <div class="panel">
+        <div class="tg"><div><b>Movement coach</b><p>After each SGS, bhop and strafe it tells you what you did wrong, like a late duck or holding A and D together.</p></div><button class="sw" data-set="coach" role="switch" aria-label="Movement coach"></button></div>
+        <div class="tg"><div><b>Happy Benji HUD</b><p>Speed, keys, sync and jump stats on screen.</p></div><button class="sw" data-set="hud" role="switch" aria-label="HUD"></button></div>
+        <div class="note" id="pluginNote"></div>
+      </div>
+      <div class="coachdemo">
+        <div class="toast bad"><span>SGS</span><div><b>Duck was 2 frames late</b><small>You lost 18 u/s. Tap duck the moment you land.</small></div></div>
+        <div class="toast good"><span>BHOP</span><div><b>Perfect · 4 in a row</b><small>Jump timing is spot on.</small></div></div>
+        <div class="toast warn"><span>STRAFE</span><div><b>A and D overlapped 3 frames</b><small>Let go of A fully before pressing D.</small></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- VIEWMODEL -->
+  <section class="page" id="page-viewmodel">
+    <header class="ph"><div><div class="kick">Works on every server · only you see it</div><h1>Viewmodel</h1></div></header>
+    <div class="two vm">
+      <figure class="vmprev"><img id="vmImg" src="img/vm_mid.jpg" alt="Preview of the hands at this distance"><figcaption id="vmCap">Normal</figcaption></figure>
+      <div class="panel">
+        <div class="sl"><div class="slh"><b>Distance</b><span id="vDist"></span></div><input type="range" id="sDist" min="-6" max="10" step="0.5" aria-label="Distance"><div class="slf"><span>Closer</span><span>Further</span></div></div>
+        <div class="sl"><div class="slh"><b>Height</b><span id="vHeight"></span></div><input type="range" id="sHeight" min="-5" max="5" step="0.5" aria-label="Height"><div class="slf"><span>Lower</span><span>Higher</span></div></div>
+        <div class="sl"><div class="slh"><b>Side</b><span id="vSide"></span></div><input type="range" id="sSide" min="-5" max="5" step="0.5" aria-label="Side"><div class="slf"><span>Left</span><span>Right</span></div></div>
+        <div class="row gap">
+          <button class="big" id="vmApply">APPLY</button>
+          <button class="btn ghost" id="vmReset">Put back original</button>
+        </div>
+        <p class="small">Moves the hands in every weapon model, skins included. Your original files are kept in the happybenji folder. Close CS before you apply.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- SMOOTH -->
+  <section class="page" id="page-smooth">
+    <header class="ph"><div><div class="kick">Used every time Happy Benji starts CS</div><h1>Smooth</h1></div></header>
+    <div class="two">
+      <div class="panel">
+        <div class="opt"><label>FPS limit</label><div class="seg" data-set-seg="fpsMax"><button data-v="100">100</button><button data-v="200">200</button><button data-v="300">300</button><button data-v="1000">Max</button></div><p class="small">Most HNS servers lock you to 100. Higher only helps where the server allows it.</p></div>
+        <div class="tg"><div><b>Raw mouse input</b><p>Your mouse goes straight into the game, no Windows acceleration.</p></div><button class="sw" data-set="rawInput" role="switch" aria-label="Raw mouse input"></button></div>
+        <div class="tg"><div><b>V-Sync</b><p>Off gives the least input lag.</p></div><button class="sw" data-set="vsync" role="switch" aria-label="V-Sync"></button></div>
+        <div class="tg"><div><b>High priority</b><p>Windows gives CS first pick of your CPU.</p></div><button class="sw" data-set="highPrio" role="switch" aria-label="High priority"></button></div>
+        <div class="tg"><div><b>Best network rates</b><p>rate 100000, updaterate 102, cmdrate 105, interp 0.01.</p></div><button class="sw" data-set="netRates" role="switch" aria-label="Best network rates"></button></div>
+        <div class="tg"><div><b>Show FPS</b><p>Small FPS counter in the corner.</p></div><button class="sw" data-set="showFps" role="switch" aria-label="Show FPS"></button></div>
+      </div>
+      <div class="panel">
+        <div class="tg"><div><b>Fullscreen</b><p>Off starts CS in a window.</p></div><button class="sw" data-set="fullscreen" role="switch" aria-label="Fullscreen"></button></div>
+        <div class="opt"><label>Resolution</label><div class="row"><input class="num" id="resW" inputmode="numeric" placeholder="auto" aria-label="Width"><span class="x">×</span><input class="num" id="resH" inputmode="numeric" placeholder="auto" aria-label="Height"></div></div>
+        <div class="opt"><label>Refresh rate (Hz)</label><input class="num" id="refresh" inputmode="numeric" placeholder="auto" aria-label="Refresh rate"></div>
+        <div class="opt"><label>Extra launch options</label><input class="wide" id="extraArgs" placeholder="-nojoy" aria-label="Extra launch options"></div>
+        <button class="btn" id="saveSmooth">Save</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section class="page" id="page-settings">
+    <header class="ph"><div><div class="kick">Happy Benji</div><h1>Settings</h1></div></header>
+    <div class="panel narrow">
+      <div class="kv"><span>Game folder</span><b id="hlPath"></b></div>
+      <div class="kv"><span>CS 1.6 found</span><b id="gameFound"></b></div>
+      <div class="kv"><span>Version</span><b id="version"></b></div>
+      <div class="row gap"><button class="btn" data-open="folder">Open game folder</button><button class="btn ghost" data-open="data">Open Happy Benji folder</button></div>
+    </div>
+  </section>
+</main>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

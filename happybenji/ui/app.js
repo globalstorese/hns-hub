@@ -1,0 +1,313 @@
+'use strict';
+const TOKEN = (location.hash.match(/t=([0-9a-f]+)/) || [])[1] || '';
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+async function api(name, body = {}) {
+  const r = await fetch('/api/' + name, { method: 'POST', headers: { 'X-HB-Token': TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Something went wrong');
+  return j;
+}
+function toast(text, err) {
+  const d = document.createElement('div');
+  d.className = 'msg' + (err ? ' err' : '');
+  d.textContent = text;
+  $('#toasts').append(d);
+  setTimeout(() => { d.style.transition = 'opacity .3s'; d.style.opacity = 0; setTimeout(() => d.remove(), 300); }, 3600);
+}
+
+let S = null;               // state from the app
+let info = {};              // addr -> server info
+let tab = 'All';
+let selected = null;
+let friendHits = [];
+
+/* ---------- navigation ---------- */
+$$('.nav').forEach((b) => b.addEventListener('click', () => go(b.dataset.page)));
+function go(p) {
+  $$('.nav').forEach((b) => b.classList.toggle('on', b.dataset.page === p));
+  $$('.page').forEach((s) => s.classList.toggle('on', s.id === 'page-' + p));
+  if (p === 'friends') scanFriends();
+}
+
+/* ---------- servers ---------- */
+function favsInTab() {
+  return tab === 'All' ? S.favs : S.favs.filter((f) => f.tab === tab);
+}
+function renderTabs() {
+  const t = $('#tabs');
+  const count = (n) => (n === 'All' ? S.favs.length : S.favs.filter((f) => f.tab === n).length);
+  t.innerHTML = ['All', ...S.tabs].map((n) =>
+    `<button class="tab${n === tab ? ' on' : ''}" role="tab" aria-selected="${n === tab}" data-tab="${esc(n)}">${esc(n)}<span class="n">${count(n)}</span>${n !== 'All' ? `<span class="x" data-del="${esc(n)}" title="Remove tab">×</span>` : ''}</button>`
+  ).join('') + '<button class="tab add" id="newTab">+ New tab</button>';
+  $$('.tab[data-tab]', t).forEach((b) => b.addEventListener('click', (e) => {
+    if (e.target.dataset.del) return removeTab(e.target.dataset.del);
+    tab = b.dataset.tab; renderTabs(); renderServers();
+  }));
+  $('#newTab').addEventListener('click', () => {
+    const b = $('#newTab');
+    b.innerHTML = '<input id="tabName" placeholder="Tab name" maxlength="20">';
+    const i = $('#tabName'); i.focus();
+    const done = async () => {
+      const n = i.value.trim();
+      if (n && !S.tabs.includes(n) && n !== 'All') { S.tabs.push(n); tab = n; await saveFavs(); }
+      renderTabs(); renderServers();
+    };
+    i.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(); if (e.key === 'Escape') renderTabs(); });
+    i.addEventListener('blur', done);
+  });
+}
+async function removeTab(n) {
+  S.tabs = S.tabs.filter((x) => x !== n);
+  S.favs.forEach((f) => { if (f.tab === n) f.tab = ''; });
+  if (tab === n) tab = 'All';
+  await saveFavs(); renderTabs(); renderServers();
+  toast(`Tab "${n}" removed. Its servers are still under All.`);
+}
+async function saveFavs() {
+  const st = await api('saveFavs', { favs: S.favs, tabs: S.tabs });
+  S.favs = st.favs; S.tabs = st.tabs;
+}
+function pingClass(p) { return p < 60 ? 'g' : p < 110 ? 'm' : 'b'; }
+function renderServers() {
+  const list = $('#serverList');
+  const favs = favsInTab();
+  if (!favs.length) { list.innerHTML = `<div class="empty" style="color:var(--dim);padding:40px;text-align:center">No servers in this tab yet. Add one at the top, or move one here from another tab.</div>`; return; }
+  const sorted = [...favs].sort((a, b) => (info[b.addr]?.players || 0) - (info[a.addr]?.players || 0));
+  list.innerHTML = sorted.map((f) => {
+    const i = info[f.addr];
+    if (!i) return `<div class="skel"></div>`;
+    const name = f.name || i.name || f.addr;
+    const pct = i.maxPlayers ? Math.round((i.players / i.maxPlayers) * 100) : 0;
+    return `<div class="srv${i.online ? '' : ' off'}${selected === f.addr ? ' sel' : ''}" data-addr="${esc(f.addr)}" tabindex="0">
+      <span class="dot"></span>
+      <div class="sn"><b>${esc(name)}</b><small>${esc(f.addr)}${f.tab ? ' · ' + esc(f.tab) : ''}</small></div>
+      <div class="mp">${i.online ? esc(i.map) : 'Offline'}</div>
+      <div class="pl"><span><b>${i.online ? i.players : '–'}</b> / ${i.maxPlayers || '–'}</span><div class="bar"><i style="width:${pct}%"></i></div></div>
+      <div class="ping ${i.online ? pingClass(i.ping) : ''}">${i.online ? i.ping : ''}</div>
+      <button class="join" data-join="${esc(f.addr)}">JOIN</button>
+    </div>`;
+  }).join('');
+  $$('.srv', list).forEach((r) => {
+    r.addEventListener('click', (e) => { if (!e.target.dataset.join) select(r.dataset.addr); });
+    r.addEventListener('dblclick', () => join(r.dataset.addr));
+    r.addEventListener('keydown', (e) => { if (e.key === 'Enter') join(r.dataset.addr); });
+  });
+  $$('[data-join]', list).forEach((b) => b.addEventListener('click', () => join(b.dataset.join)));
+}
+async function refresh() {
+  if (!S) return;
+  const addrs = S.favs.map((f) => f.addr);
+  if (!addrs.length) return renderServers();
+  try {
+    const res = await api('query', { addrs });
+    res.forEach((r) => (info[r.addr] = r));
+  } catch (e) { /* keep last */ }
+  renderServers();
+  if (selected) renderDetail();
+}
+async function select(addr) {
+  selected = addr;
+  $$('.srv').forEach((r) => r.classList.toggle('sel', r.dataset.addr === addr));
+  renderDetail(true);
+}
+async function renderDetail(load) {
+  const d = $('#serverDetail');
+  const f = S.favs.find((x) => x.addr === selected);
+  if (!f) { d.innerHTML = '<div class="empty">Pick a server to see who is on it.</div>'; return; }
+  const i = info[f.addr] || {};
+  const head = `<div class="dh">${esc(f.name || i.name || f.addr)}</div>
+    <div class="dm">${esc(f.addr)} · ${i.online ? esc(i.map) + ' · ' + i.ping + ' ms' : 'offline'}</div>
+    <button class="big" style="width:100%;height:48px;font-size:16px" data-join="${esc(f.addr)}">JOIN SERVER</button>
+    <div class="dtools">
+      <select id="moveTab" aria-label="Tab"><option value="">No tab</option>${S.tabs.map((t) => `<option${t === f.tab ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>
+      <button class="mini" id="renameSrv">Rename</button>
+      <button class="mini danger" id="delSrv">Remove</button>
+    </div>`;
+  if (load) d.innerHTML = head + '<div class="skel" style="height:120px"></div>';
+  let ps = [];
+  try { ps = await api('players', { addr: f.addr }); } catch (e) { ps = null; }
+  if (selected !== f.addr) return;
+  const fr = S.friends.map((x) => x.name.toLowerCase()).filter(Boolean);
+  const isF = (n) => fr.some((x) => n.toLowerCase().includes(x));
+  const rows = ps === null ? '<div class="empty">Could not get the player list.</div>'
+    : !ps.length ? '<div class="empty">Nobody on right now.</div>'
+    : ps.sort((a, b) => b.score - a.score).map((p) => `<div class="prow${isF(p.name) ? ' friend' : ''}"><span>${esc(p.name)}</span><span>${Math.floor(p.time / 60)} min</span></div>`).join('');
+  d.innerHTML = head + rows;
+  $('[data-join]', d).addEventListener('click', () => join(f.addr));
+  $('#moveTab').addEventListener('change', async (e) => { f.tab = e.target.value; await saveFavs(); renderTabs(); renderServers(); toast(f.tab ? `Moved to ${f.tab}` : 'Removed from its tab'); });
+  $('#renameSrv').addEventListener('click', async () => {
+    const n = prompt('Name for this server', f.name || i.name || '');
+    if (n === null) return;
+    f.name = n.trim(); await saveFavs(); renderServers(); renderDetail();
+  });
+  $('#delSrv').addEventListener('click', async () => {
+    S.favs = S.favs.filter((x) => x.addr !== f.addr); selected = null;
+    await saveFavs(); renderTabs(); renderServers(); renderDetail();
+    toast('Server removed');
+  });
+}
+async function join(addr) {
+  try { await api('launch', { addr }); toast('Starting CS 1.6 and joining ' + addr); }
+  catch (e) { toast(e.message, true); }
+}
+$('#addServer').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  let a = $('#addAddr').value.trim().replace(/^connect\s+/i, '');
+  if (/^[\w.\-]+$/.test(a)) a += ':27015';
+  if (!/^[\w.\-]+:\d{1,5}$/.test(a)) return toast('Write it like 134.255.252.60:27017', true);
+  if (S.favs.some((f) => f.addr === a)) return toast('That server is already in your list');
+  S.favs.push({ addr: a, name: '', tab: tab === 'All' ? '' : tab });
+  $('#addAddr').value = '';
+  await saveFavs(); renderTabs(); renderServers(); refresh();
+  toast('Server added');
+});
+$('#startGame').addEventListener('click', async () => {
+  try { await api('launch', {}); toast('Starting CS 1.6'); } catch (e) { toast(e.message, true); }
+});
+
+/* ---------- friends ---------- */
+function renderFriends() {
+  const el = $('#friendList');
+  if (!S.friends.length) { el.innerHTML = '<div class="empty">Add a friend by the name they use in game. Happy Benji looks for them on all your servers.</div>'; $('#friendsCount').hidden = true; return; }
+  el.innerHTML = S.friends.map((f, k) => {
+    const hits = friendHits.filter((h) => h.friend === f.name);
+    const on = hits.length > 0;
+    const h = hits[0];
+    return `<div class="fc${on ? ' on' : ''}">
+      <div class="top"><div class="av">${esc((f.name[0] || '?').toUpperCase())}</div><div><b>${esc(f.name)}</b><div class="st">${on ? 'Playing now' : 'Not on your servers'}</div></div></div>
+      <div class="where">${on ? `${esc(h.server || h.addr)} · ${esc(h.map)}${h.as !== f.name ? ` · as ${esc(h.as)}` : ''}` : ''}</div>
+      <div class="row">${on ? `<button class="btn" data-join="${esc(h.addr)}">Join</button>` : ''}<button class="btn ghost" data-rm="${k}">Remove</button></div>
+    </div>`;
+  }).join('');
+  const n = new Set(friendHits.map((h) => h.friend)).size;
+  $('#friendsCount').hidden = !n; $('#friendsCount').textContent = n;
+  $$('[data-join]', el).forEach((b) => b.addEventListener('click', () => join(b.dataset.join)));
+  $$('[data-rm]', el).forEach((b) => b.addEventListener('click', async () => {
+    S.friends.splice(+b.dataset.rm, 1);
+    S = { ...S, ...(await api('saveFriends', { friends: S.friends })) };
+    renderFriends();
+  }));
+}
+async function scanFriends() {
+  if (!S.friends.length) return renderFriends();
+  try { friendHits = await api('friendsOnline'); } catch (e) {}
+  renderFriends();
+}
+$('#addFriend').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const n = $('#friendName').value.trim();
+  if (!n) return;
+  if (S.friends.some((f) => f.name.toLowerCase() === n.toLowerCase())) return toast('Already a friend');
+  S.friends.push({ name: n, note: '' });
+  S = { ...S, ...(await api('saveFriends', { friends: S.friends })) };
+  $('#friendName').value = '';
+  renderFriends(); scanFriends();
+});
+
+/* ---------- practice ---------- */
+const P = { map: '', gravity: 800, air: 100, noclip: true, noclipKey: 'v', hp: 100, checkpoints: true };
+const mapImg = (m) => /ruin/i.test(m) ? 'img/ruins.jpg' : /brick/i.test(m) ? 'img/brick.jpg' : /floppy|tj_/i.test(m) ? 'img/floppy.jpg' : '';
+function renderMaps() {
+  const q = $('#mapSearch').value.trim().toLowerCase();
+  const maps = S.maps.filter((m) => m.toLowerCase().includes(q));
+  const g = $('#mapGrid');
+  if (!S.maps.length) { g.innerHTML = '<div style="color:var(--dim)">No maps found in your cstrike folder.</div>'; return; }
+  const fav = (m) => (mapImg(m) ? 0 : 1);
+  g.innerHTML = maps.sort((a, b) => fav(a) - fav(b) || a.localeCompare(b)).slice(0, 400).map((m) =>
+    `<button class="mc${m === P.map ? ' on' : ''}" data-map="${esc(m)}" style="${mapImg(m) ? `--img:url(${mapImg(m)})` : ''}"><span>${esc(m)}</span></button>`).join('');
+  $$('.mc', g).forEach((b) => b.addEventListener('click', () => { P.map = b.dataset.map; renderMaps(); hint(); }));
+}
+function renderSeg() {
+  $$('.seg[data-k]').forEach((s) => $$('button', s).forEach((b) => b.classList.toggle('on', String(P[s.dataset.k]) === b.dataset.v)));
+  $('#noclipKey').value = P.noclipKey;
+}
+$$('.seg[data-k]').forEach((s) => s.addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  const v = b.dataset.v; P[s.dataset.k] = v === 'true' ? true : v === 'false' ? false : +v;
+  renderSeg();
+}));
+$('#noclipKey').addEventListener('input', (e) => (P.noclipKey = e.target.value.trim().toLowerCase()));
+$('#mapSearch').addEventListener('input', renderMaps);
+function hint() {
+  $('#practiceHint').textContent = P.map ? `${P.map} · gravity ${P.gravity} · ${P.air} aa${P.noclip ? ` · noclip on ${P.noclipKey.toUpperCase()}` : ''}` : 'Pick a map';
+  $('#startPractice').disabled = !P.map;
+}
+$('#startPractice').addEventListener('click', async () => {
+  try { await api('practice', { opts: P }); toast('Starting your practice server on ' + P.map); }
+  catch (e) { toast(e.message, true); }
+});
+
+/* ---------- switches (settings) ---------- */
+function renderSwitches() {
+  $$('.sw[data-set]').forEach((b) => b.setAttribute('aria-checked', !!S.settings[b.dataset.set]));
+  $$('.seg[data-set-seg]').forEach((s) => $$('button', s).forEach((b) => b.classList.toggle('on', String(S.settings[s.dataset.setSeg]) === b.dataset.v)));
+}
+async function saveSettings(msg) {
+  const st = await api('saveSettings', { settings: S.settings });
+  S.settings = st.settings; renderSwitches();
+  if (msg) toast(msg);
+}
+$$('.sw[data-set]').forEach((b) => b.addEventListener('click', () => {
+  S.settings[b.dataset.set] = !S.settings[b.dataset.set]; renderSwitches(); saveSettings();
+}));
+$$('.seg[data-set-seg]').forEach((s) => s.addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  S.settings[s.dataset.setSeg] = +b.dataset.v; renderSwitches(); saveSettings();
+}));
+$('#saveSmooth').addEventListener('click', () => {
+  const n = (id) => parseInt($(id).value, 10) || 0;
+  Object.assign(S.settings, { width: n('#resW'), height: n('#resH'), refresh: n('#refresh'), extraArgs: $('#extraArgs').value.trim() });
+  saveSettings('Saved. Used the next time you start CS.');
+});
+
+/* ---------- viewmodel ---------- */
+const V = { dist: 0, height: 0, side: 0 };
+function renderVM() {
+  [['dist', '#sDist', '#vDist'], ['height', '#sHeight', '#vHeight'], ['side', '#sSide', '#vSide']].forEach(([k, s, v]) => {
+    const el = $(s); el.value = V[k];
+    el.style.setProperty('--p', ((V[k] - el.min) / (el.max - el.min)) * 100 + '%');
+    $(v).textContent = (V[k] > 0 ? '+' : '') + V[k];
+  });
+  const img = V.dist <= -2 ? 'vm_close' : V.dist >= 3 ? 'vm_far' : 'vm_mid';
+  const im = $('#vmImg');
+  if (!im.src.endsWith(img + '.jpg')) { im.style.opacity = 0; setTimeout(() => { im.src = 'img/' + img + '.jpg'; im.style.opacity = 1; }, 140); }
+  $('#vmCap').textContent = V.dist <= -2 ? 'Closer' : V.dist >= 3 ? 'Further away' : 'Normal';
+}
+[['dist', '#sDist'], ['height', '#sHeight'], ['side', '#sSide']].forEach(([k, s]) => $(s).addEventListener('input', (e) => { V[k] = +e.target.value; renderVM(); }));
+$('#vmApply').addEventListener('click', async () => {
+  try { const r = await api('viewmodel', V); toast(`Done: hands moved in ${r.files} weapon models`); }
+  catch (e) { toast(e.message, true); }
+});
+$('#vmReset').addEventListener('click', async () => {
+  try { const r = await api('viewmodelReset'); V.dist = V.height = V.side = 0; renderVM(); toast(`Original hands back in ${r.files} models`); }
+  catch (e) { toast(e.message, true); }
+});
+
+/* ---------- settings ---------- */
+$$('[data-open]').forEach((b) => b.addEventListener('click', () => api('open', { what: b.dataset.open })));
+
+/* ---------- start ---------- */
+async function boot() {
+  S = await api('state');
+  Object.assign(P, S.practice || {});
+  if (P.map && !S.maps.includes(P.map)) P.map = '';
+  V.dist = S.settings.vmDist; V.height = S.settings.vmHeight; V.side = S.settings.vmSide;
+  $('#resW').value = S.settings.width || ''; $('#resH').value = S.settings.height || '';
+  $('#refresh').value = S.settings.refresh || ''; $('#extraArgs').value = S.settings.extraArgs || '';
+  $('#hlPath').textContent = S.hl; $('#gameFound').textContent = S.gameFound ? 'Yes' : 'No — put happybenji.exe next to hl.exe';
+  $('#version').textContent = S.version;
+  const pn = $('#pluginNote');
+  pn.className = 'note' + (S.pluginReady ? ' ok' : '');
+  pn.textContent = S.pluginReady ? 'Practice plugin installed. Coach and HUD run in Practice.' : 'Coach and HUD run on your Practice server and on servers with the Happy Benji plugin. The practice plugin comes in the next update.';
+  $$('.opt.plug').forEach((o) => (o.style.opacity = S.pluginReady ? 1 : 0.55));
+  renderTabs(); renderServers(); renderFriends(); renderMaps(); renderSeg(); hint(); renderSwitches(); renderVM();
+  if (!S.gameFound) toast('CS 1.6 was not found. Put happybenji.exe in your Half-Life folder, next to hl.exe.', true);
+  refresh(); scanFriends();
+  setInterval(refresh, 15000);
+  setInterval(scanFriends, 45000);
+}
+boot().catch((e) => toast(e.message, true));
+document.addEventListener('contextmenu', (e) => { if (!e.target.closest('input')) e.preventDefault(); });
