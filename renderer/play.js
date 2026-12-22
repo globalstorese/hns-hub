@@ -604,7 +604,7 @@ function mapCard(m, map) {
   const can = m.myTurn && m.state === 'banning' && !ban;
   const n = mapName(map);
   const inner = `
-    <span class="mc-art" style="--h:${mapHue(map)}"><span class="mc-prefix">${esc(n.prefix)}</span></span>
+    <span class="mc-art" style="--h:${mapHue(map)};${typeof mapImg === 'function' && !/game-hns/.test(mapImg(map)) ? `background-image:url(${mapImg(map)})` : ''}"><span class="mc-prefix">${esc(n.prefix)}</span></span>
     <span class="mc-name">${esc(n.nice)}</span>
     <span class="mc-state">${ban ? `Banned by ${TEAM_NAME[ban.team]}` : chosen ? 'Played' : can ? 'Click to ban' : 'In the pool'}</span>
     ${ban ? `<span class="mc-x">${ICON_X}</span>` : ''}`;
@@ -618,14 +618,15 @@ function matchRoom(m, mine) {
   const half = m.players.length / 2;
   const capA = capOf(m, 1);
   const capB = capOf(m, 2);
+  const turnCap = (m.state === 'picking' || m.state === 'banning') && m.turn ? capOf(m, m.turn) : null;
+  const bigTitle = turnCap ? (m.myTurn ? (m.state === 'picking' ? 'Your pick' : 'Your ban') : `${turnCap.name} ${m.state === 'picking' ? 'picks' : 'bans'}`) : (STATE_LABEL[m.state] || m.state);
   const head = `
-    <div class="room-head">
-      <div class="titles"><span class="overline">Mix #${esc(m.id)}${mine ? '' : ' · watching'}</span>
-        ${mine ? `<h1>${esc(STATE_LABEL[m.state] || m.state)}</h1>` : `<h2>${esc(STATE_LABEL[m.state] || m.state)}</h2>`}</div>
-      ${m.map ? `<span class="room-map">Map <b>${esc(m.map)}</b></span>` : ''}
+    <div class="room-head rx-head">
+      <div class="titles"><span class="rx-eyebrow">MIX #${esc(m.id)} · ${esc(String(STATE_LABEL[m.state] || m.state).toUpperCase())}${mine ? '' : ' · WATCHING'}</span>
+        ${mine ? `<h1>${esc(bigTitle)}</h1>` : `<h2 class="rx-h2">${esc(bigTitle)}</h2>`}</div>
+      ${m.deadline && ['draw', 'picking', 'banning', 'side'].includes(m.state) ? `<span class="rx-clock" data-deadline="${esc(m.deadline)}">0:00</span>` : m.map ? `<span class="room-map">Map <b>${esc(m.map)}</b></span>` : ''}
     </div>
     ${stepper(m.state)}`;
-
   let body = '';
   if (m.state === 'draw') {
     const first = m.firstPick === 1 ? capA : capB;
