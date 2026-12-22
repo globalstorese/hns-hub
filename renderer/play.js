@@ -276,6 +276,14 @@ function beep(kind) {
 
 function noticeChanges(d) {
   const m = d.match;
+  // Prize matches (Cash / Scramble) have their own page with their own notifications.
+  if (m && m.prize) {
+    play.seenMatch = m.id;
+    play.stateKey = `${m.id}:${m.state}`;
+    play.turnKey = '';
+    if (m.mine && onPlayPage()) location.hash = '#/prize/' + m.prize.id;
+    return;
+  }
   if (m && m.mine && m.id !== play.seenMatch) {
     play.seenMatch = m.id;
     beep('found');
@@ -365,7 +373,10 @@ function renderPlay() {
   const d = play.data;
   const m = d.match;
   let html;
-  if (m && m.mine) {
+  if (m && m.mine && m.prize) {
+    html = `<section class="card form" style="max-width:560px"><div class="field"><label>${esc(m.prize.title)}</label>
+      <span class="hint">You're in a prize match right now.</span></div><div class="actions"><a class="btn primary" href="#/prize/${m.prize.id}">Open the match</a></div></section>`;
+  } else if (m && m.mine) {
     html = matchRoom(m, true);
   } else {
     html = `

@@ -211,7 +211,7 @@ function checkCreator(force) {
   })();
   return creatorCheck;
 }
-const HNS_PAGES = ['play', 'home', 'mix-live', 'matches', 'match', 'ranked', 'duel'];
+const HNS_PAGES = ['play', 'home', 'mix-live', 'matches', 'match', 'ranked', 'duel', 'cash', 'prize', 'teams'];
 let lastTj = null; // latest Trick Jump overview (sidebar status)
 function savedGame() {
   try { return GAMES[localStorage.getItem('kt_game')] ? localStorage.getItem('kt_game') : null; } catch { return null; }
@@ -267,7 +267,7 @@ async function screenGames() {
 
 const SOON_PAGES = {
   play: ['Play', 'Queue for CS:GO mixes with captains, picks and map bans.'],
-  home: ['Live & server', 'Live mixes, who is on the server and the latest results.'],
+  home: ['Active', 'Live mixes, who is on the server and the latest results.'],
   matches: ['Matches', 'Every CS:GO mix with round-by-round stats.'],
   players: ['Players', 'Profiles, win rates and stats for every CS:GO player.'],
   ranked: ['5v5 Ranked', 'T Elo and CT Elo from CS:GO 5v5 mixes.'],
@@ -605,7 +605,7 @@ async function screenHome() {
   view.innerHTML = `
     <div class="page-head">
       <div class="titles">
-        <h1>Live &amp; server</h1>
+        <h1>Active</h1>
         <div class="sub">${serverAddr ? (name ? esc(name) + ' · ' : '') + esc(serverAddr) : 'No server set yet'}${data.sample ? ' &nbsp;<span class="pill sample">Sample data</span>' : ''}</div>
       </div>
       ${joinable
@@ -2122,6 +2122,7 @@ async function loadPage(quiet) {
   stopPlayView();
   stopInventory();
   stopReplay();
+  if (typeof pzStop === 'function') pzStop();
   const hash = location.hash || (play.account && game === 'cs16' ? '#/play' : '#/home');
   const [, page, arg, arg2] = hash.split('/');
   checkCreator();
@@ -2132,7 +2133,7 @@ async function loadPage(quiet) {
     setGame('cs16');
   }
   document.body.dataset.page = page || 'home';
-  const navKey = page === 'match' ? 'matches' : page === 'player' ? (game === 'tj' ? '' : 'players') : page === 'login' ? 'admin' : (page === 'trick' || page === 'replay') ? 'tj' : page;
+  const navKey = page === 'prize' ? 'cash' : page === 'match' ? 'matches' : page === 'player' ? (game === 'tj' ? '' : 'players') : page === 'login' ? 'admin' : (page === 'trick' || page === 'replay') ? 'tj' : page;
   document.querySelectorAll('[data-nav]').forEach((a) => {
     a.classList.toggle('active', a.dataset.nav === navKey);
     if (a.dataset.nav === navKey) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
@@ -2145,6 +2146,9 @@ async function loadPage(quiet) {
     else if (GAMES[game].soon && page !== 'settings') screenComingSoon(soonKey);
     else switch (page) {
       case 'play': screenPlay(); break;
+      case 'cash': await screenCash(arg); break;
+      case 'prize': await screenPrize(decodeURIComponent(arg || '')); break;
+      case 'teams': await screenTeams(); break;
       case 'matches': await screenMatches(); break;
       case 'match': await screenMatch(decodeURIComponent(arg || '')); break;
       case 'players': await screenPlayers(); break;

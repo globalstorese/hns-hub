@@ -619,3 +619,116 @@ CREATE TABLE IF NOT EXISTS kt_rewards (
   created  INT UNSIGNED NOT NULL DEFAULT 0,
   PRIMARY KEY (steamid, reward)
 ) DEFAULT CHARSET=utf8mb4;
+
+-- Teams (for cash matches). A player is in one team at a time.
+CREATE TABLE IF NOT EXISTS kt_teams (
+  id        INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  name      VARCHAR(32)  NOT NULL,
+  tag       VARCHAR(6)   NOT NULL DEFAULT '',
+  owner     VARCHAR(32)  NOT NULL,
+  created   INT UNSIGNED NOT NULL DEFAULT 0,
+  wins      INT UNSIGNED NOT NULL DEFAULT 0,
+  losses    INT UNSIGNED NOT NULL DEFAULT 0,
+  earned    INT UNSIGNED NOT NULL DEFAULT 0,
+  UNIQUE KEY uq_name (name)
+) DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS kt_team_members (
+  steamid   VARCHAR(32)  NOT NULL PRIMARY KEY,
+  team_id   INT UNSIGNED NOT NULL,
+  joined    INT UNSIGNED NOT NULL DEFAULT 0,
+  KEY idx_team (team_id)
+) DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS kt_team_invites (
+  team_id   INT UNSIGNED NOT NULL,
+  steamid   VARCHAR(32)  NOT NULL,
+  by_steam  VARCHAR(32)  NOT NULL DEFAULT '',
+  created   INT UNSIGNED NOT NULL DEFAULT 0,
+  PRIMARY KEY (team_id, steamid),
+  KEY idx_steam (steamid)
+) DEFAULT CHARSET=utf8mb4;
+
+-- Prize matches made by an admin: 'cash' (two teams sign up) or 'scramble' (10 players
+-- sign up and are split fairly). They are played on the mix server through kt_qmatch.
+CREATE TABLE IF NOT EXISTS kt_prize (
+  id          INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  kind        VARCHAR(10)  NOT NULL DEFAULT 'cash',
+  title       VARCHAR(64)  NOT NULL DEFAULT '',
+  prize_cents INT UNSIGNED NOT NULL DEFAULT 0,
+  currency    VARCHAR(3)   NOT NULL DEFAULT 'USD',
+  state       VARCHAR(12)  NOT NULL DEFAULT 'open',
+  created     INT UNSIGNED NOT NULL DEFAULT 0,
+  updated     INT UNSIGNED NOT NULL DEFAULT 0,
+  deadline    INT UNSIGNED NOT NULL DEFAULT 0,
+  created_by  VARCHAR(32)  NOT NULL DEFAULT '',
+  team_a      INT UNSIGNED NOT NULL DEFAULT 0,
+  team_b      INT UNSIGNED NOT NULL DEFAULT 0,
+  qmatch_id   INT UNSIGNED NOT NULL DEFAULT 0,
+  map         VARCHAR(64)  NOT NULL DEFAULT '',
+  maps        VARCHAR(400) NOT NULL DEFAULT '',
+  t_team      TINYINT      NOT NULL DEFAULT 0,
+  winner      TINYINT      NOT NULL DEFAULT 0,
+  lobby_at    INT UNSIGNED NOT NULL DEFAULT 0,
+  note        VARCHAR(160) NOT NULL DEFAULT '',
+  KEY idx_state (state),
+  KEY idx_qmatch (qmatch_id)
+) DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS kt_prize_players (
+  prize_id  INT UNSIGNED NOT NULL,
+  steamid   VARCHAR(32)  NOT NULL,
+  name      VARCHAR(64)  NOT NULL DEFAULT '',
+  team      TINYINT      NOT NULL DEFAULT 0,
+  team_id   INT UNSIGNED NOT NULL DEFAULT 0,
+  slot      TINYINT      NOT NULL DEFAULT 0,
+  joined    INT UNSIGNED NOT NULL DEFAULT 0,
+  here      TINYINT      NOT NULL DEFAULT 0,
+  lj        FLOAT        NOT NULL DEFAULT 0,
+  left_game TINYINT      NOT NULL DEFAULT 0,
+  PRIMARY KEY (prize_id, steamid),
+  KEY idx_steam (steamid)
+) DEFAULT CHARSET=utf8mb4;
+
+-- Winners ask for their share: one row per winning player, with their PayPal.
+CREATE TABLE IF NOT EXISTS kt_prize_claims (
+  prize_id     INT UNSIGNED NOT NULL,
+  steamid      VARCHAR(32)  NOT NULL,
+  name         VARCHAR(64)  NOT NULL DEFAULT '',
+  amount_cents INT UNSIGNED NOT NULL DEFAULT 0,
+  paypal       VARCHAR(120) NOT NULL DEFAULT '',
+  sent_at      INT UNSIGNED NOT NULL DEFAULT 0,
+  paid_at      INT UNSIGNED NOT NULL DEFAULT 0,
+  PRIMARY KEY (prize_id, steamid)
+) DEFAULT CHARSET=utf8mb4;
+
+-- Leaving a prize match (or not showing up): no prize matches for 24 h, doubling each time.
+CREATE TABLE IF NOT EXISTS kt_prize_strikes (
+  steamid   VARCHAR(32)  NOT NULL PRIMARY KEY,
+  strikes   INT UNSIGNED NOT NULL DEFAULT 0,
+  last_at   INT UNSIGNED NOT NULL DEFAULT 0,
+  until_at  INT UNSIGNED NOT NULL DEFAULT 0,
+  reason    VARCHAR(128) NOT NULL DEFAULT ''
+) DEFAULT CHARSET=utf8mb4;
+
+-- Long jumps on the mix server: every player's best, and the jumps that counted.
+CREATE TABLE IF NOT EXISTS kt_lj (
+  steamid   VARCHAR(32)  NOT NULL PRIMARY KEY,
+  name      VARCHAR(64)  NOT NULL DEFAULT '',
+  best      FLOAT        NOT NULL DEFAULT 0,
+  best_pre  FLOAT        NOT NULL DEFAULT 0,
+  best_at   INT UNSIGNED NOT NULL DEFAULT 0,
+  jumps     INT UNSIGNED NOT NULL DEFAULT 0
+) DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS kt_lj_jumps (
+  id        INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  steamid   VARCHAR(32)  NOT NULL,
+  name      VARCHAR(64)  NOT NULL DEFAULT '',
+  dist      FLOAT        NOT NULL DEFAULT 0,
+  pre       FLOAT        NOT NULL DEFAULT 0,
+  prize_id  INT UNSIGNED NOT NULL DEFAULT 0,
+  at        INT UNSIGNED NOT NULL DEFAULT 0,
+  KEY idx_steam (steamid),
+  KEY idx_prize (prize_id)
+) DEFAULT CHARSET=utf8mb4;

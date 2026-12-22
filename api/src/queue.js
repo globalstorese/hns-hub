@@ -14,6 +14,7 @@
 import { HttpError, now, getSetting } from './db.js';
 import { avatarsFor } from './avatars.js';
 import { normalSteam } from './player.js';
+import { tick as prizeTick, wantsServer } from './prize.js';
 
 const DRAW_S = 9;
 const PICK_S = 30;
@@ -53,6 +54,8 @@ const parse = (text, fallback) => {
   }
 };
 
+export const withQueueLock = (db, fn) => withLock(db, fn);
+
 async function withLock(db, fn) {
   const [[r]] = await db.query("SELECT GET_LOCK('kt_queue', 8) AS got");
   if (!r || Number(r.got) !== 1) throw new HttpError(503, 'The queue is busy, try again in a moment.');
@@ -72,6 +75,8 @@ export async function mapPool(db) {
   const [rows] = await db.query("SELECT name FROM kt_maps WHERE category = 'skill' ORDER BY name");
   return rows.map((r) => r.name).filter((n) => !/1v1/i.test(n));
 }
+
+export const activeQMatch = (db) => activeMatch(db);
 
 async function activeMatch(db) {
   const [[m]] = await db.query(
@@ -161,7 +166,7 @@ function avgElo(r) {
   return Math.round((t + c) / 2);
 }
 
-async function elosFor(db, ids) {
+export async function elosFor(db, ids) {
   const out = new Map(ids.map((id) => [id, BASE_ELO]));
   if (!ids.length) return out;
   const [rows] = await db.query(
@@ -238,7 +243,9 @@ async function tick(db, env) {
     }
     if (!ACTIVE.includes(m.state)) m = null;
   }
-  if (!m) {
+  // Prize matches (Cash / Scramble) share the server: they go first when one is ready.
+  await prizeTick(db);
+  if (!m && !(await activeMatch(db)) && !(await wantsServer(db))) {
     await formMatch(db, env);
   }
 }
@@ -247,7 +254,7 @@ async function tick(db, env) {
 // What the client sees
 // ---------------------------------------------------------------------------
 
-const MIX_SERVER = '134.255.252.60:27017';
+export const MIX_SERVER = '134.255.252.60:27017';
 
 async function matchView(db, m, me) {
   const players = await roster(db, m.id);
@@ -272,8 +279,10 @@ async function matchView(db, m, me) {
   const [specs] = await db.query(
     `SELECT s.steamid, COALESCE(NULLIF(a.name, ''), s.name) AS name FROM kt_qmatch_spec s
        LEFT JOIN kt_accounts a ON a.steamid = s.steamid WHERE s.match_id = ? ORDER BY s.created`, [m.id]);
+  const [[prize]] = await db.query('SELECT id, kind, title FROM kt_prize WHERE qmatch_id = ? LIMIT 1', [m.id]);
   return {
     id: m.id,
+    prize: prize ? { id: prize.id, kind: prize.kind, title: prize.title } : null,
     state: m.state,
     created: m.created,
     deadline: m.deadline,

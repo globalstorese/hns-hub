@@ -176,7 +176,7 @@ function clearPlayer() {
   savePlayer();
 }
 
-const PLAYER_PATH = /^\/(me|queue|queue\/join|queue\/leave|qmatch\/\d{1,10}\/(pick|ban|spectate|chat)|friends|friends\/(request|accept|remove)|friends\/search\?q=[A-Za-z0-9%._~*'()!-]{0,160}|friends\/chat\/STEAM_[0-5]%3A[01]%3A\d{1,10}(\?after=\d{1,10})?|inv|inv\/equip|trades|trades\/\d{1,10}|trades\/\d{1,10}\/(items|ready|accept|cancel))$/;
+const PLAYER_PATH = /^\/(me|queue|queue\/join|queue\/leave|qmatch\/\d{1,10}\/(pick|ban|spectate|chat)|friends|friends\/(request|accept|remove)|friends\/search\?q=[A-Za-z0-9%._~*'()!-]{0,160}|friends\/chat\/STEAM_[0-5]%3A[01]%3A\d{1,10}(\?after=\d{1,10})?|inv|inv\/equip|trades|trades\/\d{1,10}|trades\/\d{1,10}\/(items|ready|accept|cancel)|teams|teams\/(invite|uninvite|leave|kick)|teams\/invites\/\d{1,10}\/(accept|decline)|prize|prize\/(mine|requests)|prize\/\d{1,10}|prize\/\d{1,10}\/(join|leave|team|withdraw|cancel|claim|paid)|tjcreate|tjcreate\/triggers|tjcreate\/tricks|tjcreate\/tricks\/\d{1,10}|tjcreate\/requests|tjcreate\/requests\/\d{1,10}\/(accept|deny))$/;
 
 async function playerCall(method, apiPath, body) {
   if (!playerToken) {

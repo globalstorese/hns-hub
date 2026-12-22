@@ -26,7 +26,7 @@
 #include "kaytos_schema.inc"
 
 #define PLUGIN  "KAYTOS Core"
-#define VERSION "1.5"
+#define VERSION "1.6"
 #define AUTHOR  "KAYTOS"
 
 #define TASK_CHECK    71000
@@ -45,6 +45,8 @@
 #define TASK_QLEAVE   71600   // leave timers (data carries the SteamID)
 #define TASK_QBONUS   71700
 #define TASK_QLIFE    71800   // + player id
+#define TASK_LJROUND  71900
+#define TASK_LJHUD    71901
 
 // Leaving a queue mix: 2 minutes to come back, then a ban that doubles each time
 // (30 min, 1 h, 2 h ... up to 7 days) and starts over after 7 days without leaving.
@@ -52,6 +54,15 @@
 #define LEAVE_BASE_MIN   30
 #define LEAVE_MAX_MIN    10080
 #define LEAVE_RESET_DAYS 7
+
+// Prize matches (Cash / Scramble from the KAYTOS site): every player types /ready, a long
+// jump round decides who starts as T, and the mix is played to 15 minutes. Leaving for more
+// than 5 minutes bans from prize matches (not from the server): 24 h, then doubling.
+#define PRIZE_WINTIME    15.0
+#define PRIZE_GRACE      300.0
+#define LJ_ROUND_TIME    30
+#define LJ_MIN           200.0   // shorter jumps are just hops and do not count
+#define LJ_MAX           280.0   // longer is not a clean long jump (boost, bug)
 
 #define LIVE_EVERY     10.0
 #define LIVEMIX_EVERY  2.0   // live mix view (players, round clock) while a mix runs
@@ -138,6 +149,28 @@ new bool:g_bQReady[2];
 new bool:g_bQStarted;
 new bool:g_bQPolling;
 
+// Prize match (g_iQPrize > 0): the queue mix above is a Cash / Scramble match.
+new g_iQPrize;
+new g_szQPrizeKind[12];
+new g_szQTeamName[3][32];
+new g_szQPrizeText[24];
+new Trie:g_tQReadyP;            // SteamID -> ready (every player readies up)
+new bool:g_bLJRound;
+new g_iLJLeft;
+new Trie:g_tLJRound;            // SteamID -> Float best counted jump this round (one attempt)
+
+// Long jump measuring (warm-up and the LJ round, never during a running mix).
+new bool:g_bLJAir[MAX_PLAYERS + 1];
+new bool:g_bLJOk[MAX_PLAYERS + 1];
+new Float:g_fLJFrom[MAX_PLAYERS + 1][3];   // take-off: feet position
+new Float:g_fLJPre[MAX_PLAYERS + 1];
+new Float:g_fLJAirAt[MAX_PLAYERS + 1];
+new Float:g_fLJGroundAt[MAX_PLAYERS + 1];
+new Float:g_fLJLast[MAX_PLAYERS + 1][3];   // last frame: feet position
+new Float:g_fLJLastVel[MAX_PLAYERS + 1][3];
+new bool:g_bLJLastGround[MAX_PLAYERS + 1];
+new bool:g_bLJMsg[MAX_PLAYERS + 1];
+
 public plugin_init() {
 	register_plugin(PLUGIN, VERSION, AUTHOR);
 
@@ -162,6 +195,9 @@ public plugin_init() {
 	register_clcmd("say /unready", "cmdQUnready");
 	register_clcmd("say .unready", "cmdQUnready");
 	register_clcmd("say /qmix", "cmdQInfo");
+	register_clcmd("say /lj", "cmdLJToggle");
+	register_clcmd("say /ljtop", "cmdLJTop");
+	register_clcmd("say /mylj", "cmdLJMine");
 	register_clcmd("jointeam", "cmdQTeamBlock");
 	register_clcmd("chooseteam", "cmdQTeamBlock");
 
@@ -179,6 +215,10 @@ public plugin_init() {
 	g_tQTeam = TrieCreate();
 	g_tQSpec = TrieCreate();
 	g_aQLeave = ArrayCreate(STEAM_LEN + 32);
+	g_tQReadyP = TrieCreate();
+	g_tLJRound = TrieCreate();
+	RegisterHookChain(RG_CBasePlayer_PostThink, "OnLJThink", true);
+	RegisterHookChain(RG_CBasePlayer_TakeDamage, "OnLJDamage", false);
 	RegisterHookChain(RG_CBasePlayer_Killed, "OnQKilled", true);
 
 	RegisterHookChain(RG_CBasePlayer_Killed, "OnPlayerKilledLive", true);
@@ -511,6 +551,8 @@ public taskApplyAllFlags() {
 /* ------------------------------------------------------------------ */
 
 public client_putinserver(id) {
+	g_bLJMsg[id] = true;
+	g_bLJAir[id] = false;
 	g_fDeathAt[id] = 0.0;
 	g_iRoundKills[id] = 0;
 	if (g_iQId && !is_user_bot(id) && !is_user_hltv(id)) {
@@ -598,7 +640,12 @@ public hns_match_finished(iWinTeam) {
 	new Float:a = hns_get_score_a(), Float:b = hns_get_score_b();
 	live_mix_end(a > b ? "Team A won" : b > a ? "Team B won" : "Draw");
 	g_iMixRound = 0;
-	if (g_iQId && g_bQStarted) {
+	if (g_iQId && g_bQStarted && g_iQPrize) {
+		// Team A in HnsMatchSystem is the team that started as T.
+		new iWin = a > b ? g_iQTTeam : b > a ? 3 - g_iQTTeam : 0;
+		q_prize_finish(iWin);
+		q_clear("The prize match is over - thanks for playing! The server is open again.");
+	} else if (g_iQId && g_bQStarted) {
 		q_set_state("done", a > b ? "Team A won" : b > a ? "Team B won" : "Draw");
 		q_clear("The queue mix is over - thanks for playing! The server is open again.");
 	}
@@ -713,7 +760,7 @@ public taskQPoll() {
 	}
 	g_bQPolling = true;
 	SQL_ThreadQuery(g_hTuple, "qhQMatch",
-		"SELECT id, state, map, t_team, cap_a, cap_b FROM kt_qmatch WHERE state IN ('server', 'playing') ORDER BY id DESC LIMIT 1");
+		"SELECT id, state, map, t_team, cap_a, cap_b, note FROM kt_qmatch WHERE state IN ('server', 'playing') ORDER BY id DESC LIMIT 1");
 }
 
 public qhQMatch(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime) {
@@ -747,6 +794,10 @@ public qhQMatch(failstate, Handle:query, error[], errnum, data[], size, Float:qu
 	g_iQTTeam = SQL_ReadResult(query, 3);
 	SQL_ReadResult(query, 4, g_szQCap[0], charsmax(g_szQCap[]));
 	SQL_ReadResult(query, 5, g_szQCap[1], charsmax(g_szQCap[]));
+	// The site marks prize matches in the note: "Cash match #12" / "Scramble money match #12".
+	new szNote[130];
+	SQL_ReadResult(query, 6, szNote, charsmax(szNote));
+	q_prize_from_note(szNote);
 
 	new szQ[160], d[1];
 	d[0] = iId;
@@ -789,7 +840,12 @@ public qhQRoster(failstate, Handle:query, error[], errnum, data[], size, Float:q
 	}
 	log_amx("Queue mix #%d loaded on %s.", g_iQId, szMap);
 	q_enforce_all();
-	chat_all("Queue mix ^3#%d^1 on ^3%s^1. Captains: type ^3/ready^1 when everyone is here.", g_iQId, szMap);
+	if (g_iQPrize) {
+		q_prize_load_info();
+		chat_all("^4Prize match^1 on ^3%s^1. Everyone types ^3/ready^1 - then a ^4long jump round^1 decides who starts as T.", szMap);
+	} else {
+		chat_all("Queue mix ^3#%d^1 on ^3%s^1. Captains: type ^3/ready^1 when everyone is here.", g_iQId, szMap);
+	}
 }
 
 // Kick players who were not picked (admins may stay to watch) and put the picked ones on their side.
@@ -854,7 +910,12 @@ public taskQPlace(taskid) {
 		return;
 	}
 	q_place(id);
-	if (!g_bQStarted && q_side(id) != TEAM_UNASSIGNED) {
+	if (g_iQPrize && q_side(id) != TEAM_UNASSIGNED) {
+		q_prize_here(id);
+	}
+	if (g_iQPrize && !g_bQStarted && q_side(id) != TEAM_UNASSIGNED) {
+		client_print_color(id, print_team_default, "^4[KAYTOS]^1 Prize match: type ^3/ready^1. When all 10 are ready, everyone does ^4one long jump^1 - best LJ team starts as T.");
+	} else if (!g_bQStarted && q_side(id) != TEAM_UNASSIGNED) {
 		client_print_color(id, print_team_default, "^4[KAYTOS]^1 Queue mix ^3#%d^1: you play on the %s side first. Captains start with ^3/ready^1.",
 			g_iQId, q_side(id) == TEAM_TERRORIST ? "T" : "CT");
 	}
@@ -905,6 +966,10 @@ public cmdQReady(id) {
 		client_print_color(id, print_team_default, "^4[KAYTOS]^1 The mix is already running.");
 		return PLUGIN_CONTINUE;
 	}
+	if (g_iQPrize) {
+		q_prize_ready(id, true);
+		return PLUGIN_CONTINUE;
+	}
 	new c = q_captain(id);
 	if (c < 0) {
 		client_print_color(id, print_team_default, "^4[KAYTOS]^1 Only the two captains can type /ready.");
@@ -931,6 +996,10 @@ public cmdQReady(id) {
 
 public cmdQUnready(id) {
 	if (!g_iQId || g_bQStarted) {
+		return PLUGIN_CONTINUE;
+	}
+	if (g_iQPrize) {
+		q_prize_ready(id, false);
 		return PLUGIN_CONTINUE;
 	}
 	new c = q_captain(id);
@@ -965,6 +1034,9 @@ public taskQStart() {
 	}
 	new starter;
 	for (new c = 0; c < 2 && !starter; c++) starter = find_by_steam(g_szQCap[c]);
+	for (new id = 1; id <= MaxClients && !starter && g_iQPrize; id++) {
+		if (is_user_connected(id) && q_side(id) != TEAM_UNASSIGNED) starter = id;
+	}
 	if (!starter) {
 		chat_all("No captain is on the server - the mix cannot start.");
 		g_bQReady[0] = g_bQReady[1] = false;
@@ -974,7 +1046,7 @@ public taskQStart() {
 	new iOld = get_user_flags(starter);
 	set_user_flags(starter, iOld | hns_get_flag_watcher());
 	// Queue mixes are always a timer mix: the team that survives QMIX_WINTIME minutes as T in total wins.
-	set_cvar_float("hns_wintime", QMIX_WINTIME);
+	set_cvar_float("hns_wintime", g_iQPrize ? PRIZE_WINTIME : QMIX_WINTIME);
 	if (hns_get_rules() != RULES_TIMER && callfunc_begin("cmdWintimeMode", "HnsMatchSystem.amxx") == 1) {
 		callfunc_push_int(starter);
 		callfunc_end();
@@ -1005,8 +1077,8 @@ q_set_state(const szState[], const szNote[]) {
 	new szE[2][140], szQ[400];
 	sql_escape(szState, szE[0], charsmax(szE[]));
 	sql_escape(szNote, szE[1], charsmax(szE[]));
-	formatex(szQ, charsmax(szQ), "UPDATE kt_qmatch SET state = '%s', note = '%s', updated = %d WHERE id = %d AND state IN ('server', 'playing')",
-		szE[0], szE[1], get_systime(), g_iQId);
+	formatex(szQ, charsmax(szQ), "UPDATE kt_qmatch SET state = '%s', note = IF('%s' = '', note, '%s'), updated = %d WHERE id = %d AND state IN ('server', 'playing')",
+		szE[0], szE[1], szE[1], get_systime(), g_iQId);
 	SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
 }
 
@@ -1085,6 +1157,9 @@ q_clear(const szMsg[]) {
 	g_bQAutoUnpause = false;
 	remove_task(TASK_QSTART);
 	remove_task(TASK_QBONUS);
+	g_iQPrize = 0;
+	TrieClear(g_tQReadyP);
+	lj_round_stop();
 	chat_all("%s", szMsg);
 }
 
@@ -1139,8 +1214,12 @@ public hns_player_leave_inmatch(id) {
 	}
 	formatex(szE, charsmax(szE), "%s|%s", szSteam, szName);
 	ArrayPushString(g_aQLeave, szE);
-	set_task(LEAVE_GRACE, "taskQLeaveExpire", TASK_QLEAVE, szSteam, sizeof(szSteam));
-	chat_all("^3%s^1 left the mix. They have ^42 minutes^1 to come back, or they get banned.", szName);
+	set_task(g_iQPrize ? PRIZE_GRACE : LEAVE_GRACE, "taskQLeaveExpire", TASK_QLEAVE, szSteam, sizeof(szSteam));
+	if (g_iQPrize) {
+		chat_all("^3%s^1 left the prize match. They have ^45 minutes^1 to come back, or they are banned from prize matches.", szName);
+	} else {
+		chat_all("^3%s^1 left the mix. They have ^42 minutes^1 to come back, or they get banned.", szName);
+	}
 }
 
 // Back in time: HnsMatchSystem puts them on their team again.
@@ -1199,7 +1278,11 @@ public taskQLeaveExpire(const szSteam[], taskid) {
 			}
 		}
 	}
-	q_leave_ban(szSteam, szName);
+	if (g_iQPrize) {
+		q_prize_strike(szSteam, szName);
+	} else {
+		q_leave_ban(szSteam, szName);
+	}
 }
 
 q_leave_ban(const szSteam[], const szName[]) {
@@ -2156,4 +2239,462 @@ sql_escape(const szIn[], szOut[], iLen) {
 		}
 	}
 	szOut[o] = EOS;
+}
+
+/* ------------------------------------------------------------------ */
+/* Prize matches (Cash / Scramble from the KAYTOS site)                */
+/* ------------------------------------------------------------------ */
+
+q_prize_from_note(const szNote[]) {
+	g_iQPrize = 0;
+	g_szQPrizeKind[0] = EOS;
+	TrieClear(g_tQReadyP);
+	copy(g_szQTeamName[1], charsmax(g_szQTeamName[]), "Team A");
+	copy(g_szQTeamName[2], charsmax(g_szQTeamName[]), "Team B");
+	copy(g_szQPrizeText, charsmax(g_szQPrizeText), "the prize");
+	new iAt = -1;
+	if (equal(szNote, "Cash match #", 12)) {
+		iAt = 12;
+		copy(g_szQPrizeKind, charsmax(g_szQPrizeKind), "cash");
+	} else if (equal(szNote, "Scramble money match #", 22)) {
+		iAt = 22;
+		copy(g_szQPrizeKind, charsmax(g_szQPrizeKind), "scramble");
+	}
+	if (iAt > 0) {
+		g_iQPrize = str_to_num(szNote[iAt]);
+	}
+}
+
+q_prize_load_info() {
+	if (!g_bDb || !g_iQPrize) return;
+	new szQ[400], d[1];
+	d[0] = g_iQPrize;
+	formatex(szQ, charsmax(szQ),
+		"SELECT IFNULL(ta.name, ''), IFNULL(tb.name, ''), p.prize_cents, p.currency FROM kt_prize p LEFT JOIN kt_teams ta ON ta.id = p.team_a LEFT JOIN kt_teams tb ON tb.id = p.team_b WHERE p.id = %d",
+		g_iQPrize);
+	SQL_ThreadQuery(g_hTuple, "qhPrizeInfo", szQ, d, sizeof(d));
+}
+
+public qhPrizeInfo(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime) {
+	if (failstate != TQUERY_SUCCESS || data[0] != g_iQPrize || !SQL_NumResults(query)) {
+		return;
+	}
+	new szA[32], szB[32], szCur[8];
+	SQL_ReadResult(query, 0, szA, charsmax(szA));
+	SQL_ReadResult(query, 1, szB, charsmax(szB));
+	new iCents = SQL_ReadResult(query, 2);
+	SQL_ReadResult(query, 3, szCur, charsmax(szCur));
+	if (szA[0]) copy(g_szQTeamName[1], charsmax(g_szQTeamName[]), szA);
+	if (szB[0]) copy(g_szQTeamName[2], charsmax(g_szQTeamName[]), szB);
+	if (equal(szCur, "SEK")) {
+		formatex(g_szQPrizeText, charsmax(g_szQPrizeText), "%d kr", iCents / 100);
+	} else {
+		formatex(g_szQPrizeText, charsmax(g_szQPrizeText), "%s%d", equal(szCur, "EUR") ? "EUR " : equal(szCur, "GBP") ? "GBP " : "$", iCents / 100);
+	}
+	chat_all("^4%s^1 vs ^4%s^1 - playing for ^3%s^1.", g_szQTeamName[1], g_szQTeamName[2], g_szQPrizeText);
+}
+
+q_prize_here(id) {
+	if (!g_bDb || !g_iQPrize) return;
+	new szSteam[STEAM_LEN], szE[80], szQ[200];
+	get_user_authid(id, szSteam, charsmax(szSteam));
+	sql_escape(szSteam, szE, charsmax(szE));
+	formatex(szQ, charsmax(szQ), "UPDATE kt_prize_players SET here = 1 WHERE prize_id = %d AND steamid = '%s'", g_iQPrize, szE);
+	SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+}
+
+// Players of the match: how many there are, how many are on the server, how many are ready.
+q_prize_counts(&iTotal, &iHere, &iReady) {
+	iTotal = iHere = iReady = 0;
+	new szSteam[STEAM_LEN], TrieIter:it = TrieIterCreate(g_tQTeam);
+	while (!TrieIterEnded(it)) {
+		TrieIterGetKey(it, szSteam, charsmax(szSteam));
+		iTotal++;
+		if (find_by_steam(szSteam)) {
+			iHere++;
+			if (TrieKeyExists(g_tQReadyP, szSteam)) iReady++;
+		}
+		TrieIterNext(it);
+	}
+	TrieIterDestroy(it);
+}
+
+q_prize_save_ready() {
+	if (!g_bDb || !g_iQId) return;
+	new iR[3], szSteam[STEAM_LEN], iTeam, TrieIter:it = TrieIterCreate(g_tQReadyP);
+	while (!TrieIterEnded(it)) {
+		TrieIterGetKey(it, szSteam, charsmax(szSteam));
+		if (TrieGetCell(g_tQTeam, szSteam, iTeam) && iTeam >= 1 && iTeam <= 2 && find_by_steam(szSteam)) iR[iTeam]++;
+		TrieIterNext(it);
+	}
+	TrieIterDestroy(it);
+	new szQ[160];
+	formatex(szQ, charsmax(szQ), "UPDATE kt_qmatch SET ready_a = %d, ready_b = %d, updated = %d WHERE id = %d", iR[1], iR[2], get_systime(), g_iQId);
+	SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+}
+
+q_prize_ready(id, bool:bOn) {
+	if (q_side(id) == TEAM_UNASSIGNED) {
+		client_print_color(id, print_team_default, "^4[KAYTOS]^1 Only the players of this prize match can ready up.");
+		return;
+	}
+	if (g_bLJRound) {
+		client_print_color(id, print_team_default, "^4[KAYTOS]^1 The long jump round is on - jump!");
+		return;
+	}
+	new szSteam[STEAM_LEN];
+	get_user_authid(id, szSteam, charsmax(szSteam));
+	if (bOn == TrieKeyExists(g_tQReadyP, szSteam)) {
+		return;
+	}
+	if (bOn) {
+		TrieSetCell(g_tQReadyP, szSteam, 1);
+	} else {
+		TrieDeleteKey(g_tQReadyP, szSteam);
+		remove_task(TASK_QSTART);
+	}
+	q_prize_save_ready();
+	new iTotal, iHere, iReady;
+	q_prize_counts(iTotal, iHere, iReady);
+	if (bOn && iReady == iTotal && iTotal > 0) {
+		chat_all("All ^3%d^1 players are ready! The ^4long jump round^1 starts in 3 seconds.", iTotal);
+		remove_task(TASK_QSTART);
+		set_task(3.0, "taskLJRoundStart", TASK_QSTART);
+	} else if (bOn) {
+		chat_all("^3%n^1 is ready (^3%d/%d^1)%s", id, iReady, iTotal, iHere < iTotal ? " - waiting for everyone to join." : ".");
+	} else {
+		chat_all("^3%n^1 is no longer ready (^3%d/%d^1).", id, iReady, iTotal);
+	}
+}
+
+/* ---- the long jump round: one try each, the team with the best LJ starts as T ---- */
+
+public taskLJRoundStart() {
+	if (!g_iQId || !g_iQPrize || g_bQStarted || g_bLJRound) {
+		return;
+	}
+	new iTotal, iHere, iReady;
+	q_prize_counts(iTotal, iHere, iReady);
+	if (iReady < iTotal) {
+		chat_all("Not everyone is ready any more (^3%d/%d^1) - type ^3/ready^1 again.", iReady, iTotal);
+		return;
+	}
+	g_bLJRound = true;
+	g_iLJLeft = LJ_ROUND_TIME;
+	TrieClear(g_tLJRound);
+	for (new id = 1; id <= MaxClients; id++) {
+		g_bLJAir[id] = false;
+		if (is_user_connected(id) && q_side(id) != TEAM_UNASSIGNED) q_place(id);
+	}
+	chat_all("^4LONG JUMP ROUND^1 - ^3%d seconds^1. Your first clean long jump over ^3%.0f^1 counts, one try each!", LJ_ROUND_TIME, LJ_MIN);
+	chat_all("The team with the ^4longest LJ^1 starts as ^3T^1. No damage during the round.");
+	set_task(1.0, "taskLJTick", TASK_LJROUND, _, _, "b");
+	lj_hud();
+}
+
+lj_team_best(iTeam) {
+	new Float:fBest = 0.0, Float:f, szSteam[STEAM_LEN], iT, TrieIter:it = TrieIterCreate(g_tLJRound);
+	while (!TrieIterEnded(it)) {
+		TrieIterGetKey(it, szSteam, charsmax(szSteam));
+		TrieIterGetCell(it, f);
+		if (TrieGetCell(g_tQTeam, szSteam, iT) && iT == iTeam && f > fBest) fBest = f;
+		TrieIterNext(it);
+	}
+	TrieIterDestroy(it);
+	return _:fBest;
+}
+
+lj_hud() {
+	new Float:a = Float:lj_team_best(1), Float:b = Float:lj_team_best(2);
+	set_hudmessage(80, 200, 255, -1.0, 0.16, 0, 0.0, 1.1, 0.0, 0.0, 3);
+	show_hudmessage(0, "LONG JUMP ROUND  -  %d s^n%s  %.2f   |   %.2f  %s^nOne try each: first clean LJ over %.0f counts",
+		g_iLJLeft, g_szQTeamName[1], a, b, g_szQTeamName[2], LJ_MIN);
+}
+
+public taskLJTick() {
+	if (!g_bLJRound) {
+		remove_task(TASK_LJROUND);
+		return;
+	}
+	g_iLJLeft--;
+	// Everyone on the server has jumped: no need to wait.
+	new iTotal, iHere, iReady, iDone;
+	q_prize_counts(iTotal, iHere, iReady);
+	new szSteam[STEAM_LEN], TrieIter:it = TrieIterCreate(g_tQTeam);
+	while (!TrieIterEnded(it)) {
+		TrieIterGetKey(it, szSteam, charsmax(szSteam));
+		if (find_by_steam(szSteam) && TrieKeyExists(g_tLJRound, szSteam)) iDone++;
+		TrieIterNext(it);
+	}
+	TrieIterDestroy(it);
+	lj_hud();
+	if (g_iLJLeft <= 0 || (iHere > 0 && iDone >= iHere)) {
+		lj_round_end();
+	}
+}
+
+lj_round_stop() {
+	g_bLJRound = false;
+	remove_task(TASK_LJROUND);
+}
+
+lj_round_end() {
+	lj_round_stop();
+	new Float:a = Float:lj_team_best(1), Float:b = Float:lj_team_best(2);
+	new iWin;
+	if (a > b) iWin = 1;
+	else if (b > a) iWin = 2;
+	else iWin = 1 + random(2);
+	if (a == 0.0 && b == 0.0) {
+		chat_all("Nobody landed a clean long jump - a coin flip decides: ^3%s^1 starts as T.", g_szQTeamName[iWin]);
+	} else if (a == b) {
+		chat_all("A tie at ^4%.2f^1 - a coin flip decides: ^3%s^1 starts as T.", a, g_szQTeamName[iWin]);
+	} else {
+		chat_all("^3%s^1 had the longest jump (^4%.2f^1 vs %.2f) and starts as ^3T^1!", g_szQTeamName[iWin], floatmax(a, b), floatmin(a, b));
+	}
+	g_iQTTeam = iWin;
+	if (g_bDb) {
+		new szQ[200];
+		formatex(szQ, charsmax(szQ), "UPDATE kt_qmatch SET t_team = %d WHERE id = %d", iWin, g_iQId);
+		SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+		formatex(szQ, charsmax(szQ), "UPDATE kt_prize SET t_team = %d WHERE id = %d", iWin, g_iQPrize);
+		SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+		new szSteam[STEAM_LEN], szE[80], Float:f, TrieIter:it = TrieIterCreate(g_tLJRound);
+		while (!TrieIterEnded(it)) {
+			TrieIterGetKey(it, szSteam, charsmax(szSteam));
+			TrieIterGetCell(it, f);
+			sql_escape(szSteam, szE, charsmax(szE));
+			formatex(szQ, charsmax(szQ), "UPDATE kt_prize_players SET lj = %.2f WHERE prize_id = %d AND steamid = '%s'", f, g_iQPrize, szE);
+			SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+			TrieIterNext(it);
+		}
+		TrieIterDestroy(it);
+	}
+	for (new id = 1; id <= MaxClients; id++) {
+		if (is_user_connected(id) && q_side(id) != TEAM_UNASSIGNED) q_place(id);
+	}
+	chat_all("The ^4%d minute^1 mix starts in ^35 seconds^1. Good luck!", floatround(PRIZE_WINTIME));
+	g_bQReady[0] = g_bQReady[1] = true;
+	remove_task(TASK_QSTART);
+	set_task(5.0, "taskQStart", TASK_QSTART);
+}
+
+public OnLJDamage(victim, inflictor, attacker, Float:fDamage, bitsDamage) {
+	if (g_bLJRound) {
+		SetHookChainReturn(ATYPE_INTEGER, 0);
+		return HC_SUPERCEDE;
+	}
+	return HC_CONTINUE;
+}
+
+q_prize_strike(const szSteam[], const szName[]) {
+	if (!g_bDb) return;
+	new szE[80], szR[96], szRE[200], szQ[700], t = get_systime();
+	sql_escape(szSteam, szE, charsmax(szE));
+	formatex(szR, charsmax(szR), "left prize match #%d", g_iQPrize);
+	sql_escape(szR, szRE, charsmax(szRE));
+	// until_at is set first, from the old strikes (MySQL applies the SETs in order).
+	formatex(szQ, charsmax(szQ),
+		"INSERT INTO kt_prize_strikes (steamid, strikes, last_at, until_at, reason) VALUES ('%s', 1, %d, %d, '%s') ON DUPLICATE KEY UPDATE until_at = %d + LEAST(768, 24 * POW(2, IF(last_at < %d, 0, strikes))) * 3600, strikes = IF(last_at < %d, 1, strikes + 1), last_at = %d, reason = VALUES(reason)",
+		szE, t, t + 86400, szRE, t, t - 60 * 86400, t - 60 * 86400, t);
+	SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+	formatex(szQ, charsmax(szQ), "UPDATE kt_prize_players SET left_game = 1 WHERE prize_id = %d AND steamid = '%s'", g_iQPrize, szE);
+	SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+	log_action("KAYTOS", "prize_leave", szSteam, szName, szR);
+	chat_all("^3%s^1 did not come back and is ^4banned from prize matches^1 (24 hours, doubling every time) and gets no share of the prize.", szName);
+}
+
+q_prize_finish(iWin) {
+	if (!g_bDb || !g_iQId) return;
+	new szNote[64], szE[140], szQ[400];
+	if (iWin) formatex(szNote, charsmax(szNote), "%s won", g_szQTeamName[iWin]);
+	else copy(szNote, charsmax(szNote), "Draw");
+	sql_escape(szNote, szE, charsmax(szE));
+	// Winner and "done" in one statement, so the site never sees one without the other.
+	formatex(szQ, charsmax(szQ),
+		"UPDATE kt_prize p JOIN kt_qmatch q ON q.id = p.qmatch_id SET p.winner = %d, q.state = 'done', q.note = '%s', q.updated = %d WHERE q.id = %d AND q.state IN ('server', 'playing')",
+		iWin, szE, get_systime(), g_iQId);
+	SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+	if (iWin) {
+		chat_all("^4%s^1 wins ^3%s^1! Winners: send your PayPal on the match page at ^4kaytos.xyz^1 to get your share.", g_szQTeamName[iWin], g_szQPrizeText);
+	} else {
+		chat_all("The prize match ended in a draw.");
+	}
+}
+
+/* ------------------------------------------------------------------ */
+/* Long jumps: measured in warm-up and in the LJ round                 */
+/* ------------------------------------------------------------------ */
+
+public OnLJThink(id) {
+	if (!is_user_alive(id) || is_user_bot(id)) {
+		g_bLJAir[id] = false;
+		return HC_CONTINUE;
+	}
+	new Float:o[3], Float:v[3], Float:mins[3];
+	get_entvar(id, var_origin, o);
+	get_entvar(id, var_velocity, v);
+	get_entvar(id, var_mins, mins);
+	o[2] += mins[2];   // feet
+	new bool:bGround = bool:(get_entvar(id, var_flags) & FL_ONGROUND);
+	new Float:t = get_gametime();
+	new bool:bActive = g_bLJRound || !mix_running();
+
+	if (!bActive) {
+		g_bLJAir[id] = false;
+	} else if (g_bLJLastGround[id] && !bGround) {
+		// Left the ground: a jump if going up, walking, not in water and normal gravity.
+		if (v[2] > 0.0 && get_entvar(id, var_movetype) == MOVETYPE_WALK && get_entvar(id, var_waterlevel) == 0
+			&& lj_gravity(id) == 1.0) {
+			g_bLJAir[id] = true;
+			g_bLJOk[id] = (t - g_fLJGroundAt[id]) >= 0.08;   // a bunny hop is not a long jump
+			g_fLJFrom[id] = g_fLJLast[id];
+			g_fLJPre[id] = floatsqroot(g_fLJLastVel[id][0] * g_fLJLastVel[id][0] + g_fLJLastVel[id][1] * g_fLJLastVel[id][1]);
+			g_fLJAirAt[id] = t;
+		}
+	} else if (g_bLJAir[id] && !bGround) {
+		new Float:bv[3];
+		get_entvar(id, var_basevelocity, bv);
+		if (get_entvar(id, var_movetype) != MOVETYPE_WALK || get_entvar(id, var_waterlevel) > 0
+			|| bv[0] != 0.0 || bv[1] != 0.0 || bv[2] != 0.0 || get_distance_f(o, g_fLJLast[id]) > 40.0) {
+			g_bLJOk[id] = false;
+		}
+		if (t - g_fLJAirAt[id] > 1.2) {
+			g_bLJAir[id] = false;
+		}
+	} else if (g_bLJAir[id] && bGround) {
+		g_bLJAir[id] = false;
+		if (g_bLJOk[id]) {
+			lj_landed(id, o, t);
+		}
+	}
+	if (bGround && !g_bLJLastGround[id]) {
+		g_fLJGroundAt[id] = t;
+	}
+	g_fLJLast[id] = o;
+	g_fLJLastVel[id] = v;
+	g_bLJLastGround[id] = bGround;
+	return HC_CONTINUE;
+}
+
+// 0 means normal gravity for players.
+Float:lj_gravity(id) {
+	new Float:g = Float:get_entvar(id, var_gravity);
+	return g == 0.0 ? 1.0 : g;
+}
+
+lj_landed(id, const Float:fNow[3], Float:t) {
+	new Float:z0 = g_fLJFrom[id][2];
+	if (floatabs(fNow[2] - z0) > 1.0) {
+		return;   // landed higher or lower: not a long jump
+	}
+	new Float:fAir = t - g_fLJAirAt[id];
+	if (fAir < 0.5 || fAir > 0.95) {
+		return;
+	}
+	// Where the feet crossed the take-off height, between the last air frame and now.
+	new Float:p[3], Float:v[3];
+	p = g_fLJLast[id];
+	v = g_fLJLastVel[id];
+	new Float:g = 800.0 * lj_gravity(id);
+	new Float:c = p[2] - z0;
+	new Float:disc = v[2] * v[2] + 2.0 * g * floatmax(c, 0.0);
+	new Float:dt = (v[2] + floatsqroot(disc)) / g;
+	if (dt < 0.0 || dt > 0.03) dt = 0.0;
+	new Float:dx = p[0] + v[0] * dt - g_fLJFrom[id][0];
+	new Float:dy = p[1] + v[1] * dt - g_fLJFrom[id][1];
+	new Float:fDist = floatsqroot(dx * dx + dy * dy) + 32.0;
+	if (fDist < LJ_MIN || fDist > LJ_MAX) {
+		return;
+	}
+	lj_count(id, fDist, g_fLJPre[id]);
+}
+
+lj_count(id, Float:fDist, Float:fPre) {
+	new szSteam[STEAM_LEN];
+	get_user_authid(id, szSteam, charsmax(szSteam));
+	new iPrize = 0;
+	if (g_bLJRound && q_side(id) != TEAM_UNASSIGNED) {
+		if (TrieKeyExists(g_tLJRound, szSteam)) {
+			client_print_color(id, print_team_default, "^4[KAYTOS]^1 LJ ^4%.2f^1 - but your round jump is already in.", fDist);
+			return;
+		}
+		TrieSetCell(g_tLJRound, szSteam, fDist);
+		iPrize = g_iQPrize;
+		new iTeam;
+		TrieGetCell(g_tQTeam, szSteam, iTeam);
+		chat_all("^3%n^1 (%s): ^4%.2f^1 LJ  (pre %.0f)", id, g_szQTeamName[iTeam == 2 ? 2 : 1], fDist, fPre);
+		lj_hud();
+	} else {
+		if (g_bLJMsg[id]) {
+			client_print_color(id, print_team_default, "^4[KAYTOS]^1 LJ ^4%.2f^1 units (pre %.0f). ^3/lj^1 turns these off.", fDist, fPre);
+		}
+		if (fDist >= 250.0) {
+			chat_all("^3%n^1 landed a ^4%.2f^1 long jump!", id, fDist);
+		}
+	}
+	if (!g_bDb || !valid_steam(szSteam)) return;
+	new szName[MAX_NAME_LENGTH], szE[2][80], szQ[600], t = get_systime();
+	get_user_name(id, szName, charsmax(szName));
+	sql_escape(szSteam, szE[0], charsmax(szE[]));
+	sql_escape(szName, szE[1], charsmax(szE[]));
+	formatex(szQ, charsmax(szQ), "INSERT INTO kt_lj_jumps (steamid, name, dist, pre, prize_id, at) VALUES ('%s', '%s', %.2f, %.1f, %d, %d)",
+		szE[0], szE[1], fDist, fPre, iPrize, t);
+	SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+	formatex(szQ, charsmax(szQ),
+		"INSERT INTO kt_lj (steamid, name, best, best_pre, best_at, jumps) VALUES ('%s', '%s', %.2f, %.1f, %d, 1) ON DUPLICATE KEY UPDATE best_pre = IF(%.2f > best, %.1f, best_pre), best_at = IF(%.2f > best, %d, best_at), best = GREATEST(best, %.2f), jumps = jumps + 1, name = VALUES(name)",
+		szE[0], szE[1], fDist, fPre, t, fDist, fPre, fDist, t, fDist);
+	SQL_ThreadQuery(g_hTuple, "qhIgnore", szQ);
+}
+
+public cmdLJToggle(id) {
+	g_bLJMsg[id] = !g_bLJMsg[id];
+	client_print_color(id, print_team_default, "^4[KAYTOS]^1 Long jump messages are now ^3%s^1.", g_bLJMsg[id] ? "on" : "off");
+	return PLUGIN_HANDLED;
+}
+
+public cmdLJMine(id) {
+	if (!g_bDb) return PLUGIN_HANDLED;
+	new szSteam[STEAM_LEN], szE[80], szQ[200], d[1];
+	get_user_authid(id, szSteam, charsmax(szSteam));
+	sql_escape(szSteam, szE, charsmax(szE));
+	d[0] = get_user_userid(id);
+	formatex(szQ, charsmax(szQ), "SELECT best, best_pre, jumps FROM kt_lj WHERE steamid = '%s'", szE);
+	SQL_ThreadQuery(g_hTuple, "qhLJMine", szQ, d, sizeof(d));
+	return PLUGIN_HANDLED;
+}
+
+public qhLJMine(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime) {
+	new id = find_player_ex(FindPlayer_MatchUserId, data[0]);
+	if (!id || failstate != TQUERY_SUCCESS) return;
+	if (!SQL_NumResults(query)) {
+		client_print_color(id, print_team_default, "^4[KAYTOS]^1 No long jumps yet - jump over %.0f units in warm-up.", LJ_MIN);
+		return;
+	}
+	new Float:fBest, Float:fPre;
+	SQL_ReadResult(query, 0, fBest);
+	SQL_ReadResult(query, 1, fPre);
+	client_print_color(id, print_team_default, "^4[KAYTOS]^1 Your best LJ: ^4%.2f^1 (pre %.0f) - %d long jumps.", fBest, fPre, SQL_ReadResult(query, 2));
+}
+
+public cmdLJTop(id) {
+	if (!g_bDb) return PLUGIN_HANDLED;
+	new d[1];
+	d[0] = get_user_userid(id);
+	SQL_ThreadQuery(g_hTuple, "qhLJTop", "SELECT name, best FROM kt_lj WHERE best > 0 ORDER BY best DESC LIMIT 5", d, sizeof(d));
+	return PLUGIN_HANDLED;
+}
+
+public qhLJTop(failstate, Handle:query, error[], errnum, data[], size, Float:queuetime) {
+	new id = find_player_ex(FindPlayer_MatchUserId, data[0]);
+	if (!id || failstate != TQUERY_SUCCESS) return;
+	new szLine[190], szName[32], Float:f, n = 1, len;
+	len = formatex(szLine, charsmax(szLine), "^4[KAYTOS]^1 Top LJ:");
+	while (SQL_MoreResults(query) && n <= 5) {
+		SQL_ReadResult(query, 0, szName, charsmax(szName));
+		SQL_ReadResult(query, 1, f);
+		len += formatex(szLine[len], charsmax(szLine) - len, " ^3%d.^1 %s ^4%.1f^1", n++, szName, f);
+		SQL_NextRow(query);
+	}
+	client_print_color(id, print_team_default, "%s", n == 1 ? "^4[KAYTOS]^1 No long jumps yet." : szLine);
 }

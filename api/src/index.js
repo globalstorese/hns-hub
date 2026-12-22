@@ -11,6 +11,7 @@ import * as queue from './queue.js';
 import * as friends from './friends.js';
 import * as items from './items.js';
 import * as mix from './mix.js';
+import * as prize from './prize.js';
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -93,6 +94,32 @@ async function route(request, env, db) {
   }
 
   // Signed-in players: queue and queue mixes
+  if (a === 'teams' || a === 'prize') {
+    const me = await player.authPlayer(db, env, request);
+    if (method === 'GET' && a === 'teams' && !b) return prize.teams(db, me);
+    if (method === 'POST' && a === 'teams' && !b) return prize.createTeam(db, me, await readBody(request));
+    if (method === 'POST' && a === 'teams' && b === 'invite' && !c) return prize.invite(db, me, await readBody(request));
+    if (method === 'POST' && a === 'teams' && b === 'uninvite' && !c) return prize.cancelInvite(db, me, await readBody(request));
+    if (method === 'POST' && a === 'teams' && b === 'invites' && c && (d === 'accept' || d === 'decline')) return prize.answerInvite(db, me, c, d === 'accept');
+    if (method === 'POST' && a === 'teams' && b === 'leave' && !c) return prize.leaveTeam(db, me);
+    if (method === 'POST' && a === 'teams' && b === 'kick' && !c) return prize.kick(db, me, await readBody(request));
+    if (method === 'GET' && a === 'prize' && !b) return prize.overview(db, me);
+    if (method === 'GET' && a === 'prize' && b === 'mine' && !c) return prize.mine(db, me);
+    if (method === 'GET' && a === 'prize' && b === 'requests' && !c) return prize.requests(db, me);
+    if (method === 'POST' && a === 'prize' && !b) return prize.create(db, me, await readBody(request));
+    if (method === 'GET' && a === 'prize' && /^\d+$/.test(b || '') && !c) return prize.detail(db, me, b);
+    if (method === 'POST' && a === 'prize' && /^\d+$/.test(b || '')) {
+      if (c === 'join') return prize.join(db, me, b);
+      if (c === 'leave') return prize.leave(db, me, b);
+      if (c === 'team') return prize.signTeam(db, me, b, await readBody(request));
+      if (c === 'withdraw') return prize.withdrawTeam(db, me, b);
+      if (c === 'cancel') return prize.cancel(db, me, b);
+      if (c === 'claim') return prize.claim(db, me, b, await readBody(request));
+      if (c === 'paid') return prize.markPaid(db, me, b, await readBody(request));
+    }
+    throw new HttpError(404, 'Not found.');
+  }
+
   if (a === 'me' || a === 'queue' || a === 'qmatch') {
     const me = await player.authPlayer(db, env, request);
     if (method === 'GET' && a === 'me' && !b) return { account: player.publicAccount(me) };

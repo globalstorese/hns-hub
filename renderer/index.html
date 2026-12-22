@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="night.css">
 <link rel="stylesheet" href="inventory.css">
+<link rel="stylesheet" href="prize.css">
 </head>
 <body>
 <div class="drag-bar" aria-hidden="true"></div>
@@ -23,7 +24,11 @@
       <a class="nav nav-play" href="#/play" data-nav="play" data-sec="hns">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l12 8-12 8z"/></svg>Play<span class="nav-badge" id="nav-queue" hidden></span></a>
       <a class="nav" href="#/home" data-nav="home" data-sec="hns">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7"/></svg>Live &amp; server</a>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7"/></svg>Active</a>
+      <a class="nav" href="#/cash" data-nav="cash" data-sec="hns" id="nav-cash">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.8"/><path d="M6 9.5v5M18 9.5v5"/></svg>Cash Matches<span class="nav-badge hot" hidden></span></a>
+      <a class="nav" href="#/teams" data-nav="teams" data-sec="hns">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 19c.8-3.4 3.2-5 6-5s5.2 1.6 6 5"/><circle cx="17" cy="9" r="2.4"/><path d="M15.5 14.2c2.6-.3 4.6 1.2 5.5 4.3"/></svg>Teams</a>
       <div class="nav-group" data-sec="hns">Mixes</div>
       <a class="nav" href="#/mix-live" data-nav="mix-live" data-sec="hns">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.5"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2"/></svg>Live &amp; Replays</a>
@@ -72,6 +77,7 @@
 <script src="play.js"></script>
 <script src="inventory.js"></script>
 <script src="friends.js"></script>
+<script src="prize.js"></script>
 <script src="theme.js"></script>
 </body>
 </html>
