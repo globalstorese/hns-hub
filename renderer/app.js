@@ -801,105 +801,58 @@ const DUEL_HOW = [
   ['Which mixes', 'Only 1v1 mixes count here. 5v5 mixes count for T Elo and CT Elo; other sizes are unranked.']
 ];
 
+// Arena leaderboard: big title, pill tabs, a podium for the top 3 and a clean table for the rest.
+function arenaTabs(active) {
+  const t = (key, href, label) => `<a role="tab" href="${href}" class="${active === key ? 'on' : ''}" aria-selected="${active === key}">${label}</a>`;
+  return `<nav class="ab-tabs" role="tablist" aria-label="Leaderboard">${t('t', '#/ranked/t', 'As T')}${t('ct', '#/ranked/ct', 'As CT')}${t('1v1', '#/duel', '1v1')}</nav>`;
+}
+function arenaBoard({ eyebrow, title, tabs, players, line, cols, cells, empty }) {
+  const pod = (p, place) => p ? `
+    <a class="ab-pod p${place}" href="#/player/${encodeURIComponent(p.id)}">
+      <span class="ab-place">${place}</span>
+      <span class="ab-pname ellipsis">${esc(p.name)}</span>
+      <span class="ab-pline">${line(p)}</span></a>` : `<div class="ab-pod p${place} none"></div>`;
+  const rest = players.slice(3).map((p) => `
+    <a class="ab-row" href="#/player/${encodeURIComponent(p.id)}">
+      <span class="ab-no">${String(p.rank).padStart(2, '0')}</span>
+      <span class="ab-who">${avatar(p.name, 'sm', p.avatar)}<span class="ellipsis">${esc(p.name)}</span></span>
+      ${cells(p).map((c, k) => `<span class="${k === 0 ? 'ab-main' : ''}">${c}</span>`).join('')}
+    </a>`).join('');
+  return `
+    <div class="ab-head"><div><div class="ab-eyebrow">${eyebrow}</div><h1>${title}</h1></div>${tabs}</div>
+    ${players.length ? `<section class="ab-podium" aria-label="Top three">${pod(players[1], 2)}${pod(players[0], 1)}${pod(players[2], 3)}</section>` : ''}
+    ${players.length > 3 ? `<section class="ab-table" aria-label="Leaderboard">
+      <div class="ab-row ab-th"><span>#</span><span>PLAYER</span>${cols.map((c) => `<span>${c}</span>`).join('')}</div>${rest}</section>` : ''}
+    ${players.length ? '' : `<div class="pzx-small" style="padding:30px 0">${empty}</div>`}`;
+}
+
 async function screenDuel() {
   const data = await hns.duel();
-  const ps = data.players;
-  const podiumCard = (p) => {
-    if (!p) return '<div class="podium-slot empty-slot"></div>';
-    const t = tierOf(p.rating);
-    const placed = p.matches >= PLACEMENT;
-    return `
-      <a class="card podium-slot p${p.rank}" href="#/player/${encodeURIComponent(p.id)}" style="--tc:${placed ? t.color : 'var(--faint)'}">
-        <span class="podium-rank">#${esc(p.rank)}</span>
-        ${avatar(p.name, true, p.avatar)}
-        <span class="podium-name ellipsis">${esc(p.name)}</span>
-        <span class="rank-big">${esc(p.rating)}</span>
-        ${tierBadge(p.rating, p.matches)}
-        <span class="podium-wl"><span class="w">${esc(p.wins)}W</span> <span class="muted">–</span> <span class="l">${esc(p.losses)}L</span> <span class="muted">· ${pctTxt(p.winRate)}</span></span>
-      </a>`;
-  };
-  const podium = ps.length ? `
-    <section class="podium" aria-label="Top three">${podiumCard(ps[1])}${podiumCard(ps[0])}${podiumCard(ps[2])}</section>` : '';
-  const rows = ps.map((p) => `
-    <a class="row drow${p.rank <= 3 ? ' top' + p.rank : ''}" href="#/player/${encodeURIComponent(p.id)}">
-      <span class="rank-no">${esc(p.rank)}</span>
-      <span class="who">${avatar(p.name, false, p.avatar)}<span class="names"><span class="ellipsis" style="font-weight:600">${esc(p.name)}</span><span class="dsub">${tierBadge(p.rating, p.matches)}<span class="steam">${esc(p.wins)}W–${esc(p.losses)}L</span></span></span></span>
-      <span>${winBar(p.winRate)}</span>
-      <span class="right elo">${esc(p.rating)}</span>
-      <span class="right dlast">${delta(p.last)}${streakTag(p.streak)}</span>
-    </a>`).join('');
-  const how = DUEL_HOW.map(([h, t]) => `<div class="how"><span class="how-h">${esc(h)}</span><span class="how-t">${esc(t)}</span></div>`).join('');
-  const ladder = TIERS.map((t, i) => `
-    <div class="ladder-row"><span class="tier" style="--tc:${t.color}"><i></i>${esc(t.name)}</span>
-      <span class="muted num">${i === 0 ? t.min + '+' : t.min === -Infinity ? 'below ' + TIERS[i - 1].min : t.min + '–' + (TIERS[i - 1].min - 1)}</span></div>`).join('');
-  view.innerHTML = `
-    <div class="page-head">
-      <div class="titles"><h1>1v1 Ranked</h1><div class="sub">Rated from your 1v1 wins and losses. Everyone starts at 1000.</div></div>
-    </div>
-    ${rankModes('1v1')}
-    ${podium}
-    <div class="cols">
-      <section class="card list wide" aria-label="1v1 leaderboard">
-        <div class="card-head"><h2>1v1 leaderboard</h2><span class="small">Win rate · rating · last change</span></div>
-        ${rows || '<div class="empty">No 1v1 mixes yet. Put one player on T and one on CT and start a mix on a 1v1 map.</div>'}
-      </section>
-      <div class="narrow" style="display:flex;flex-direction:column;gap:24px">
-        <section class="card how-card duel-how" aria-label="How 1v1 rating works">
-          <h2>How 1v1 rating works</h2>
-          ${how}
-        </section>
-        <section class="card how-card" aria-label="Rank tiers">
-          <h2>Tiers</h2>
-          ${ladder}
-        </section>
-      </div>
-    </div>`;
+  view.innerHTML = arenaBoard({
+    eyebrow: '1V1 RANKED · WINS AND LOSSES',
+    title: 'Leaderboard',
+    tabs: arenaTabs('1v1'),
+    players: data.players,
+    line: (p) => `${esc(p.rating)} · ${esc(p.wins)}W ${esc(p.losses)}L`,
+    cols: ['RATING', 'TIER', 'W – L', 'LAST'],
+    cells: (p) => [`<b>${esc(p.rating)}</b>`, tierBadge(p.rating, p.matches), `${esc(p.wins)} – ${esc(p.losses)}`, delta(p.last) + streakTag(p.streak)],
+    empty: 'No 1v1 mixes yet. /duel or /versus on the server, then /start.'
+  });
 }
 
 async function screenRanked(side) {
   const data = await hns.ranked(side);
-  const label = side === 'ct' ? 'CT Elo' : 'T Elo';
-  const rows = data.players.map((p) => `
-    <a class="row rrow${p.rank <= 3 ? ' top' + p.rank : ''}" href="#/player/${encodeURIComponent(p.id)}">
-      <span class="rank-no">${esc(p.rank)}</span>
-      <span class="who">${avatar(p.name, false, p.avatar)}<span class="names"><span class="ellipsis" style="font-weight:600">${esc(p.name)}</span><span class="steam">${esc(p.matches)} ${p.matches === 1 ? 'mix' : 'mixes'} · Peak ${esc(p.peak)}</span></span></span>
-      <span>${tierBadge(p.rating, p.matches)}</span>
-      <span class="right elo">${esc(p.rating)}</span>
-      <span class="right">${delta(p.last)}</span>
-    </a>`).join('');
-
-  const how = RANK_HOW[side].map(([h, t]) => `<div class="how"><span class="how-h">${esc(h)}</span><span class="how-t">${esc(t)}</span></div>`).join('');
-  const ladder = TIERS.map((t, i) => `
-    <div class="ladder-row"><span class="tier" style="--tc:${t.color}"><i></i>${esc(t.name)}</span>
-      <span class="muted num">${i === 0 ? t.min + '+' : t.min === -Infinity ? 'below ' + TIERS[i - 1].min : t.min + '–' + (TIERS[i - 1].min - 1)}</span></div>`).join('');
-
-  view.innerHTML = `
-    <div class="page-head">
-      <div class="titles"><h1>5v5 Ranked</h1><div class="sub">Two ratings from 5v5 mixes: T Elo for hiding, CT Elo for seeking. Everyone starts at 1000.</div></div>
-      <div class="seg" role="tablist" aria-label="Rating">
-        <a role="tab" href="#/ranked/t" class="${side === 't' ? 'on' : ''}" aria-selected="${side === 't'}">T Elo</a>
-        <a role="tab" href="#/ranked/ct" class="${side === 'ct' ? 'on' : ''}" aria-selected="${side === 'ct'}">CT Elo</a>
-      </div>
-    </div>
-    ${rankModes('5v5')}
-    <div class="cols">
-      <section class="card list wide" aria-label="${esc(label)} leaderboard">
-        <div class="card-head"><h2>${esc(label)} leaderboard</h2><span class="small">Last change</span></div>
-        ${rows || '<div class="empty">No rated mixes yet. Ratings appear here after the first mix is played.</div>'}
-      </section>
-      <div class="narrow" style="display:flex;flex-direction:column;gap:24px">
-        <section class="card how-card" aria-label="How ${esc(label)} works">
-          <h2>How ${esc(label)} works</h2>
-          ${how}
-          <div class="how"><span class="how-h">Per mix</span><span class="how-t">Ratings update after every mix. A normal mix moves you a few points; a great or bad one up to ${side === 'ct' ? 25 : 35}. Your first ${PLACEMENT} mixes on a side are placement mixes.</span></div>
-          <div class="how"><span class="how-h">Which mixes</span><span class="how-t">Only 5v5 mixes count. 1v1 mixes have their own rating; other sizes (4v4, 3v3, …) are unranked.</span></div>
-        </section>
-        <section class="card how-card" aria-label="Rank tiers">
-          <h2>Tiers</h2>
-          ${ladder}
-        </section>
-      </div>
-    </div>`;
+  const label = side === 'ct' ? 'CT' : 'T';
+  view.innerHTML = arenaBoard({
+    eyebrow: `5V5 RANKED · ${label} ELO · ALL TIME`,
+    title: 'Leaderboard',
+    tabs: arenaTabs(side),
+    players: data.players,
+    line: (p) => `${esc(p.rating)} · ${esc(p.matches)} ${p.matches === 1 ? 'mix' : 'mixes'}`,
+    cols: ['RATING', 'TIER', 'MIXES', 'LAST'],
+    cells: (p) => [`<b>${esc(p.rating)}</b>`, tierBadge(p.rating, p.matches), esc(p.matches), delta(p.last)],
+    empty: 'No rated mixes yet. Ratings show up here after the first mix.'
+  });
 }
 
 // "Rating changes" on a match: everyone's T Elo and CT Elo after the mix, with the gain or loss.
@@ -1053,55 +1006,40 @@ async function screenTj(tierArg, mapArg) {
       ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((t) => `<a href="${link(t, map)}" class="${tier === t ? 'on' : ''}${count(t) ? '' : ' none'}" style="--tc:${tjColor(t)}" title="${count(t)} ${count(t) === 1 ? 'trick' : 'tricks'}"><i></i>${t}</a>`).join('')}
     </nav>`;
 
-  const row = (t) => `
-    <a class="row tj-row2" href="#/trick/${encodeURIComponent(t.id)}" style="--tc:${tjColor(t.tier)}" data-find="${esc((t.name + ' ' + t.route.join(' ') + ' ' + t.map).toLowerCase())}">
-      <span class="tj-tno">${esc(t.tier)}</span>
-      <span class="tj-name"><span class="ellipsis tj-tname">${esc(t.name)}</span>${tjRoute(t.route)}</span>
-      <span class="tj-mapc">${map ? '' : `<span class="chip sm">${esc(t.map)}</span>`}</span>
-      <span class="right num">${esc(t.players)}<span class="muted"> done</span></span>
-      <span class="tj-rec">${t.record
-        ? `<span class="who-inline">${avatar(t.record.name, 'sm', t.record.avatar)}<span class="ellipsis">${esc(t.record.name)}</span></span><span class="tj-time">${esc(tjTime(t.record.timeMs))}</span>`
-        : '<span class="muted">No record yet</span>'}</span>
+  const card = (t) => `
+    <a class="tjc" href="#/trick/${encodeURIComponent(t.id)}" style="--tc:${tjColor(t.tier)}" data-find="${esc((t.name + ' ' + t.route.join(' ') + ' ' + t.map).toLowerCase())}">
+      <span class="tjc-k">TIER ${esc(t.tier)} · ${esc(String(t.map).replace(/^[a-z]+_/, '').replace(/-/g, ' ').toUpperCase())}</span>
+      <span class="tjc-name">${esc(t.name)}</span>
+      <span class="tjc-rec">${t.record ? `Record ${esc(tjTime(t.record.timeMs))} · ${esc(t.record.name)}` : 'No record yet'}</span>
+      <span class="tjc-sub">${t.players ? `${esc(t.players)} ${t.players === 1 ? 'player has' : 'players have'} done it` : 'Be the first'}</span>
     </a>`;
-  const groups = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((t) => {
-    const list = shown.filter((x) => x.tier === t);
-    if (!list.length) return '';
-    return `<div class="tj-sub" style="--tc:${tjColor(t)}" data-group>${tjTier(t)}<span>${list.length} ${list.length === 1 ? 'trick' : 'tricks'}</span></div>${list.map(row).join('')}`;
-  }).join('');
-
   const l = d.live;
   view.innerHTML = `
-    <div class="page-head">
-      <div class="titles"><h1>Tricks</h1>
-        <div class="sub">${esc(d.tricks.length)} tricks on ${esc(maps.length)} ${maps.length === 1 ? 'map' : 'maps'} · touch the triggers in order to finish a trick${d.sample ? ' &nbsp;<span class="pill sample">Sample data</span>' : ''}</div>
-      </div>
-      ${l && l.address ? `<a class="btn primary" href="#" data-join="${esc(l.address)}">Join Trick Jump</a>` : ''}
+    <div class="ab-head tjx-head"><div><div class="ab-eyebrow">${esc(d.tricks.length)} TRICKS · ${esc(maps.length)} ${maps.length === 1 ? 'MAP' : 'MAPS'}</div><h1>Tricks</h1></div>
+      <label class="tjx-search">${ICON_SEARCH}<input id="tj-q" type="search" placeholder="Find a trick" value="${esc(tjFilter.q)}" autocomplete="off" spellcheck="false"></label>
     </div>
-    <section class="card tj-bar" aria-label="Filters">
-      ${mapTabs}
-      <div class="tj-bar-row">${tierChips}
-        <label class="tj-search">${ICON_SEARCH}<input id="tj-q" type="search" placeholder="Search tricks or triggers" value="${esc(tjFilter.q)}" autocomplete="off" spellcheck="false"></label>
-      </div>
+    <nav class="tjx-pills" aria-label="Filters">
+      <a href="${link(0, map)}" class="tjx-pill${tier ? '' : ' on'}">All tiers</a>
+      ${[1, 2, 3, 4, 5, 6, 7, 8, 9].filter((t) => count(t)).map((t) => `<a href="${link(t, map)}" class="tjx-pill tier${tier === t ? ' on' : ''}" style="--tc:${tjColor(t)}">Tier ${t}</a>`).join('')}
+      <span class="tjx-sep"></span>
+      <a href="${link(tier, '')}" class="tjx-pill${map ? '' : ' on'}">All maps</a>
+      ${maps.map((m) => `<a href="${link(tier, m)}" class="tjx-pill${map === m ? ' on' : ''}">${esc(String(m).replace(/^[a-z]+_/, '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()))}</a>`).join('')}
+    </nav>
+    <section class="tjx-grid tj-list" aria-label="Tricks">
+      ${shown.length ? shown.sort((a, b) => a.tier - b.tier).map(card).join('') : `<div class="pzx-small">${d.tricks.length ? 'No tricks match these filters.' : 'No tricks yet.'}</div>`}
     </section>
-    <section class="card list tj-list" aria-label="Tricks">
-      <div class="row tj-row2 head"><span>Tier</span><span>Trick · route</span><span>${map ? '' : 'Map'}</span><span class="right">Players</span><span class="right">Record</span></div>
-      ${groups || `<div class="empty">${d.tricks.length ? 'No tricks match these filters.' : 'No tricks yet. TAdmins create them in game with /tadmin.'}</div>`}
-      <div class="empty" id="tj-none" hidden>No tricks match your search.</div>
-    </section>`;
+    <div class="pzx-small" id="tj-none" hidden>No tricks match your search.</div>`;
 
   const q = document.getElementById('tj-q');
   const apply = () => {
     const v = q.value.trim().toLowerCase();
     tjFilter.q = q.value;
-    let any = false, group = null, groupHas = false;
-    const flush = () => { if (group) group.hidden = !groupHas; };
-    view.querySelectorAll('.tj-list > [data-group], .tj-list > .tj-row2:not(.head)').forEach((el) => {
-      if (el.hasAttribute('data-group')) { flush(); group = el; groupHas = false; return; }
+    let any = false;
+    view.querySelectorAll('.tjx-grid > .tjc').forEach((el) => {
       const hit = !v || el.dataset.find.includes(v);
       el.hidden = !hit;
-      if (hit) { groupHas = true; any = true; }
+      if (hit) any = true;
     });
-    flush();
     const none = document.getElementById('tj-none');
     if (none) none.hidden = any || !shown.length;
   };
@@ -1114,80 +1052,36 @@ async function screenTjHome() {
   const d = await hns.tj();
   lastTj = d;
   renderSideStatus();
-  let rk = null;
-  try { rk = await hns.tjRanked(); } catch { /* ranked card just stays empty */ }
   const l = d.live;
-
-  const recent = d.recent.slice(0, 8).map((r) => `
-    <a class="row tj-recent2" href="#/trick/${encodeURIComponent(r.trickId)}" style="--tc:${tjColor(r.tier)}">
-      <span class="tj-tno sm">${esc(r.tier)}</span>
-      <span class="who-inline">${avatar(r.name, 'sm', r.avatar)}<span class="ellipsis"><b>${esc(r.name)}</b> <span class="muted">·</span> ${esc(r.trick)}</span></span>
-      <span class="right">${r.record ? '<span class="tj-recflag">Record</span>' : ''}</span>
-      <span class="right tj-time">${esc(tjTime(r.timeMs))}</span>
-      <span class="right muted" style="font-size:12px">${esc(when(r.date))}</span>
-    </a>`).join('');
-
-  const newest = [...d.tricks].sort((a, b) => (a.created < b.created ? 1 : -1)).slice(0, 5).map((t) => `
-    <a class="row tj-new2" href="#/trick/${encodeURIComponent(t.id)}" style="--tc:${tjColor(t.tier)}">
-      <span class="tj-tno sm">${esc(t.tier)}</span>
-      <span class="tj-name"><span class="ellipsis tj-tname">${esc(t.name)}</span><span class="muted" style="font-size:12px">${esc(t.map)}${t.creator ? ' · by ' + esc(t.creator) : ''}</span></span>
-      <span class="right muted" style="font-size:12px">${esc(when(t.created))}</span>
-    </a>`).join('');
-
-  const mapCards = d.maps.map((m) => {
-    const list = d.tricks.filter((t) => t.map === m);
-    const recs = list.filter((t) => t.record).length;
-    const on = l && l.map === m;
-    return `
-      <a class="row tj-maprow" href="#/tj/all/${encodeURIComponent(m)}">
-        <span class="tj-name"><span class="ellipsis tj-tname">${esc(m)}</span><span class="muted" style="font-size:12px">${list.length} ${list.length === 1 ? 'trick' : 'tricks'} · ${recs} with a record</span></span>
-        <span class="right">${on ? '<span class="pill on"><span class="dot"></span>Playing now</span>' : ''}</span>
-      </a>`;
-  }).join('');
-
-  const top = d.leaders.slice(0, 5).map((p) => tjLeaderRow(p, d.totals.tricks)).join('');
-  const rtop = rk && rk.players.length ? rk.players.slice(0, 5).map(tjRankedRow).join('') : '';
-  const records = d.tricks.filter((t) => t.record).length;
-  const stats = [['Tricks', d.totals.tricks], ['Maps', d.maps.length], ['Runs', d.totals.runs], ['Players', d.totals.players], ['Records', records], ['Duels', rk ? rk.duels : 0]]
-    .map(([k, v]) => `<div><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join('');
-
+  // one trick per tier, the hardest ones with a record first
+  const pick = [];
+  for (const t of [...d.tricks].sort((a, b) => a.tier - b.tier)) {
+    if (pick.length < 4 && !pick.some((x) => x.tier === t.tier)) pick.push(t);
+  }
+  const cards = pick.map((t) => `
+    <a class="tjh-card" href="#/trick/${encodeURIComponent(t.id)}" style="--tc:${tjColor(t.tier)}">
+      <span class="tjc-k">TIER ${esc(t.tier)}</span><span class="tjh-name">${esc(t.name)}</span>
+      <span class="tjc-sub">${esc(t.map)}${t.record ? ' · best ' + esc(tjTime(t.record.timeMs)) + ' · ' + esc(t.record.name) : ''}</span></a>`).join('');
+  const recent = d.recent.slice(0, 6).map((r) => `
+    <a class="tjh-run" href="#/trick/${encodeURIComponent(r.trickId)}" style="--tc:${tjColor(r.tier)}">
+      <span class="tjh-tier">${esc(r.tier)}</span><span class="ellipsis"><b>${esc(r.name)}</b> <span class="muted">·</span> ${esc(r.trick)}</span>
+      ${r.record ? '<span class="tj-recflag">RECORD</span>' : '<span></span>'}<span class="tj-time">${esc(tjTime(r.timeMs))}</span></a>`).join('');
+  const top = d.leaders.slice(0, 5).map((p, k) => `
+    <a class="tjh-run" href="#/player/${encodeURIComponent(p.id)}"><span class="pzx-rank${k === 0 ? ' top' : ''}">${String(k + 1).padStart(2, '0')}</span><span class="ellipsis"><b>${esc(p.name)}</b></span><span></span><span class="tj-time">${esc(p.points)} pts</span></a>`).join('');
   view.innerHTML = `
-    <div class="page-head">
-      <div class="titles"><h1>Trick Jump</h1>
-        <div class="sub">CS 1.6 · tricks in tiers 1-9, records, top 10s and 1v1 duels${d.sample ? ' &nbsp;<span class="pill sample">Sample data</span>' : ''}</div>
+    <section class="tjh-hero">
+      <div class="ph-eyebrow">TRICK JUMP · ${l && l.players ? esc(l.players) + ' PLAYING NOW' : 'KAYTOS_TJ HUB'}</div>
+      <h1 class="ph-title">Land the<br>trick.</h1>
+      <p class="ph-sub">${esc(d.tricks.length)} tricks on ${esc(d.maps.map((m) => String(m).replace(/^[a-z]+_/, '').replace(/-/g, ' ')).join(', '))}. Run them, beat the times, and make your own on the website.</p>
+      <div class="ph-row">
+        ${l && l.address ? `<a class="btn primary big ph-btn" href="#" data-join="${esc(l.address)}">Join TJ server</a>` : '<a class="btn primary big ph-btn" href="#/tj">See the tricks</a>'}
+        <a class="btn ghost big ph-btn" href="#/tj-create">Create a trick</a>
       </div>
-      <div style="display:flex;gap:10px;flex-wrap:wrap">
-        ${typeof adminUser !== 'undefined' && adminUser && perm('map') ? '<a class="btn ghost" href="#/admin/tj">Manage</a>' : ''}
-        ${l && l.address ? `<a class="btn primary" href="#" data-join="${esc(l.address)}">Join Trick Jump</a>` : ''}
-      </div>
-    </div>
-    ${tjLiveCard(l)}
-    <section class="card tj-stats" aria-label="Totals">${stats}</section>
-    <div class="cols">
-      <div class="wide stack">
-        <section class="card list" aria-label="Latest runs">
-          <div class="card-head"><h2>Latest runs</h2><a class="small link" href="#/tj">All tricks →</a></div>
-          ${recent || '<div class="empty">No runs yet. Finish a trick on the server and it shows up here.</div>'}
-        </section>
-        <section class="card list" aria-label="Newest tricks">
-          <div class="card-head"><h2>Newest tricks</h2></div>
-          ${newest || '<div class="empty">No tricks yet. TAdmins create them in game with /tadmin.</div>'}
-        </section>
-      </div>
-      <div class="narrow stack">
-        <section class="card list" aria-label="Maps">
-          <div class="card-head"><h2>Maps</h2><span class="small">Tricks by map</span></div>
-          ${mapCards || '<div class="empty">No maps with tricks yet.</div>'}
-        </section>
-        <section class="card list" aria-label="Top players">
-          <div class="card-head"><h2>Leaderboard</h2><a class="small link" href="#/tj-leaders">See all →</a></div>
-          ${top || '<div class="empty">Nobody has finished a trick yet.</div>'}
-        </section>
-        <section class="card list" aria-label="Ranked">
-          <div class="card-head"><h2>Ranked</h2><a class="small link" href="#/tj-ranked">See all →</a></div>
-          ${rtop || '<div class="empty">No duels yet. Type <b>/duel</b> on the server to challenge someone.</div>'}
-        </section>
-      </div>
+    </section>
+    <section class="tjh-cards">${cards}</section>
+    <div class="tjh-two">
+      <section><div class="ph-h"><h2>Latest runs</h2><a href="#/tj">All tricks</a></div>${recent || '<div class="pzx-small">No runs yet.</div>'}</section>
+      <section><div class="ph-h"><h2>Top players</h2><a href="#/tj-leaders">Leaderboard</a></div>${top || '<div class="pzx-small">Nobody has finished a trick yet.</div>'}</section>
     </div>`;
 }
 
@@ -1203,19 +1097,26 @@ function tjLeaderRow(l, total) {
     </a>`;
 }
 
+function tjTabs(active) {
+  const t = (key, href, label) => `<a role="tab" href="${href}" class="${active === key ? 'on' : ''}" aria-selected="${active === key}">${label}</a>`;
+  return `<nav class="ab-tabs" role="tablist" aria-label="Leaderboard">${t('points', '#/tj-leaders', 'Points')}${t('duels', '#/tj-ranked', 'Duels W/L')}</nav>`;
+}
+
 async function screenTjLeaders() {
   const d = await hns.tj();
   lastTj = d;
   renderSideStatus();
-  const rows = d.leaders.map((p) => tjLeaderRow(p, d.totals.tricks)).join('');
-  view.innerHTML = `
-    <div class="page-head"><div class="titles"><h1>Leaderboard</h1>
-      <div class="sub">Points = the tiers of every trick you have finished, added up (a Tier 5 trick gives 5)</div></div>
-      <a class="btn ghost" href="#/tj-ranked">Ranked W/L</a></div>
-    <section class="card list" aria-label="Leaderboard" style="max-width:900px">
-      <div class="row tj-lead head"><span>#</span><span>Player</span><span>Progress</span><span class="right">Done</span><span class="right">Points</span></div>
-      ${rows || '<div class="empty">Nobody has finished a trick yet.</div>'}
-    </section>`;
+  const total = d.totals.tricks;
+  view.innerHTML = arenaBoard({
+    eyebrow: 'TRICK JUMP · POINTS FROM EVERY TRICK YOU FINISH',
+    title: 'Leaderboard',
+    tabs: tjTabs('points'),
+    players: d.leaders,
+    line: (p) => `${esc(p.points)} points · ${esc(p.completed)}/${esc(total)} tricks`,
+    cols: ['POINTS', 'PROGRESS', 'TRICKS', ''],
+    cells: (p) => [`<b>${esc(p.points)}</b>`, `<span class="tj-prog"><i style="width:${total ? Math.round((p.completed / total) * 100) : 0}%"></i></span>`, `${esc(p.completed)}/${esc(total)}`, ''],
+    empty: 'Nobody has finished a trick yet.'
+  });
 }
 
 // Ranked: 1v1 /duel results, wins / losses and W/L ratio only.
@@ -1257,31 +1158,21 @@ function screenInventory(arg, arg2) {
 
 async function screenTjRanked() {
   const r = await hns.tjRanked();
-  const rows = r.players.map(tjRankedRow).join('');
   const duel = (x) => {
-    const side = (p, i) => `<span class="tj-dside${x.winner === i ? ' won' : x.winner === -1 ? '' : ' lost'}">${avatar(p.name, 'sm', p.avatar)}<span class="ellipsis">${esc(p.name)}</span></span>`;
+    const nm = (p, k) => `<b class="${x.winner === k ? 'won' : ''}">${esc(p.name)}</b>`;
     const result = x.winner === -1 ? 'Draw' : x.reason === 'forfeit' ? 'Forfeit' : x.reason === 'time' ? 'On time' : (x.timeMs ? tjTime(x.timeMs) : '');
-    return `
-      <div class="row tj-duel">
-        <span class="tj-dvs">${side(x.a, 0)}<span class="vs">vs</span>${side(x.b, 1)}</span>
-        <span class="tj-name"><span class="ellipsis" style="font-size:13px">${esc(x.tricks || '–')}</span><span class="muted" style="font-size:12px">${x.mode === 'tricks' ? 'Tricks' : 'Trick'} · ${esc(x.map)}</span></span>
-        <span class="right tj-time" style="font-size:13px">${esc(result)}</span>
-        <span class="right muted" style="font-size:12px">${esc(when(x.date))}</span>
-      </div>`;
+    return `<div class="tjd-row">${nm(x.a, 0)}<span class="vs">vs</span>${nm(x.b, 1)}<span class="tjd-trick ellipsis">${esc(x.tricks || x.map)}</span><span class="tjd-res">${esc(result)}</span></div>`;
   };
-  view.innerHTML = `
-    <div class="page-head"><div class="titles"><h1>Ranked</h1>
-      <div class="sub">1v1 duels on the Trick Jump server · ranked by W/L ratio · type <b>/duel</b> in game to challenge someone</div></div></div>
-    <div class="cols top">
-      <section class="card list wide" aria-label="Ranked">
-        <div class="row tj-rk head"><span>#</span><span>Player</span><span class="right">W</span><span class="right">L</span><span class="right">W/L</span></div>
-        ${rows || '<div class="empty">No duels yet. Type <b>/duel</b> on the Trick Jump server, pick Trick or Tricks and challenge a player.</div>'}
-      </section>
-      <section class="card list narrow" aria-label="Latest duels">
-        <div class="card-head"><h2>Latest duels</h2><span class="small">${esc(r.duels)} played</span></div>
-        ${r.recent.map(duel).join('') || '<div class="empty">Finished duels show up here.</div>'}
-      </section>
-    </div>`;
+  view.innerHTML = arenaBoard({
+    eyebrow: 'TRICK JUMP · 1V1 DUELS · TYPE /DUEL IN GAME',
+    title: 'Ranked',
+    tabs: tjTabs('duels'),
+    players: r.players,
+    line: (p) => `${esc(p.wins)}W ${esc(p.losses)}L · ${esc(p.ratio.toFixed(2))} W/L`,
+    cols: ['W/L', 'WINS', 'LOSSES', ''],
+    cells: (p) => [`<b>${esc(p.ratio.toFixed(2))}</b>`, esc(p.wins), esc(p.losses), ''],
+    empty: 'No duels yet. Type /duel on the Trick Jump server and challenge a player.'
+  }) + (r.recent.length ? `<section class="tjd"><div class="ph-h"><h2>Latest duels</h2><span class="muted small">${esc(r.duels)} played</span></div>${r.recent.slice(0, 8).map(duel).join('')}</section>` : '');
 }
 
 
