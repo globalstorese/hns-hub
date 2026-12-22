@@ -2060,8 +2060,7 @@ async function loadPage(quiet) {
   stopInventory();
   stopReplay();
   if (typeof pzStop === 'function') pzStop();
-  if (typeof hubStop === 'function') hubStop();
-  const hash = location.hash || '#/start';
+  const hash = location.hash && location.hash !== '#/start' ? location.hash : (game === 'tj' ? '#/tj-home' : '#/play');
   const [, page, arg, arg2] = hash.split('/');
   checkCreator();
   // Each section (HNS Matches / Trick Jump) has its own pages: follow the page.
@@ -2083,7 +2082,6 @@ async function loadPage(quiet) {
     if (page === 'games') await screenGames();
     else if (GAMES[game].soon && page !== 'settings' && page !== 'start') screenComingSoon(soonKey);
     else switch (page) {
-      case 'start': await screenStart(); break;
       case 'play': screenPlay(); break;
       case 'cash': await screenCash(arg); break;
       case 'prize': await screenPrize(decodeURIComponent(arg || '')); break;

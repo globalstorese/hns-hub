@@ -476,7 +476,7 @@ function playHero(d, m) {
       <a href="#/ranked"><span>RANKED</span><b>T and CT ratings</b></a>
       <a href="#/matches"><span>YOUR LAST MIX</span><b>${d.recent ? `${esc(d.recent.map || 'Mix')} · #${esc(d.recent.id)}` : 'None yet'}</b></a>
     </section>
-    <div class="ph-h"><h2>Jump in</h2><a href="#/start">See everything</a></div>
+    <div class="ph-h"><h2>Jump in</h2></div>
     <section class="ph-cards">
       <a class="ph-card img" href="#/mix-live" style="--img:url(img/bg-ruins.jpg)">
         <span class="ph-tag">● LIVE · 30 s delay</span><b>Watch the mix</b><span>Both teams in 3D, side by side</span></a>
