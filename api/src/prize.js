@@ -427,8 +427,14 @@ async function summary(db, p, me) {
     teamA: p.kind === 'cash' ? await teamCard(db, p.team_a) : null,
     teamB: p.kind === 'cash' ? await teamCard(db, p.team_b) : null,
     map: p.state === 'open' ? '' : p.map, winner: p.winner, created: p.created, updated: p.updated, note: p.note,
-    joined: Boolean(mine)
+    joined: Boolean(mine),
+    claims: ['done'].includes(p.state) ? await claimCount(db, p.id) : null
   };
+}
+
+async function claimCount(db, id) {
+  const [[c]] = await db.query('SELECT COUNT(*) AS n, SUM(sent_at > 0) AS sent, SUM(paid_at > 0) AS paid FROM kt_prize_claims WHERE prize_id = ?', [id]);
+  return { total: Number(c.n) || 0, sent: Number(c.sent) || 0, paid: Number(c.paid) || 0 };
 }
 
 export async function overview(db, me) {

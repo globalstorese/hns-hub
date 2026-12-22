@@ -2123,7 +2123,8 @@ async function loadPage(quiet) {
   stopInventory();
   stopReplay();
   if (typeof pzStop === 'function') pzStop();
-  const hash = location.hash || (play.account && game === 'cs16' ? '#/play' : '#/home');
+  if (typeof hubStop === 'function') hubStop();
+  const hash = location.hash || '#/start';
   const [, page, arg, arg2] = hash.split('/');
   checkCreator();
   // Each section (HNS Matches / Trick Jump) has its own pages: follow the page.
@@ -2133,7 +2134,7 @@ async function loadPage(quiet) {
     setGame('cs16');
   }
   document.body.dataset.page = page || 'home';
-  const navKey = page === 'prize' ? 'cash' : page === 'match' ? 'matches' : page === 'player' ? (game === 'tj' ? '' : 'players') : page === 'login' ? 'admin' : (page === 'trick' || page === 'replay') ? 'tj' : page;
+  const navKey = page === 'prize' || page === 'teams' ? 'cash' : page === 'duel' ? 'ranked' : page === 'match' ? 'matches' : page === 'player' ? (game === 'tj' ? '' : 'players') : page === 'login' ? 'admin' : (page === 'trick' || page === 'replay') ? 'tj' : page;
   document.querySelectorAll('[data-nav]').forEach((a) => {
     a.classList.toggle('active', a.dataset.nav === navKey);
     if (a.dataset.nav === navKey) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
@@ -2143,8 +2144,9 @@ async function loadPage(quiet) {
   try {
     const soonKey = page === 'match' ? 'matches' : page === 'player' ? 'players' : page === 'login' ? 'admin' : TJ_PAGES.includes(page) ? 'tj' : (SOON_PAGES[page] ? page : 'home');
     if (page === 'games') await screenGames();
-    else if (GAMES[game].soon && page !== 'settings') screenComingSoon(soonKey);
+    else if (GAMES[game].soon && page !== 'settings' && page !== 'start') screenComingSoon(soonKey);
     else switch (page) {
+      case 'start': await screenStart(); break;
       case 'play': screenPlay(); break;
       case 'cash': await screenCash(arg); break;
       case 'prize': await screenPrize(decodeURIComponent(arg || '')); break;
@@ -2216,7 +2218,7 @@ window.addEventListener('DOMContentLoaded', async function start() {
   renderSideStatus();
   await refreshAdminLink();
   await playerGate();   // Steam sign-in first; shows the sign-in screen when signed out
-  if (!savedGame()) location.hash = '#/games'; // first start: pick a game
+  if (!savedGame()) setGame('cs16');  // first start: HNS, landing on Home
   await route();
   // Keep the player count fresh.
   setInterval(async () => {

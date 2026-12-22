@@ -56,6 +56,16 @@ async function namesFor(db, steamids) {
   return out;
 }
 
+// The server reports its own address; behind ZAP it can say 0.0.0.0 or a local IP. Then use its public IP with the reported port.
+const TJ_PUBLIC_IP = '134.255.225.64';
+function tjAddress(raw) {
+  const m = /^(\d{1,3}(?:\.\d{1,3}){3})?:?(\d{1,5})$/.exec(String(raw || '').trim());
+  if (!m) return null;
+  const ip = m[1] || '';
+  const local = !ip || /^(0\.|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
+  return (local ? TJ_PUBLIC_IP : ip) + ':' + m[2];
+}
+
 export async function liveState(db) {
   const [[live]] = await db.query('SELECT * FROM tj_live WHERE id = 1');
   if (!live || live.updated <= now() - LIVE_STALE) return null;
@@ -69,7 +79,7 @@ export async function liveState(db) {
     map: live.map,
     players: live.players,
     maxPlayers: live.max_players,
-    address: /^\d{1,3}(\.\d{1,3}){3}:\d{1,5}$/.test(live.address) && !live.address.startsWith('0.') ? live.address : null,
+    address: tjAddress(live.address),
     updated: iso(live.updated),
     online: online.map((p) => ({ id: p.steamid, name: fixText(p.name), spot: fixText(p.spot) || null, avatar: pics.get(p.steamid) || null }))
   };
@@ -180,7 +190,7 @@ export async function liveFeed(db) {
     hostname: srv.hostname,
     players: Number(srv.players),
     maxPlayers: Number(srv.max_players),
-    address: /^\d{1,3}(\.\d{1,3}){3}:\d{1,5}$/.test(srv.address) && !srv.address.startsWith('0.') ? srv.address : null
+    address: tjAddress(srv.address)
   } : null;
   if (!row || row.updated < t - FEED_STALE) return { online: false, server, map: row ? row.map : null, players: [], completed: await recentCompletions(db), chat: await recentChat(db) };
   const head0 = String(row.data || '').split('\n')[0];

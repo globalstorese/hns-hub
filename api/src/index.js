@@ -12,6 +12,7 @@ import * as friends from './friends.js';
 import * as items from './items.js';
 import * as mix from './mix.js';
 import * as prize from './prize.js';
+import * as hub from './hub.js';
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -90,6 +91,15 @@ async function route(request, env, db) {
     if (method === 'GET' && b === 'tricks' && c) return tjcreator.trickStatus(db, me, c);
     if (method === 'GET' && b === 'requests' && !c) return tjcreator.requests(db, me);
     if (method === 'POST' && b === 'requests' && c && (d === 'accept' || d === 'deny')) return tjcreator.decide(db, me, c, d, await readBody(request));
+    throw new HttpError(404, 'Not found.');
+  }
+
+  // Home page chat
+  if (a === 'hub' && b === 'chat') {
+    const me = await player.authPlayer(db, env, request);
+    if (method === 'GET' && !c) return hub.messages(db, me, url.searchParams.get('after'));
+    if (method === 'POST' && !c) return hub.send(db, me, await readBody(request));
+    if (method === 'POST' && c && d === 'delete') return hub.remove(db, me, c);
     throw new HttpError(404, 'Not found.');
   }
 

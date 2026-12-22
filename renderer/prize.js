@@ -131,10 +131,10 @@ async function screenCash(arg) {
   // The header and the admin form are drawn once; only the lists below refresh, so an
   // open form, what you typed and where you scrolled stay as they are.
   view.innerHTML = `
-    <div class="page-head"><div class="titles"><h1>Cash Matches</h1>
-      <div class="sub">Prize matches put up by KAYTOS: free to join, the winners split the prize. Leaving one bans you from prize matches for 24 hours, doubling every time.</div></div>
-      <div class="btns"><a class="btn ghost" href="#/teams">${PZ_ICON.team}${d.myTeam ? esc(d.myTeam.name) : 'Make a team'}</a>
-      ${d.admin ? `<a class="btn ghost" href="#/cash/requests">${PZ_ICON.cash}Prize requests</a>` : ''}</div></div>
+    <div class="page-head pzx-head"><div class="titles"><div class="pzx-eyebrow">PRIZE MATCHES · FREE TO JOIN</div><h1>Cash<br>Matches</h1>
+      <div class="sub">Put up by KAYTOS. The 5 winners split the prize. Leave a prize match and you are out of them for 24 hours, doubling every time.</div></div>
+      <div class="btns"><a class="btn ghost" href="#/teams">${d.myTeam ? esc(d.myTeam.name) + ' · my team' : 'Make a team'}</a>
+      ${d.admin ? `<a class="btn pzx-white" href="#/cash/requests">Prize requests</a>` : ''}</div></div>
     ${d.admin ? pzCreateForm() : ''}
     <div id="pz-dyn" class="pz-dyn"></div>`;
   pzBindCreate();
@@ -153,25 +153,30 @@ function pzPaintCash(d) {
   const cash = d.matches.filter((m) => m.kind === 'cash' && !['done', 'canceled'].includes(m.state));
   const past = d.matches.filter((m) => ['done', 'canceled'].includes(m.state));
   const unclaimed = d.claims.filter((c) => !c.sent && !c.paid);
+  const live = d.matches.filter((m) => !['done', 'canceled'].includes(m.state));
   const html = `
     ${d.ban ? `<div class="pz-banner bad">${esc(d.ban)}</div>` : ''}
     ${unclaimed.map((c) => `<a class="pz-banner win" href="#/prize/${c.prizeId}">${PZ_ICON.trophy}<span>You won <b>${esc(c.amount)}</b> in ${esc(c.title)} - send your PayPal to get it.</span></a>`).join('')}
     ${d.active ? `<a class="pz-banner live" href="#/prize/${d.active.id}">${PZ_ICON.play}<span><b>${esc(d.active.title)}</b> - ${esc(PZ_STATE[d.active.state])}. Open it.</span></a>` : ''}
-    <section class="pz-section">
-      <div class="pz-sec-head"><h2>${PZ_ICON.dice}Scramble Money Matches</h2><span class="muted small">Sign up alone. At 10 players the teams are split fairly and a map is spun.</span></div>
-      <div class="pz-grid">${scr.length ? scr.map(pzCard).join('') : '<div class="pz-empty">No scramble is open right now.</div>'}</div>
+    <section class="pzx-cards" aria-label="Prize matches">
+      ${live.length ? live.map(pzCard).join('') : `<div class="pzx-card pzx-none"><div class="pzx-kicker">NOTHING OPEN RIGHT NOW</div>
+        <div class="pzx-title">The next prize match shows up here</div><div class="pzx-small">Keep KAYTOS open: you get a notification as soon as one is posted. Make a team now to be ready for team-vs-team cash matches.</div>
+        <a class="pzx-btn dark" href="#/teams">Make a team</a></div>`}
     </section>
-    <section class="pz-section">
-      <div class="pz-sec-head"><h2>${PZ_ICON.cash}Cash Matches</h2><span class="muted small">Team vs team. The team owner signs the team up with 5 players.</span></div>
-      <div class="pz-grid">${cash.length ? cash.map(pzCard).join('') : '<div class="pz-empty">No cash match is open right now.</div>'}</div>
-    </section>
-    <div class="pz-two">
-      <section class="card pz-side-card"><h2>${PZ_ICON.jump}Longest jumps</h2>
-        ${d.lj ? `<div class="pz-mylj">Your best <b>${d.lj.best.toFixed(2)}</b> <span class="muted small">pre ${Math.round(d.lj.pre)} · ${d.lj.jumps} LJs</span></div>` : '<div class="muted small">Jump over 200 units in warm-up on the mix server: your LJ shows in chat and counts here. /ljtop and /mylj in game.</div>'}
-        <ol class="pz-ljtop">${d.ljTop.map((r) => `<li><span class="ellipsis">${esc(r.name)}</span><b>${r.best.toFixed(2)}</b></li>`).join('')}</ol>
+    <div class="pzx-bottom">
+      <section class="pzx-list"><h2>Finished</h2>
+        ${past.length ? past.map((m) => {
+          const c = m.claims;
+          const st = m.state === 'canceled' ? '<span class="pzx-st">Canceled</span>'
+            : c && c.total && c.paid >= c.total ? '<span class="pzx-st ok">Paid</span>'
+            : c && c.total ? `<span class="pzx-st gold">${c.sent}/${c.total} PayPals in</span>` : '<span class="pzx-st">Done</span>';
+          return `<a class="pzx-row" href="#/prize/${m.id}"><span class="ellipsis">${esc(m.title)}</span><span class="pzx-note ellipsis">${m.state === 'done' ? esc(m.note || 'Finished') : esc(m.note || 'Canceled')}</span><b>${esc(m.prizeText)}</b>${st}</a>`;
+        }).join('') : '<div class="pzx-small">No finished prize matches yet.</div>'}
       </section>
-      <section class="card pz-side-card"><h2>${PZ_ICON.trophy}Recent</h2>
-        ${past.length ? `<ul class="pz-past">${past.map((m) => `<li><a href="#/prize/${m.id}"><span class="ellipsis">${esc(m.title)}</span><span class="muted small">${m.state === 'done' ? esc(m.note || 'Finished') : 'Canceled'}</span><b>${esc(m.prizeText)}</b></a></li>`).join('')}</ul>` : '<div class="muted small">No finished prize matches yet.</div>'}
+      <section class="pzx-list"><h2>Longest jumps</h2>
+        ${d.lj ? `<div class="pzx-mylj">Your best <b>${d.lj.best.toFixed(2)}</b> <span>pre ${Math.round(d.lj.pre)} · ${d.lj.jumps} LJs</span></div>` : ''}
+        ${d.ljTop.length ? d.ljTop.slice(0, 8).map((r, i) => `<div class="pzx-row lj"><span class="pzx-rank${i === 0 ? ' top' : ''}">${String(i + 1).padStart(2, '0')}</span><span class="ellipsis">${esc(r.name)}</span><b>${r.best.toFixed(2)}</b></div>`).join('')
+          : '<div class="pzx-small">Jump over 200 units on the mix server: your LJ counts here. /lj, /mylj and /ljtop in game.</div>'}
       </section>
     </div>`;
   if (html === pz.cashHtml) return;   // nothing changed: leave the page alone
@@ -189,27 +194,42 @@ function pzPaintCash(d) {
 
 function pzCard(m) {
   const full = m.count >= m.size;
-  let middle;
-  if (m.kind === 'cash') {
-    const slot = (t) => t ? `<span class="pz-slot filled"><b>${esc(t.name)}</b><span>${esc(t.tag)} · ${t.wins}W ${t.losses}L</span></span>` : '<span class="pz-slot">Open slot</span>';
-    middle = `<div class="pz-vs">${slot(m.teamA)}<span class="pz-prize"><b>${esc(m.prizeText)}</b><span>${esc(m.shareText)} each</span></span>${slot(m.teamB)}</div>`;
-  } else {
-    const dots = Array.from({ length: m.size }, (_, i) => `<i class="${i < m.count ? 'on' : ''}"></i>`).join('');
-    middle = `<div class="pz-scr"><span class="pz-prize big"><b>${esc(m.prizeText)}</b><span>${esc(m.shareText)} each for the 5 winners</span></span>
-      <div class="pz-dots" aria-label="${m.count} of ${m.size} signed up">${dots}</div><div class="muted small">${m.count}/${m.size} signed up</div></div>`;
+  const isLive = ['server', 'playing'].includes(m.state);
+  const nameA = m.kind === 'cash' ? (m.teamA ? m.teamA.name : 'Team A') : 'Team A';
+  const nameB = m.kind === 'cash' ? (m.teamB ? m.teamB.name : 'Team B') : 'Team B';
+  const kindText = m.kind === 'cash' ? 'TEAM VS TEAM' : 'SCRAMBLE';
+  if (isLive) {
+    const img = PZ_MAP_IMG[String(m.map || '').replace(/^.*?_/, '')] || 'img/bg-ruins.jpg';
+    return `<article class="pzx-card pzx-live" style="--img:url(${img})">
+      <div class="pzx-tags"><span class="pzx-livetag">● LIVE</span><span class="pzx-delay">30 s delay</span></div>
+      <div class="pzx-live-body">
+        <div class="pzx-kicker">${kindText} · ${esc(m.prizeText)}</div>
+        <div class="pzx-title big">${esc(nameA)}<br><span>VS</span> ${esc(nameB)}</div>
+        <a class="pzx-btn white" href="#/prize/${m.id}">Watch</a>
+      </div></article>`;
   }
-  let act = `<a class="btn ghost sm" href="#/prize/${m.id}">Open</a>`;
-  if (m.kind === 'scramble' && m.state === 'open') {
-    act = m.joined
-      ? `<button class="btn ghost sm" type="button" data-pzleave="${m.id}">Leave</button><a class="btn ghost sm" href="#/prize/${m.id}">Open</a>`
-      : `<button class="btn primary sm" type="button" data-pzjoin="${m.id}"${full ? ' disabled' : ''}>Join</button><a class="btn ghost sm" href="#/prize/${m.id}">Open</a>`;
+  if (m.kind === 'scramble') {
+    const segs = Array.from({ length: m.size }, (_, i) => `<i class="${i < m.count ? 'on' : ''}"></i>`).join('');
+    let btn = `<a class="pzx-btn dark" href="#/prize/${m.id}">Open · ${esc(PZ_STATE[m.state])}</a>`;
+    if (m.state === 'open') btn = m.joined
+      ? `<button class="pzx-btn dark" type="button" data-pzleave="${m.id}">Leave · ${m.count}/${m.size}</button>`
+      : `<button class="pzx-btn dark" type="button" data-pzjoin="${m.id}"${full ? ' disabled' : ''}>Join · ${m.count}/${m.size}</button>`;
+    return `<article class="pzx-card pzx-gold${m.joined ? ' mine' : ''}">
+      <div class="pzx-top"><span>SCRAMBLE</span><span>${m.joined ? "YOU'RE IN" : esc(PZ_STATE[m.state]).toUpperCase()}</span></div>
+      <a class="pzx-title" href="#/prize/${m.id}">${esc(m.title)}</a>
+      <div class="pzx-money">${esc(m.prizeText)}</div>
+      <div class="pzx-small">${esc(m.shareText)} each for the 5 winners</div>
+      <div class="pzx-segs" aria-label="${m.count} of ${m.size} signed up">${segs}</div>
+      ${btn}</article>`;
   }
-  return `<article class="card pz-card ${m.state}${m.joined ? ' mine' : ''}">
-    <div class="pz-card-top"><span class="pill ${m.state === 'open' ? 'on' : ''}">${esc(PZ_STATE[m.state])}</span>${m.joined ? '<span class="pill pz-you">You\'re in</span>' : ''}<span class="pz-title ellipsis">${esc(m.title)}</span></div>
-    ${middle}
-    ${m.note && m.state === 'open' ? `<div class="muted small">${esc(m.note)}</div>` : ''}
-    <div class="btns">${act}</div>
-  </article>`;
+  const open = (m.teamA ? 0 : 1) + (m.teamB ? 0 : 1);
+  const slot = (t) => t ? `<span class="pzx-slot filled"><b>${esc(t.name)}</b><span>${t.wins}W ${t.losses}L</span></span>` : '<span class="pzx-slot">Open slot</span>';
+  return `<article class="pzx-card pzx-dark${m.joined ? ' mine' : ''}">
+    <div class="pzx-top"><span>TEAM VS TEAM</span><span class="lime">${m.state === 'open' ? (open ? open + (open === 1 ? ' SLOT' : ' SLOTS') + ' OPEN' : 'FULL') : esc(PZ_STATE[m.state]).toUpperCase()}</span></div>
+    <a class="pzx-title" href="#/prize/${m.id}">${esc(m.title)}</a>
+    <div class="pzx-vs">${slot(m.teamA)}<span class="pzx-money sm">${esc(m.prizeText)}</span>${slot(m.teamB)}</div>
+    <div class="pzx-small">${esc(m.shareText)} each · team owner signs up 5 players</div>
+    <a class="pzx-btn lime" href="#/prize/${m.id}">${m.joined ? 'Open match' : open && m.state === 'open' ? 'Sign up my team' : 'Open match'}</a></article>`;
 }
 
 function pzCreateForm() {
@@ -654,6 +674,9 @@ async function pzWatch() {
     const tag = document.getElementById('nav-cash-tag');
     const nav = document.getElementById('nav-cash');
     if (tag) tag.textContent = r.top ? r.top : 'Prizes';
+    const was = pz.top;
+    pz.top = r.top || ''; pz.open = Boolean(r.open);
+    if (was !== pz.top && typeof onPlayPage === 'function' && onPlayPage()) renderPlay();
     if (nav) nav.classList.toggle('has-open', Boolean(r.open));
     const key = r.active ? r.active.id + ':' + r.active.state : '';
     if (r.active && key !== pz.lastActive && (r.active.state === 'lobby' || r.active.state === 'server')) {

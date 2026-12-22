@@ -380,11 +380,9 @@ function renderPlay() {
     html = matchRoom(m, true);
   } else {
     html = `
-      <div class="page-head"><div class="titles"><h1>Play</h1>
-        <div class="sub">5v5 Hide'n'Seek mixes: the two highest-rated players captain and pick, maps get banned, a coin flip decides who starts as T.</div></div></div>
-      ${queueHero(d.queue, m)}
-      ${d.recent ? recentCard(d.recent) : ''}
-      ${m ? `<section class="spectate" aria-label="Mix on the server now"><div class="overline">On the server now</div>${matchRoom(m, false)}</section>` : howItWorks()}`;
+      ${playHero(d, m)}
+      ${d.queue.inQueue || d.queue.count ? queueHero(d.queue, m) : ''}
+      ${m ? `<section class="spectate" aria-label="Mix on the server now"><div class="overline">On the server now</div>${matchRoom(m, false)}</section>` : ''}`;
   }
   if (html !== play.lastHtml) {
     play.lastHtml = html;
@@ -445,6 +443,47 @@ function queueHero(q, active) {
         <ul class="q-slots">${slots.join('')}</ul>
         ${extra}
       </div>
+    </section>`;
+}
+
+// The Play page hero (Arena): big title over the map, Join queue, a strip of what's on, and three ways in.
+function playHero(d, m) {
+  const q = d.queue;
+  const live = typeof lastService !== 'undefined' ? lastService : null;
+  const top = (typeof pz !== 'undefined' && pz.top) || '';
+  const liveText = m && !m.mine
+    ? `${esc(m.map || 'Mix')} · ${esc(STATE_LABEL[m.state] || m.state)}`
+    : live && live.players ? `${esc(live.map)} · ${esc(live.players)} on` : 'No mix right now';
+  const btn = q.inQueue
+    ? `<button class="btn ghost big ph-btn" type="button" data-qleave>${ICON_X}Leave queue</button>`
+    : `<button class="btn primary big ph-btn" type="button" data-qjoin>${ICON_PLAY}Join queue</button>`;
+  const faces = Array.from({ length: Math.min(q.count, 4) }, (_, i) => `<span class="ph-face">${i === 0 && q.inQueue ? esc((play.account && play.account.name || 'Y')[0]) : '?'}</span>`).join('')
+    + (q.count > 4 ? `<span class="ph-face more">+${q.count - 4}</span>` : '');
+  return `
+    <section class="ph-hero">
+      <div class="ph-eyebrow">HIDE AND SEEK · CS 1.6 · 5V5 SKILL MIX</div>
+      <h1 class="ph-title">Survive.<br>Or seek.</h1>
+      <p class="ph-sub">Queue up, get picked by a captain, ban maps and play a 10 minute timer mix on the KAYTOS server.</p>
+      <div class="ph-row">
+        ${btn}
+        <div class="ph-count"><b>${esc(q.count)}<span>/${esc(q.size)}</span></b><span>${q.inQueue ? `in queue · <span data-since="${esc(q.joined)}">0:00</span>` : 'in queue right now'}</span></div>
+        ${faces ? `<div class="ph-faces">${faces}</div>` : ''}
+      </div>
+    </section>
+    <section class="ph-strip" aria-label="What's on">
+      <a href="#/mix-live"><span>LIVE NOW</span><b>${liveText}</b></a>
+      <a href="#/cash"><span>CASH MATCHES</span><b>${top ? `Open · <em>${esc(top)}</em>` : 'Nothing open'}</b></a>
+      <a href="#/ranked"><span>RANKED</span><b>T and CT ratings</b></a>
+      <a href="#/matches"><span>YOUR LAST MIX</span><b>${d.recent ? `${esc(d.recent.map || 'Mix')} · #${esc(d.recent.id)}` : 'None yet'}</b></a>
+    </section>
+    <div class="ph-h"><h2>Jump in</h2><a href="#/start">See everything</a></div>
+    <section class="ph-cards">
+      <a class="ph-card img" href="#/mix-live" style="--img:url(img/bg-ruins.jpg)">
+        <span class="ph-tag">● LIVE · 30 s delay</span><b>Watch the mix</b><span>Both teams in 3D, side by side</span></a>
+      <a class="ph-card gold" href="#/cash"><span class="ph-kick">CASH MATCHES</span><b class="ph-money">${top ? esc(top) : '$'}</b>
+        <span>${top ? 'Open now · sign up' : 'Prize matches by KAYTOS'}</span><i class="ph-arrow" aria-hidden="true">→</i></a>
+      <a class="ph-card img" href="#/duel" style="--img:url(img/game-hns.jpg)">
+        <span class="ph-tag dark">1V1</span><b>Duel someone</b><span>/duel or /versus, then /start</span></a>
     </section>`;
 }
 

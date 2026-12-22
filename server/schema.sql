@@ -732,3 +732,13 @@ CREATE TABLE IF NOT EXISTS kt_lj_jumps (
   KEY idx_steam (steamid),
   KEY idx_prize (prize_id)
 ) DEFAULT CHARSET=utf8mb4;
+
+-- Home page chat on the website (the API also creates it if missing). Newest 500 kept.
+CREATE TABLE IF NOT EXISTS kt_site_chat (
+  id        INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  at        INT UNSIGNED NOT NULL DEFAULT 0,
+  steamid   VARCHAR(32)  NOT NULL,
+  name      VARCHAR(64)  NOT NULL DEFAULT '',
+  text      VARCHAR(240) NOT NULL DEFAULT '',
+  KEY idx_at (at)
+) DEFAULT CHARSET=utf8mb4;
