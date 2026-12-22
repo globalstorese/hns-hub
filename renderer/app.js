@@ -1245,15 +1245,23 @@ async function screenReplay(id) {
 
 // Mix Live & Replays: the mix server in 3D. Terrorists left, Counter-Terrorists right
 // (same moment in both), and every round of the last 15 mixes to replay below.
+// A picture for a map name (our own map shots; others get a dark gradient).
+function mapImg(map) {
+  const m = String(map || '').toLowerCase();
+  if (m.includes('brick')) return 'img/bg-brick-world.jpg';
+  if (m.includes('ruins')) return 'img/bg-ruins.jpg';
+  if (m.includes('floppy')) return 'img/bg-floppytown.jpg';
+  return 'img/game-hns.jpg';
+}
+
 async function screenMixLive() {
   view.innerHTML = `
-    <section class="page-head">
-      <div><h1>Live &amp; Replays</h1>
-      <p class="sub">The mix server in 3D: Terrorists on the left, Counter-Terrorists on the right, both at exactly the same moment. Live gameplay is shown <b>30 seconds</b> after it happens. Below, replay any round of the last 15 mixes.</p></div>
-    </section>
+    <div class="lvx-head"><div class="pzx-tags"><span class="pzx-livetag">● LIVE</span><span class="pzx-delay">30 s delay</span></div>
+      <h1>Watch the mix</h1><p class="lvx-sub">Terrorists left, Counter-Terrorists right, 30 seconds behind the game.</p></div>
     <div id="mx-live"><div class="card loading">Loading live gameplay…</div></div>
+    <div class="ph-h"><h2>Round replays</h2><span class="muted small">The last 15 mixes</span></div>
+    <div class="lvx-mixes" id="mx-cards"></div>
     <section class="card mx-rep-card">
-      <div class="card-head"><h2>Round replays</h2><span class="small muted">The last 15 mixes</span></div>
       <div class="lv-rep-head mx-rep-pick">
         <label class="lv-pick grow"><span>Mix</span><select id="mx-mix" aria-label="Mix"></select></label>
         <label class="lv-pick"><span>Round</span><select id="mx-round" aria-label="Round"></select></label>
@@ -1303,6 +1311,20 @@ async function screenMixLive() {
       repBox.innerHTML = `<div class="empty">${esc(cleanError(err))}</div>`;
     }
   };
+  const cards = document.getElementById('mx-cards');
+  const paintCards = () => {
+    if (!cards) return;
+    cards.innerHTML = mixes.slice(0, 8).map((m) => `<button type="button" class="lvx-mix${m.key === mixSel.value ? ' on' : ''}" data-mx="${esc(m.key)}" style="--img:url(${esc(mapImg(m.map))})">
+      <b>${esc(mapName(m.map))}</b><span>${esc(when(m.started))} · ${m.rounds.length} rounds${m.result ? ' · ' + esc(m.result) : ''}</span></button>`).join('');
+  };
+  if (cards) cards.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-mx]');
+    if (!b) return;
+    mixSel.value = b.dataset.mx;
+    mixSel.dispatchEvent(new Event('change'));
+  });
+  mixSel.addEventListener('change', paintCards);
+  paintCards();
   mixSel.addEventListener('change', () => { fillRounds(); play(); });
   roundSel.addEventListener('change', play);
   fillRounds();
@@ -1788,42 +1810,68 @@ async function screenPlayer(id) {
     </a>`).join('') : '';
 
   const s64 = steam64(p.steam);
+  // rating line: average of T and CT after each rated mix, oldest first
+  let lt = rk ? rk.t.rating : 1000, lc = rk ? rk.ct.rating : 1000;
+  const pts = [];
+  if (rk) {
+    const hist = [...rk.history];
+    // history is newest first: walk back from the current ratings
+    pts.push((lt + lc) / 2);
+    for (const c of hist) {
+      if (c.t) lt = c.t.before;
+      if (c.ct) lc = c.ct.before;
+      pts.push((lt + lc) / 2);
+    }
+    pts.reverse();
+  }
+  const line = (() => {
+    if (pts.length < 2) return '<div class="pzx-small">The rating line shows up after a few rated mixes.</div>';
+    const W = 640, H = 170, lo = Math.min(...pts) - 5, hi = Math.max(...pts) + 5;
+    const xy = pts.map((v, k) => [(k / (pts.length - 1)) * (W - 20) + 10, H - 10 - ((v - lo) / (hi - lo)) * (H - 20)]);
+    const d = xy.map(([x, y], k) => (k ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1)).join(' ');
+    const [ex, ey] = xy[xy.length - 1];
+    return `<svg class="pf-line" viewBox="0 0 ${W} ${H}" role="img" aria-label="5v5 rating over the last ${pts.length} mixes"><path d="${d}"/><circle cx="${ex}" cy="${ey}" r="6"/></svg>`;
+  })();
+  const avg5 = rk ? Math.round((rk.t.rating + rk.ct.rating) / 2) : null;
+  const strip = [
+    ['5V5 RATING', avg5 != null ? avg5 : '–', ''],
+    ['WIN RATE', pct(p.winRate), ''],
+    ['AVG SURVIVE', mmss(p.avgSurv), ''],
+    ['STABS / MIX', p.stabsPerMix.toFixed(1), ''],
+    ['BEST SURVIVE', mmss(p.bestSurv), 'gold']
+  ].map(([k, v, c]) => `<div><span>${k}</span><b class="${c}">${esc(v)}</b></div>`).join('');
+  const side = (cls, label, big, sub, href) => `<a class="pf-side ${cls}" href="${href}"><span class="pf-sk">${label}</span><b>${esc(big)}</b><span>${sub}</span></a>`;
+  const matches = p.recent.slice(0, 6).map((m) => `
+    <a class="pf-m" href="#/match/${encodeURIComponent(m.matchId)}"><b class="${m.won ? 'w' : 'l'}">${m.won ? 'WIN' : 'LOSS'}</b>
+      <span class="ellipsis">${esc(m.map)}</span><span class="pf-ms">${esc(m.stabs)} stabs · ${esc(mmss(m.avgSurv))} alive</span><span class="pf-md">${esc(when(m.date))}</span></a>`).join('');
   view.innerHTML = `
-    <a class="back" href="#/players">${ICON_BACK}All players</a>
-    <section class="profile-head" aria-label="Player" data-steamid="${esc(p.steam)}">
-      ${avatar(p.name, true, p.avatar)}
-      <div class="titles">
-        <div class="name-line"><h1>${esc(p.name)}</h1>${p.online ? '<span class="pill on"><span class="dot"></span>On the server</span>' : ''}</div>
-        <div class="sub">${esc(p.steam)}${p.firstSeen ? ' · First seen ' + esc(dayFmt.format(new Date(p.firstSeen))) : ''}</div>
+    <section class="profile-head pf-head" aria-label="Player" data-steamid="${esc(p.steam)}">
+      <div class="pf-av">${p.avatar ? `<img src="${esc(p.avatar)}" alt="">` : esc((Array.from(String(p.name)).find((c) => /\p{L}|\p{N}/u.test(c)) || '?').toUpperCase())}</div>
+      <div class="pf-names">
+        <div class="pf-eyebrow">${p.online ? 'ON THE SERVER NOW' : p.firstSeen ? 'PLAYING SINCE ' + esc(dayFmt.format(new Date(p.firstSeen))).toUpperCase() : 'KAYTOS PLAYER'}</div>
+        <h1>${esc(p.name)}</h1>
       </div>
-      ${s64 ? `<a class="btn ghost" href="#" data-steam="${esc(s64)}">${ICON_EXT}Steam profile</a>` : ''}
+      ${s64 ? `<a class="btn ghost" href="#" data-steam="${esc(s64)}">Steam</a>` : ''}
     </section>
-    ${rk ? `<section class="rank-cards" aria-label="Ranked">${rankCard('5v5 · T Elo', 't', rk.t)}${rankCard('5v5 · CT Elo', 'ct', rk.ct)}${duelCard}</section>` : ''}
-    <section class="tiles" aria-label="Stats">${tiles}</section>
-    <div class="cols">
-      <section class="card chart" aria-label="Survive time per mix">
-        <div style="display:flex;justify-content:space-between;align-items:baseline"><h2>Avg survive per mix</h2><span class="sub" style="font-size:13px">Last ${last10.length} mixes</span></div>
-        <div class="bars" role="img" aria-label="Average survive time per round as TT over the last ${last10.length} mixes">${bars}</div>
-        <div class="legend"><span><i style="background:var(--b)"></i>Won</span><span><i style="background:#3a414d"></i>Lost</span></div>
-      </section>
-      <section class="card list wide" aria-label="Recent mixes">
-        <div class="card-head"><h2>Recent mixes</h2></div>
-        <div class="row row-recent head"><span></span><span></span><span class="right">Survive</span><span class="right">K / D</span><span class="right">Stabs</span></div>
-        ${recent || '<div class="empty">No mixes yet.</div>'}
-      </section>
+    <section class="pf-strip" aria-label="Stats">${strip}</section>
+    <div class="pf-grid">
+      <div class="pf-main">
+        <h2 class="pf-h">Rating</h2>
+        ${line}
+        <h2 class="pf-h">Matches</h2>
+        ${matches || '<div class="pzx-small">No mixes yet.</div>'}
+      </div>
+      <aside class="pf-aside">
+        ${rk ? side('t', 'AS TERRORIST', rk.t.rating, `${tierName(rk.t.rating, rk.t.matches)} · ${esc(rk.t.matches)} mixes${rk.t.rank ? ' · #' + esc(rk.t.rank) : ''}`, '#/ranked/t') : ''}
+        ${rk ? side('ct', 'AS COUNTER-TERRORIST', rk.ct.rating, `${tierName(rk.ct.rating, rk.ct.matches)} · ${esc(rk.ct.matches)} mixes${rk.ct.rank ? ' · #' + esc(rk.ct.rank) : ''}`, '#/ranked/ct') : ''}
+        ${du ? side('duel', '1V1 RANKED', du.rating, `${esc(du.wins)} wins · ${esc(du.losses)} losses`, '#/duel') : ''}
+      </aside>
     </div>
-    ${rk ? `
-    <section class="card list" aria-label="Rating history">
-      <div class="card-head"><h2>Rating history</h2><span class="small">5v5 rating after each mix</span></div>
-      <div class="row row-rhist head"><span>Mix</span><span class="right">T Elo</span><span class="right">CT Elo</span></div>
-      ${rankHistory || '<div class="empty">No rated mixes yet.</div>'}
-    </section>` : ''}
-    ${duelHistory ? `
-    <section class="card list" aria-label="1v1 results">
-      <div class="card-head"><h2>1v1 results</h2><a class="small" href="#/duel">1v1 leaderboard</a></div>
-      ${duelHistory}
-    </section>` : ''}
     ${tjProfileCard(p.tj)}`;
+}
+
+function tierName(rating, matches) {
+  return matches >= PLACEMENT ? esc(tierOf(rating).name) : 'Placement';
 }
 
 async function screenSettings() {
