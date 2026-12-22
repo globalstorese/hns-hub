@@ -43,6 +43,7 @@ type Settings struct {
 	PCBoost     bool               `json:"pcBoost"`
 	FSOOff      bool               `json:"fsoOff"`
 	Skin        string             `json:"skin"`
+	RadarMaps   bool               `json:"radarMaps"`
 }
 
 type HudItem struct {
@@ -61,11 +62,12 @@ type Store struct {
 	Practice     map[string]any    `json:"practice"`
 	PowerRestore string            `json:"powerRestore"`
 	Written      map[string]string `json:"written"`
+	Radar        map[string]string `json:"radar"`
 }
 
 func defaultStore() Store {
 	return Store{
-		Settings: Settings{FpsMax: 100, RawInput: true, HighPrio: true, NetRates: true, Fullscreen: true, ShowFps: true, Coach: true, Hud: true, Accent: "ocean", SnapSmooth: true},
+		Settings: Settings{FpsMax: 100, RawInput: true, HighPrio: true, NetRates: true, Fullscreen: true, ShowFps: true, Coach: true, Hud: true, Accent: "ocean", SnapSmooth: true, RadarMaps: true},
 		Tabs:     []string{"KAYTOS", "HNS", "Trick Jump"},
 		Favs: []Fav{
 			{Addr: "134.255.252.60:27017", Name: "KAYTOS MIX", Tab: "KAYTOS"},

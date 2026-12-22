@@ -209,7 +209,7 @@ $('#addFriend').addEventListener('submit', async (e) => {
 
 /* ---------- practice ---------- */
 const P = { map: '', gravity: 800, air: 100, noclip: true, noclipKey: 'v', hp: 100, checkpoints: true };
-const mapImg = (m) => /ruin/i.test(m) ? 'img/ruins.jpg' : /brick/i.test(m) ? 'img/brick.jpg' : /floppy|tj_/i.test(m) ? 'img/floppy.jpg' : '';
+const mapImg = (m) => (RD.on && (RD.maps || []).some((x) => x.map === m && x.status === 'ours')) ? `/radarimg/${encodeURIComponent(m)}.png` : /ruin/i.test(m) ? 'img/ruins.jpg' : /brick/i.test(m) ? 'img/brick.jpg' : /floppy|tj_/i.test(m) ? 'img/floppy.jpg' : '';
 function renderMaps() {
   const q = $('#mapSearch').value.trim().toLowerCase();
   const maps = S.maps.filter((m) => m.toLowerCase().includes(q));
@@ -303,6 +303,30 @@ $('#demoCheck').addEventListener('click', async () => {
   const f = $('#demoPick').value; if (!f) return;
   try { showFps(await api('fpsResult', { file: f }), f); } catch (e) { toast(e.message, true); }
 });
+
+/* ---------- radar maps ---------- */
+let RD = { on: true, maps: [] }, radarBusy = false;
+function renderRadar() {
+  $('#radarOn').setAttribute('aria-checked', RD.on);
+  const ms = RD.maps || [];
+  const ours = ms.filter((m) => m.status === 'ours').length;
+  $('#radarCount').textContent = RD.on ? (ms.length ? `${ours} maps with a clean radar` : 'Drawing your maps…') : 'Off: servers\' own overviews are used';
+  const v = Date.now();
+  $('#radarGrid').innerHTML = RD.on ? ms.filter((m) => m.status !== 'valve').map((m) => `<div class="rc">
+    ${m.status === 'ours' ? `<img src="/radarimg/${esc(m.map)}.png?v=${v}" alt="Top-down layout of ${esc(m.map)}" loading="lazy">` : `<div class="ph2">${esc(m.note || 'Could not draw this map')}</div>`}
+    <div class="b"><b>${esc(m.map)}</b><span class="${m.status === 'ours' ? 'ok' : 'bad'}">${m.status === 'ours' ? 'Ready' : 'Failed'}</span></div></div>`).join('') : '';
+}
+async function loadRadar() { try { RD = await api('radar'); } catch (e) {} renderRadar(); renderMaps(); }
+async function setRadar(on, force) {
+  if (radarBusy) return; radarBusy = true;
+  RD.on = on; renderRadar();
+  if (on) $('#radarCount').textContent = 'Drawing your maps…';
+  try { RD = await api('radarSet', { on, force: !!force }); toast(on ? 'Radar maps ready. They show the next time a map loads.' : 'Servers\' own overviews are back'); }
+  catch (e) { toast(e.message, true); }
+  radarBusy = false; renderRadar(); renderMaps();
+}
+$('#radarOn').addEventListener('click', () => setRadar(!RD.on));
+$('#radarRedo').addEventListener('click', () => setRadar(true, true));
 
 /* ---------- skins ---------- */
 let SK = null;
@@ -417,6 +441,7 @@ async function boot() {
   renderTabs(); renderServers(); renderFriends(); renderMaps(); renderSeg(); hint(); renderSwitches(); renderVM();
   initHud();
   loadSkins();
+  loadRadar(); setInterval(loadRadar, 20000);
   const fm = $('#fpsMap');
   fm.innerHTML = S.maps.map((m) => `<option${m === (P.map || 'de_dust2') ? ' selected' : ''}>${esc(m)}</option>`).join('');
   loadDemos();

@@ -19,6 +19,7 @@
     <button class="nav on" data-page="play"><span class="ic">▶</span>Servers</button>
     <button class="nav" data-page="friends"><span class="ic">☻</span>Friends<span class="pill" id="friendsCount" hidden></span></button>
     <button class="nav" data-page="practice"><span class="ic">◎</span>Practice</button>
+    <button class="nav" data-page="radar"><span class="ic">⌖</span>Radar maps</button>
     <button class="nav" data-page="coach"><span class="ic">✦</span>Coach &amp; HUD</button>
     <button class="nav" data-page="skins"><span class="ic">◆</span>Skins</button>
     <button class="nav" data-page="viewmodel"><span class="ic">✋</span>Viewmodel</button>
@@ -75,6 +76,20 @@
       <button class="big" id="startPractice">▶ START PRACTICE</button>
       <span class="hint" id="practiceHint"></span>
     </div>
+  </section>
+
+  <!-- RADAR -->
+  <section class="page" id="page-radar">
+    <header class="ph">
+      <div><div class="kick">Your radar shows the real map</div><h1>Radar maps</h1></div>
+      <div class="row"><span class="small" style="margin:0">Clean radar</span><button class="sw" id="radarOn" role="switch" aria-label="Clean radar maps"></button></div>
+    </header>
+    <div class="panel radarinfo">
+      <p>Happy Benji draws every map you have from above, coloured by height: <b class="lo">dark = street level</b>, <b class="mid">teal and green = boxes and low roofs</b>, <b class="hi">yellow and orange = the highest roofs</b>. Walls and edges are outlined. Your radar and the overview (spectating) use it, so the dots match where people really are.</p>
+      <p class="small">New maps you download get one automatically within 20 seconds. It shows the next time that map loads. Valve's own maps keep their normal overview. Turn the switch off to put the servers' overviews back.</p>
+      <div class="row"><button class="btn ghost" id="radarRedo">Redraw all</button><span class="small" id="radarCount" style="margin:0"></span></div>
+    </div>
+    <div class="radars" id="radarGrid"></div>
   </section>
 
   <!-- COACH & HUD -->

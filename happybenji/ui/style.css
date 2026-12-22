@@ -268,3 +268,18 @@ select{height:42px;border-radius:12px;border:1px solid var(--line2);background:r
 .sk.on .use{background:var(--cyan);color:#07041a;border-color:var(--cyan);pointer-events:none}
 .sk.busy .use{opacity:.6;pointer-events:none}
 .sk .dl{position:absolute;right:10px;top:10px;font-size:11px;padding:3px 8px;border-radius:99px;background:rgba(7,4,26,.8);color:var(--muted)}
+
+/* radar */
+.radarinfo{margin-bottom:20px;padding:16px 22px}
+.radarinfo p{margin:6px 0;color:var(--muted);line-height:1.6}
+.radarinfo b.lo{color:#7f95d6}.radarinfo b.mid{color:#5fe0c0}.radarinfo b.hi{color:#ffb35c}
+.radarinfo .row{margin-top:10px}
+.radars{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+.rc{border-radius:16px;overflow:hidden;border:1px solid var(--line);background:var(--panel);transition:transform .18s var(--ease),border-color .2s,box-shadow .2s}
+.rc:hover{transform:translateY(-3px);border-color:rgba(30,155,255,.7);box-shadow:0 0 20px rgba(30,155,255,.25)}
+.rc img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;background:#0a0a14}
+.rc .ph2{aspect-ratio:4/3;display:grid;place-items:center;color:var(--dim);font-size:13px;background:#0a0a14}
+.rc div.b{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 12px}
+.rc b{font:700 14px Chakra;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rc span{font-size:11px;color:var(--dim);white-space:nowrap}
+.rc span.ok{color:var(--lime)}.rc span.bad{color:var(--pink)}

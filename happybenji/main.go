@@ -19,7 +19,7 @@ import (
 //go:embed ui
 var uiFS embed.FS
 
-const Version = "1.2.0"
+const Version = "1.3.0"
 
 type App struct {
 	HL             string
@@ -29,6 +29,8 @@ type App struct {
 	mu             sync.Mutex
 	token          string
 	watching       bool
+	radarMu        sync.Mutex
+	radarList      []RadarMap
 	boostNote      string
 	fpsTestStarted time.Time
 }
@@ -55,6 +57,7 @@ func main() {
 	os.MkdirAll(app.Data, 0o755)
 	app.load()
 	app.boostRecover()
+	go app.radarWatch()
 
 	tb := make([]byte, 16)
 	rand.Read(tb)
@@ -69,6 +72,7 @@ func main() {
 	mux.Handle("/", noCache(http.FileServer(http.FS(sub))))
 	mux.HandleFunc("/api/", app.api)
 	mux.HandleFunc("/skinimg/", app.skinPreview)
+	mux.HandleFunc("/radarimg/", app.radarImg)
 	srv := &http.Server{Handler: mux}
 	go srv.Serve(ln)
 	url := fmt.Sprintf("http://%s/#t=%s", ln.Addr().String(), app.token)
@@ -226,6 +230,23 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	case "viewmodelReset":
 		n, err := ResetViewmodel()
 		reply(w, map[string]int{"files": n}, err)
+	case "radar":
+		reply(w, map[string]any{"on": a.Settings.RadarMaps, "maps": a.radarList}, nil)
+	case "radarSet":
+		var on, force bool
+		get("on", &on)
+		get("force", &force)
+		a.Settings.RadarMaps = on
+		a.save()
+		a.mu.Unlock()
+		var res []RadarMap
+		if on {
+			res = a.RadarAll(force)
+		} else {
+			a.RadarRestore()
+		}
+		a.mu.Lock()
+		reply(w, map[string]any{"on": on, "maps": res}, nil)
 	case "skins":
 		a.mu.Unlock()
 		idx, err := a.SkinIndex()
