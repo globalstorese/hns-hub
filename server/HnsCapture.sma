@@ -87,6 +87,7 @@ new Float:g_fFreeze;
 new Float:g_fLastTick;
 new bool:g_bSudden;
 new g_iTickNo;
+new bool:g_bEmpty = true;                // nobody was on the server a moment ago
 new g_iRound;
 
 // Captains and /ready
@@ -135,7 +136,7 @@ public plugin_precache() {
 }
 
 public plugin_init() {
-	register_plugin("Match: Capture", "1.4", "Benji");
+	register_plugin("Match: Capture", "1.4.1", "Benji");
 
 	g_pPoints   = create_cvar("hns_cap_points", "15", FCVAR_NONE, "Points to win (6-15)", true, 6.0, true, 15.0);
 	g_pTime     = create_cvar("hns_cap_time", "15", FCVAR_NONE, "Game length in minutes (5, 15 or 20)", true, 1.0, true, 60.0);
@@ -1439,6 +1440,27 @@ keep_airaccelerate() {
 	}
 }
 
+// An empty server is put in deathmatch by the match system (every 30 seconds), and that mode is also
+// remembered for the next map. Capture needs the warm-up, so go back to it for the first player.
+check_empty() {
+	new players[MAX_PLAYERS], num;
+	get_players(players, num, "ch");
+	if (!num) {
+		g_bEmpty = true;
+		return;
+	}
+	if (!g_bEmpty) {
+		return;
+	}
+	g_bEmpty = false;
+	if (g_iState != ST_OFF || g_bReadyPhase) {
+		return;
+	}
+	switch (hns_get_mode()) {
+		case MODE_PUB, MODE_DM, MODE_DM_1TT, MODE_ZM, MODE_RETAKE: hns_set_mode(MODE_TRAINING);
+	}
+}
+
 public taskTick() {
 	keep_airaccelerate();
 
@@ -1446,6 +1468,9 @@ public taskTick() {
 	new Float:dt = now - g_fLastTick;
 	g_fLastTick = now;
 	g_iTickNo++;
+	if (g_iTickNo % 5 == 0) {
+		check_empty();
+	}
 
 	if (g_iState == ST_OFF) {
 		pre_tick();
