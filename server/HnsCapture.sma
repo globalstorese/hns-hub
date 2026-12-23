@@ -45,7 +45,7 @@ new const NADE_MODEL[2][] = { "models/w_flashbang.mdl", "models/w_smokegrenade.m
 new const NADE_ITEM[2][] = { "weapon_flashbang", "weapon_smokegrenade" };
 new const NADE_NAME[2][] = { "flashbang", "smoke grenade" };
 new const TEAM_NAME[3][] = { "", "T", "CT" };
-new const DEFAULT_MAP[] = "kaytos_capture2";
+new const DEFAULT_MAP[] = "kaytos_capture";
 
 // Commands of the match system and its training plugin that must not work during a game.
 new const BLOCKED[][] = {
@@ -1811,7 +1811,7 @@ public cmdCapture(id) {
 		return PLUGIN_HANDLED;
 	}
 
-	new hMenu = menu_create("\yCapture^n\wChange map to \rkaytos_capture2\w?", "handleMapMenu");
+	new hMenu = menu_create("\yCapture^n\wChange map to \rkaytos_capture\w?", "handleMapMenu");
 	menu_additem(hMenu, "Yes, change map");
 	menu_additem(hMenu, "No");
 	menu_display(id, hMenu, 0);
