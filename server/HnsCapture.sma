@@ -95,6 +95,12 @@ new bool:g_bReadyPhase, bool:g_bReady[3], g_iCap[3], Float:g_fReadyGo;
 
 // Who belongs to the running game
 new bool:g_bMember[MAX_PLAYERS + 1];
+
+// What everyone did in this game, for the results window
+enum _:STATS { S_SCORE, S_STAB, S_HEAD, Float:S_JAIL, S_TEAM, bool:S_PLAYED, S_NAME[32] };
+new g_eStat[MAX_PLAYERS + 1][STATS];
+new Trie:g_tStats;                      // SteamID -> the same, for players who left
+new g_szResults[1536];                  // the last results window, for /results
 new Trie:g_tLeft;                       // SteamID of a leaver -> his team
 new g_iMiss[3];                         // free places after someone left
 new g_iPause;                           // why the game is paused
@@ -136,7 +142,7 @@ public plugin_precache() {
 }
 
 public plugin_init() {
-	register_plugin("Match: Capture", "1.4.2", "Benji");
+	register_plugin("Match: Capture", "1.4.3", "Benji");
 
 	g_pPoints   = create_cvar("hns_cap_points", "15", FCVAR_NONE, "Points to win (6-15)", true, 6.0, true, 15.0);
 	g_pTime     = create_cvar("hns_cap_time", "15", FCVAR_NONE, "Game length in minutes (5, 15 or 20)", true, 1.0, true, 60.0);
@@ -155,6 +161,7 @@ public plugin_init() {
 	g_pSvAA     = get_cvar_pointer("sv_airaccelerate");
 
 	RegisterSayCmdSimple("capture", "cmdCapture");
+	RegisterSayCmdSimple("results", "cmdResults");
 
 	g_bCapMap = g_bModels && find_map_points();
 	if (!g_bCapMap) {
@@ -178,6 +185,7 @@ public plugin_init() {
 	g_msgScoreAttrib = get_user_msgid("ScoreAttrib");
 	g_msgScreenFade = get_user_msgid("ScreenFade");
 	g_tLeft = TrieCreate();
+	g_tStats = TrieCreate();
 	g_hudTop = CreateHudSyncObj();
 	g_hudMe = CreateHudSyncObj();
 
@@ -191,6 +199,9 @@ public plugin_end() {
 	}
 	if (g_tLeft) {
 		TrieDestroy(g_tLeft);
+	}
+	if (g_tStats) {
+		TrieDestroy(g_tStats);
 	}
 }
 
@@ -353,6 +364,13 @@ public touchNade(const ent, const id) {
 	if (g_iState != ST_LIVE || id < 1 || id > MaxClients || !is_playing(id) || g_fJail[id] > 0.0) {
 		return;
 	}
+	// Not with your head from below: you have to be up there yourself.
+	new Float:vMe[3], Float:vIt[3];
+	get_entvar(id, var_origin, vMe);
+	get_entvar(ent, var_origin, vIt);
+	if (vMe[2] < vIt[2] - 30.0) {
+		return;
+	}
 	new n = get_entvar(ent, var_iuser1);
 	if (n < 0 || n >= g_iNades || g_iNadeEnt[n] != ent || g_fNadeWait[n] > 0.0 || !give_nade(id, g_iNadeType[n])) {
 		return;
@@ -391,11 +409,15 @@ tick_nades(Float:dt) {
 // Decides every flash during Capture. The match system never lets T be blinded, which is
 // right for HNS but not here, so the blinding is done in this plugin instead.
 public rgPlayerBlind(const id, const inflictor, const attacker, const Float:fadeTime, const Float:fadeHold, const alpha) {
+	// Your own flash never blinds you or a team mate.
+	new bool:bMate = attacker == id;
+	if (!bMate && attacker >= 1 && attacker <= MaxClients && is_user_connected(attacker)) {
+		bMate = get_member(attacker, m_iTeam) == get_member(id, m_iTeam);
+	}
 	if (g_iState == ST_OFF) {
-		return HC_CONTINUE;
+		return bMate ? HC_BREAK : HC_CONTINUE;
 	}
 
-	new bool:bMate = attacker >= 1 && attacker <= MaxClients && attacker != id && g_iTeam[attacker] == g_iTeam[id];
 	if (g_iState == ST_LIVE && is_playing(id) && g_fJail[id] <= 0.0 && !bMate) {
 		screen_fade(id, fadeTime, fadeHold, alpha);
 		set_member(id, m_blindStartTime, get_gametime());
@@ -445,7 +467,7 @@ flag_home(team) {
 	}
 
 	new Float:vAng[3];
-	vAng[1] = angle_to_mid(team);
+	vAng[1] = angle_to_mid(team) + 90.0;            // the cloth is seen in full from the middle
 
 	set_entvar(ent, var_aiment, 0);
 	set_entvar(ent, var_movetype, MOVETYPE_NONE);
@@ -511,6 +533,7 @@ flag_score(id) {
 
 	new iPer = get_pcvar_num(g_pPerFlag);
 	g_iScore[team] += iPer;
+	g_eStat[id][S_SCORE] += iPer;
 	rg_update_teamscores(g_iScore[CT], g_iScore[T], false);
 
 	play_all("buttons/bell1");
@@ -573,6 +596,7 @@ jail_player(id, by, why) {
 	send_attrib(id, 1);
 
 	if (by) {
+		g_eStat[by][why == WHY_STOMP ? S_HEAD : S_STAB]++;
 		send_deathmsg(by, id);
 		set_entvar(by, var_frags, Float:get_entvar(by, var_frags) + 1.0);
 	}
@@ -820,6 +844,14 @@ public rgKilledPost(const id) {
 
 public client_putinserver(id) {
 	reset_player(id);
+	arrayset(g_eStat[id], 0, STATS);
+	if (g_tStats && g_iState != ST_OFF) {           // back in the same game: his numbers go on
+		new szAuth[35];
+		get_user_authid(id, szAuth, charsmax(szAuth));
+		if (TrieGetArray(g_tStats, szAuth, g_eStat[id], STATS)) {
+			TrieDeleteKey(g_tStats, szAuth);
+		}
+	}
 }
 
 public client_disconnected(id) {
@@ -829,6 +861,14 @@ public client_disconnected(id) {
 		client_print_color(0, print_team_default, "%s The flag carrier left. The ^4%s ^1flag is back on its stand.", g_szPrefix, TEAM_NAME[team]);
 	}
 	remove_task(id + TASK_EQUIP);
+	if (g_tStats && g_iState != ST_OFF) {
+		stats_keep(id);
+		if (g_eStat[id][S_PLAYED]) {
+			new szAuth[35];
+			get_user_authid(id, szAuth, charsmax(szAuth));
+			TrieSetArray(g_tStats, szAuth, g_eStat[id], STATS);
+		}
+	}
 	if (g_iState != ST_OFF && g_bMember[id]) {
 		member_left(id);
 	}
@@ -1317,6 +1357,10 @@ game_start(id) {
 	g_fFreeze = get_pcvar_float(g_pFreeze);
 	g_bSudden = false;
 	g_iRound = 1;
+	TrieClear(g_tStats);
+	for (new i = 1; i <= MaxClients; i++) {
+		arrayset(g_eStat[i], 0, STATS);
+	}
 	g_fLastTick = get_gametime();
 	flag_home(T);
 	flag_home(CT);
@@ -1362,9 +1406,94 @@ game_finish(iWinner) {
 		big_text(255, 220, 60, 8.0, "%s WIN CAPTURE^nT %d : %d CT", TEAM_NAME[iWinner], g_iScore[T], g_iScore[CT]);
 		client_print_color(0, print_team_default, "%s ^4%s ^1win Capture!   T ^4%d ^1: ^4%d ^1CT", g_szPrefix, TEAM_NAME[iWinner], g_iScore[T], g_iScore[CT]);
 		play_all("plats/elevbell1");
+		results_make(iWinner);
 	}
 	game_off();
 	hns_set_mode(MODE_TRAINING);                    // back to warm-up, new round
+	if (iWinner) {
+		set_task(1.5, "taskResults");
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Results: a window at the end of the game, /results shows it again
+// ---------------------------------------------------------------------------
+
+stats_keep(id) {
+	if (is_user_connected(id) && g_bMember[id] && (g_iTeam[id] == T || g_iTeam[id] == CT)) {
+		g_eStat[id][S_PLAYED] = true;
+		g_eStat[id][S_TEAM] = g_iTeam[id];
+		get_user_name(id, g_eStat[id][S_NAME], 31);
+	}
+}
+
+results_make(iWinner) {
+	new Array:aAll = ArrayCreate(STATS), e[STATS];
+	for (new i = 1; i <= MaxClients; i++) {
+		stats_keep(i);
+		if (is_user_connected(i) && g_eStat[i][S_PLAYED]) {
+			ArrayPushArray(aAll, g_eStat[i]);
+		}
+	}
+	new TrieIter:it = TrieIterCreate(g_tStats);
+	while (!TrieIterEnded(it)) {
+		if (TrieIterGetArray(it, e, STATS)) {
+			ArrayPushArray(aAll, e);
+		}
+		TrieIterNext(it);
+	}
+	TrieIterDestroy(it);
+	ArraySort(aAll, "sortStats");
+
+	// The window can hold about 1500 characters, so the page is written as short as possible.
+	new n = formatex(g_szResults, charsmax(g_szResults), "<meta charset=utf-8><style>body{background:#0b1320;color:#dfe8f2;font:14px Verdana;text-align:center}table{width:96%%;margin:auto}td{padding:4px}h1{color:#fc3;margin:4px}th{color:#8ab}.t{background:#4a1717}.c{background:#17305c}</style><h1>%s WIN</h1><h2>T %d : %d CT</h2><table><tr><th>Player<th>Score<th>Stabs<th>Head jumps<th>Jail time", TEAM_NAME[iWinner], g_iScore[T], g_iScore[CT]);
+	new szName[32], iSize = ArraySize(aAll);
+	for (new k = 0; k < iSize && n < charsmax(g_szResults) - 90; k++) {
+		ArrayGetArray(aAll, k, e);
+		copy(szName, charsmax(szName), e[S_NAME]);
+		short_name(szName);
+		new iSecs = floatround(e[S_JAIL]);
+		n += formatex(g_szResults[n], charsmax(g_szResults) - n, "<tr class=%s><td>%s<td>%d<td>%d<td>%d<td>%d:%02d", e[S_TEAM] == T ? "t" : "c", szName, e[S_SCORE], e[S_STAB], e[S_HEAD], iSecs / 60, iSecs % 60);
+	}
+	ArrayDestroy(aAll);
+}
+
+public sortStats(Array:a, x, y) {
+	new ex[STATS], ey[STATS];
+	ArrayGetArray(a, x, ex);
+	ArrayGetArray(a, y, ey);
+	if (ex[S_SCORE] != ey[S_SCORE]) return ey[S_SCORE] - ex[S_SCORE];
+	return (ey[S_STAB] + ey[S_HEAD]) - (ex[S_STAB] + ex[S_HEAD]);
+}
+
+// At most 16 characters, nothing that would break the page, no half letters.
+short_name(szName[]) {
+	for (new i = 0; szName[i]; i++) {
+		if (szName[i] == '<' || szName[i] == '>' || szName[i] == '&') szName[i] = '.';
+	}
+	if (strlen(szName) > 16) {
+		new n = 16;
+		while (n > 0 && (szName[n] & 0xC0) == 0x80) n--;
+		szName[n] = 0;
+	}
+}
+
+public taskResults() {
+	for (new i = 1; i <= MaxClients; i++) {
+		if (is_user_connected(i) && !is_user_bot(i)) {
+			show_motd(i, g_szResults, "Capture results");
+			client_print_color(i, print_team_default, "%s Type ^4/results ^1to see the results again.", g_szPrefix);
+		}
+	}
+}
+
+public cmdResults(id) {
+	if (!g_szResults[0]) {
+		client_print_color(id, print_team_default, "%s No game has been finished on this map yet.", g_szPrefix);
+	} else {
+		show_motd(id, g_szResults, "Capture results");
+	}
+	return PLUGIN_HANDLED;
 }
 
 game_off() {
@@ -1470,6 +1599,11 @@ public taskTick() {
 	g_iTickNo++;
 	if (g_iTickNo % 5 == 0) {
 		check_empty();
+		if (g_iState != ST_OFF) {
+			for (new i = 1; i <= MaxClients; i++) {
+				stats_keep(i);
+			}
+		}
 	}
 
 	if (g_iState == ST_OFF) {
@@ -1560,6 +1694,7 @@ tick_jail(Float:dt) {
 		if (g_fJail[i] <= 0.0 || !is_playing(i)) {
 			continue;
 		}
+		g_eStat[i][S_JAIL] = g_eStat[i][S_JAIL] + floatmin(dt, g_fJail[i]);
 		g_fJail[i] -= dt;
 		if (g_fJail[i] <= 0.0) {
 			jail_release(i);
