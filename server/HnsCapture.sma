@@ -176,7 +176,7 @@ public plugin_precache() {
 }
 
 public plugin_init() {
-	register_plugin("Match: Capture", "1.5.1", "Benji");
+	register_plugin("Match: Capture", "1.5.2", "Benji");
 
 	g_pPoints   = create_cvar("hns_cap_points", "15", FCVAR_NONE, "Points to win (6-15)", true, 6.0, true, 15.0);
 	g_pTime     = create_cvar("hns_cap_time", "15", FCVAR_NONE, "Game length in minutes (5, 15 or 20)", true, 1.0, true, 60.0);
@@ -193,7 +193,7 @@ public plugin_init() {
 
 	g_pHe       = create_cvar("hns_cap_he", "1", FCVAR_NONE, "Everyone gets an HE: +HEswitch changes push / wall", true, 0.0, true, 1.0);
 	g_pHeTime   = create_cvar("hns_cap_hetime", "40", FCVAR_NONE, "Seconds until the next HE after a throw", true, 1.0, true, 600.0);
-	g_pHePush   = create_cvar("hns_cap_hepush", "650", FCVAR_NONE, "How hard the HE pushes", true, 100.0, true, 1500.0);
+	g_pHePush   = create_cvar("hns_cap_hepush", "450", FCVAR_NONE, "How hard the HE pushes", true, 100.0, true, 1500.0);
 	g_pHeRadius = create_cvar("hns_cap_heradius", "200", FCVAR_NONE, "How far the push reaches", true, 50.0, true, 600.0);
 	g_pHeWall   = create_cvar("hns_cap_hewalltime", "10", FCVAR_NONE, "Seconds an HE wall stands", true, 1.0, true, 60.0);
 
