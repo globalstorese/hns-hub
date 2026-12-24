@@ -9,6 +9,10 @@
  *   cap_seat                   seats in the stands for spectators, /stands (optional)
  *   cap_flash, cap_smoke      where a flashbang / smoke grenade lies (optional)
  *
+ * Everyone has one HE during the match, right click changes what it does:
+ *   PUSH  explodes on the first touch and throws enemies and yourself away (no damage)
+ *   WALL  sticks where it lands and a small wall comes up for a while
+ *
  * On such a map /mix, /start, /stop, /pause, /live, /rr, /swap and /score run
  * Capture. On every other map this plugin does nothing except answer /capture.
  *
@@ -32,18 +36,30 @@
 #define MAX_NADES    16
 #define TOUCH_XY     48.0
 #define TOUCH_Z      80.0
+#define HE_SELF      110.0      // the thrower is only pushed when it goes off this close to him
+#define HE_CEILING   330.0      // the push lifts nobody higher than this above the flag stands
+#define WALL_MARK    771551
+#define HE_MARK      771560
+#define MAX_WALLS    32
+#define WALL_COLS    6          // a wall is this many solid columns, so it can stand at any angle
+#define WALL_HALF    48.0       // half its width
+#define WALL_HIGH    72.0       // higher than a crouch jump
+#define WALL_DEEP    40.0       // goes on under the ground, no gap on a slope
 #define NEAR_DIST    180.0      // team mates closer than this are drawn see-through
 
 enum { ST_OFF, ST_FREEZE, ST_LIVE, ST_PAUSED };
 enum { T = 1, CT = 2 };         // same numbers as TEAM_TERRORIST / TEAM_CT
 enum { PAUSE_ADMIN, PAUSE_LEFT, PAUSE_AFK };
 enum { NADE_FLASH, NADE_SMOKE };
+enum { HE_PUSH, HE_WALL };
 enum { WHY_STAB, WHY_STAB_FLAG, WHY_STOMP, WHY_FALL };
 
 new const FLAG_MODEL[3][] = { "", "models/hnscap/flag_t.mdl", "models/hnscap/flag_ct.mdl" };
 new const NADE_MODEL[2][] = { "models/w_flashbang.mdl", "models/w_smokegrenade.mdl" };
 new const NADE_ITEM[2][] = { "weapon_flashbang", "weapon_smokegrenade" };
 new const NADE_NAME[2][] = { "flashbang", "smoke grenade" };
+new const WALL_MODEL[] = "models/hnscap/wall.mdl";
+new const HE_NAME[2][] = { "PUSH", "WALL" };
 new const TEAM_NAME[3][] = { "", "T", "CT" };
 new const DEFAULT_MAP[] = "kaytos_capture";
 
@@ -77,6 +93,17 @@ new Float:g_vJail[3][MAX_POINTS][3], g_iJails[3];
 // Grenades lying on the map
 new Float:g_vNade[MAX_NADES][3], g_iNadeType[MAX_NADES], g_iNadeEnt[MAX_NADES], g_iNades;
 new Float:g_fNadeWait[MAX_NADES];       // seconds until it is back, 0 = it is there
+
+// HE of every player and the walls that stand now
+new g_iHeMode[MAX_PLAYERS + 1];
+new Float:g_fHeWait[MAX_PLAYERS + 1];   // seconds until his next HE
+new Float:g_fNoFall[MAX_PLAYERS + 1];   // thrown by an HE: no fall damage until this time
+new Float:g_fPushAt[MAX_PLAYERS + 1];
+new g_iWall[MAX_WALLS], g_iWallCol[MAX_WALLS][WALL_COLS];
+new Float:g_fWallLeft[MAX_WALLS], Float:g_vWall[MAX_WALLS][3];
+new bool:g_bWallHidden[MAX_WALLS][WALL_COLS];
+new g_iWalls;                           // how many stand
+new g_sprBoom, g_sprBeam;
 
 // Game
 new g_iFlagEnt[3];
@@ -120,6 +147,7 @@ new bool:g_bHidden[MAX_PLAYERS + 1];    // made non-solid for the player being m
 new bool:g_bPassCmd[MAX_PLAYERS + 1];   // let the next command through to the match system
 
 new g_pPoints, g_pTime, g_pJail, g_pJailFlag, g_pPerFlag, g_pFreeze, g_pFall, g_pNadeTime, g_pAfk, g_pKnifeHp, g_pAA, g_pSvAA;
+new g_pHe, g_pHeTime, g_pHePush, g_pHeRadius, g_pHeWall;
 new Float:g_fOldAA;                     // what the server had before this map
 new g_hudTop, g_hudMe;
 new g_msgDeath, g_msgRoundTime, g_msgScoreAttrib, g_msgScreenFade;
@@ -137,12 +165,17 @@ public plugin_precache() {
 		precache_model(FLAG_MODEL[CT]);
 		precache_model(NADE_MODEL[NADE_FLASH]);
 		precache_model(NADE_MODEL[NADE_SMOKE]);
+		precache_model(WALL_MODEL);
+		g_sprBoom = precache_model("sprites/zerogxplode.spr");
+		g_sprBeam = precache_model("sprites/laserbeam.spr");
+		precache_sound("debris/concrete1.wav");
+		precache_sound("debris/bustconcrete1.wav");
 		g_bModels = true;
 	}
 }
 
 public plugin_init() {
-	register_plugin("Match: Capture", "1.4.3", "Benji");
+	register_plugin("Match: Capture", "1.5.0", "Benji");
 
 	g_pPoints   = create_cvar("hns_cap_points", "15", FCVAR_NONE, "Points to win (6-15)", true, 6.0, true, 15.0);
 	g_pTime     = create_cvar("hns_cap_time", "15", FCVAR_NONE, "Game length in minutes (5, 15 or 20)", true, 1.0, true, 60.0);
@@ -156,6 +189,12 @@ public plugin_init() {
 
 	g_pAfk      = create_cvar("hns_cap_afk", "40", FCVAR_NONE, "Pause when a player does nothing for this long, 0 = off", true, 0.0, true, 600.0);
 	g_pKnifeHp  = create_cvar("hns_cap_knifehp", "100", FCVAR_NONE, "Health in the knife rounds on this map", true, 1.0, true, 255.0);
+
+	g_pHe       = create_cvar("hns_cap_he", "1", FCVAR_NONE, "Everyone gets an HE: right click changes push / wall", true, 0.0, true, 1.0);
+	g_pHeTime   = create_cvar("hns_cap_hetime", "40", FCVAR_NONE, "Seconds until the next HE after a throw", true, 1.0, true, 600.0);
+	g_pHePush   = create_cvar("hns_cap_hepush", "650", FCVAR_NONE, "How hard the HE pushes", true, 100.0, true, 1500.0);
+	g_pHeRadius = create_cvar("hns_cap_heradius", "200", FCVAR_NONE, "How far the push reaches", true, 50.0, true, 600.0);
+	g_pHeWall   = create_cvar("hns_cap_hewalltime", "10", FCVAR_NONE, "Seconds an HE wall stands", true, 1.0, true, 60.0);
 
 	g_pAA       = create_cvar("hns_cap_airaccelerate", "100", FCVAR_NONE, "sv_airaccelerate on this map", true, 1.0, true, 1000.0);
 	g_pSvAA     = get_cvar_pointer("sv_airaccelerate");
@@ -178,6 +217,7 @@ public plugin_init() {
 	RegisterHookChain(RG_CBasePlayer_Killed, "rgKilledPost", true);
 	RegisterHookChain(RG_CBasePlayer_Spawn, "rgSpawnPost", true);
 	RegisterHookChain(RG_PlayerBlind, "rgPlayerBlind", false);
+	RegisterHookChain(RG_ThrowHeGrenade, "rgThrowHe", true);
 	RegisterHam(Ham_Weapon_PrimaryAttack, "weapon_knife", "hamKnifePrimary", false);
 
 	g_msgDeath = get_user_msgid("DeathMsg");
@@ -448,6 +488,441 @@ screen_fade(id, Float:fadeTime, Float:fadeHold, alpha) {
 }
 
 // ---------------------------------------------------------------------------
+// HE: push or wall
+// ---------------------------------------------------------------------------
+
+// Everyone without an HE gets the next one when his time is up. In jail the time runs, the HE waits outside.
+tick_he(Float:dt) {
+	for (new i = 1; i <= MaxClients; i++) {
+		if (!is_user_connected(i) || !is_playing(i)) {
+			continue;
+		}
+		if (g_fHeWait[i] > 0.0) {
+			g_fHeWait[i] = floatmax(g_fHeWait[i] - dt, 0.0);
+		}
+		if (g_fHeWait[i] <= 0.0 && g_fJail[i] <= 0.0 && get_pcvar_num(g_pHe) && !he_has(i)) {
+			new iSwitch = get_member(i, m_iAutoWepSwitch);
+			set_member(i, m_iAutoWepSwitch, 0);         // do not pull the knife out of his hand
+			rg_give_item(i, "weapon_hegrenade");
+			set_member(i, m_iAutoWepSwitch, iSwitch);
+		}
+	}
+
+	if (!g_iWalls) {
+		return;
+	}
+	for (new w = 0; w < MAX_WALLS; w++) {
+		if (!g_iWall[w]) {
+			continue;
+		}
+		g_fWallLeft[w] -= dt;
+		if (g_fWallLeft[w] <= 0.0) {
+			wall_remove(w, true);
+		} else if (g_fWallLeft[w] < 1.5) {              // blinks before it goes
+			set_entvar(g_iWall[w], var_rendermode, kRenderTransAlpha);
+			set_entvar(g_iWall[w], var_renderamt, g_iTickNo % 4 < 2 ? 90.0 : 200.0);
+		}
+	}
+}
+
+bool:he_has(id) {
+	return user_has_weapon(id, CSW_HEGRENADE) && rg_get_user_bpammo(id, WEAPON_HEGRENADE) > 0;
+}
+
+he_text(id, szText[], iLen) {
+	szText[0] = 0;
+	if (!get_pcvar_num(g_pHe)) {
+		return;
+	}
+	if (he_has(id)) {
+		formatex(szText, iLen, "^nHE: %s   (right click with it: %s)", HE_NAME[g_iHeMode[id]], HE_NAME[1 - g_iHeMode[id]]);
+	} else if (g_fHeWait[id] > 0.0) {
+		formatex(szText, iLen, "^nnext HE in %d", floatround(g_fHeWait[id], floatround_ceil));
+	}
+}
+
+// Right click with the HE in the hand.
+he_mode_key(id) {
+	if (!(get_entvar(id, var_button) & IN_ATTACK2) || (get_entvar(id, var_oldbuttons) & IN_ATTACK2) || !get_pcvar_num(g_pHe)) {
+		return;
+	}
+	new wpn = get_member(id, m_pActiveItem);
+	if (is_nullent(wpn) || get_member(wpn, m_iId) != WEAPON_HEGRENADE) {
+		return;
+	}
+	g_iHeMode[id] = 1 - g_iHeMode[id];
+	client_print(id, print_center, "HE: %s", HE_NAME[g_iHeMode[id]]);
+	client_cmd(id, "spk buttons/lightswitch2");
+}
+
+public rgThrowHe(const id) {
+	if (g_iState == ST_OFF || !get_pcvar_num(g_pHe) || id < 1 || id > MaxClients) {
+		return;
+	}
+	new ent = GetHookChainReturn(ATYPE_INTEGER);
+	if (is_nullent(ent)) {
+		return;
+	}
+	if (g_iState != ST_LIVE) {                          // countdown or pause: he gets it back
+		he_kill(ent);
+		return;
+	}
+	g_fHeWait[id] = get_pcvar_float(g_pHeTime);
+
+	set_entvar(ent, var_iuser3, HE_MARK + g_iHeMode[id]);
+	set_entvar(ent, var_iuser4, id);
+	set_entvar(ent, var_dmg, 0.0);
+	set_entvar(ent, var_dmgtime, get_gametime() + 60.0);
+	SetTouch(ent, "touchHe");
+	SetThink(ent, "thinkHe");
+	set_entvar(ent, var_nextthink, get_gametime() + 6.0);
+
+	new bool:bWall = g_iHeMode[id] == HE_WALL;
+	message_begin(MSG_BROADCAST, SVC_TEMPENTITY);
+	write_byte(TE_BEAMFOLLOW);
+	write_short(ent);
+	write_short(g_sprBeam);
+	write_byte(6);
+	write_byte(3);
+	write_byte(bWall ? 235 : 255);
+	write_byte(bWall ? 200 : 90);
+	write_byte(bWall ? 60 : 40);
+	write_byte(170);
+	message_end();
+}
+
+he_kill(ent) {
+	SetTouch(ent, "");
+	set_entvar(ent, var_solid, SOLID_NOT);
+	set_entvar(ent, var_effects, get_entvar(ent, var_effects) | EF_NODRAW);
+	set_entvar(ent, var_flags, get_entvar(ent, var_flags) | FL_KILLME);
+}
+
+public thinkHe(const ent) {
+	he_kill(ent);                                       // never touched anything
+}
+
+public touchHe(const ent, const other) {
+	new id = get_entvar(ent, var_iuser4);
+	if (other == id) {
+		return;
+	}
+	new Float:v[3], Float:vel[3], Float:a[3], Float:b[3], Float:n[3];
+	get_entvar(ent, var_origin, v);
+	get_entvar(ent, var_velocity, vel);
+	if (g_iState != ST_LIVE || !is_user_connected(id) || engfunc(EngFunc_PointContents, v) == CONTENTS_SKY) {
+		he_kill(ent);
+		return;
+	}
+	new iMode = get_entvar(ent, var_iuser3) - HE_MARK;
+	if (iMode == HE_WALL && other > 0 && (other <= MaxClients || get_entvar(other, var_solid) != SOLID_BSP)) {
+		return;                                         // a wall needs ground or a wall of the map, it bounces off the rest
+	}
+
+	// What did it hit, and which way does that face?
+	new Float:len = vector_length(vel), Float:fr;
+	if (len < 1.0) {
+		vel[2] = -1.0;
+		len = 1.0;
+	}
+	for (new i = 0; i < 3; i++) {
+		vel[i] /= len;
+		a[i] = v[i] - vel[i] * 12.0;
+		b[i] = v[i] + vel[i] * 20.0;
+	}
+	engfunc(EngFunc_TraceLine, a, b, IGNORE_MONSTERS, ent, 0);
+	get_tr2(0, TR_flFraction, fr);
+	if (fr >= 1.0) {                                    // an edge: look straight down
+		a = v;
+		b = v;
+		b[2] -= 24.0;
+		engfunc(EngFunc_TraceLine, a, b, IGNORE_MONSTERS, ent, 0);
+		get_tr2(0, TR_flFraction, fr);
+	}
+	if (fr < 1.0) {
+		get_tr2(0, TR_vecEndPos, v);
+		get_tr2(0, TR_vecPlaneNormal, n);
+	} else {
+		n[2] = 1.0;
+	}
+	if (iMode == HE_WALL && fr < 1.0 && engfunc(EngFunc_PointContents, v) == CONTENTS_SKY) {
+		he_kill(ent);
+		return;
+	}
+	he_kill(ent);
+
+	if (iMode == HE_WALL) {
+		wall_make(id, v, n, vel);
+	} else {
+		for (new i = 0; i < 3; i++) {
+			v[i] += n[i] * 4.0;
+		}
+		he_push(id, v);
+	}
+}
+
+// Throws every enemy near the point away from it, and the thrower himself. No damage, not through walls.
+he_push(owner, const Float:v[3]) {
+	new Float:p[3], Float:d[3], Float:vel[3], Float:lo[3], Float:hi[3], Float:fr;
+	new Float:fRadius = get_pcvar_float(g_pHeRadius), Float:fPush = get_pcvar_float(g_pHePush);
+
+	for (new i = 1; i <= MaxClients; i++) {
+		if (!is_user_connected(i) || !is_playing(i) || g_fJail[i] > 0.0 || (i != owner && g_iTeam[i] == g_iTeam[owner])) {
+			continue;
+		}
+		get_entvar(i, var_absmin, lo);
+		get_entvar(i, var_absmax, hi);
+		new Float:q = 0.0;
+		for (new k = 0; k < 3; k++) {                   // distance to his body, not to his middle
+			d[k] = floatclamp(v[k], lo[k], hi[k]) - v[k];
+			q += d[k] * d[k];
+		}
+		q = floatsqroot(q);
+		if (q > (i == owner ? floatmin(HE_SELF, fRadius) : fRadius)) {
+			continue;
+		}
+		get_entvar(i, var_origin, p);
+		engfunc(EngFunc_TraceLine, v, p, IGNORE_MONSTERS, i, 0);
+		get_tr2(0, TR_flFraction, fr);
+		if (fr < 1.0) {
+			p[2] += 24.0;
+			engfunc(EngFunc_TraceLine, v, p, IGNORE_MONSTERS, i, 0);
+			get_tr2(0, TR_flFraction, fr);
+			if (fr < 1.0) {
+				continue;
+			}
+			p[2] -= 24.0;
+		}
+
+		for (new k = 0; k < 3; k++) {
+			d[k] = p[k] - v[k];
+		}
+		new Float:len = floatmax(vector_length(d), 1.0);
+		new Float:f = fPush * (1.0 - 0.5 * q / fRadius) / len;
+		get_entvar(i, var_velocity, vel);
+		if (vel[2] < 0.0) {
+			vel[2] = 0.0;
+		}
+		for (new k = 0; k < 3; k++) {
+			vel[k] += d[k] * f;
+		}
+		vel[2] = floatclamp(vel[2], 300.0, 560.0);      // always off the ground
+		// Never so high that he gets over the edge of the map, also not from a roof.
+		new Float:fRoom = g_vFlag[T][2] + HE_CEILING - (p[2] - 36.0);
+		vel[2] = floatmin(vel[2], fRoom > 0.0 ? floatsqroot(1600.0 * fRoom) : 0.0);
+		new Float:h = floatsqroot(vel[0] * vel[0] + vel[1] * vel[1]);
+		if (h > 900.0) {
+			vel[0] *= 900.0 / h;
+			vel[1] *= 900.0 / h;
+		}
+		set_entvar(i, var_flags, get_entvar(i, var_flags) & ~FL_ONGROUND);
+		set_entvar(i, var_groundentity, 0);
+		set_entvar(i, var_velocity, vel);
+		g_fPushAt[i] = get_gametime();
+		g_fNoFall[i] = get_gametime() + 8.0;
+	}
+
+	engfunc(EngFunc_MessageBegin, MSG_PVS, SVC_TEMPENTITY, v, 0);
+	write_byte(TE_EXPLOSION);
+	engfunc(EngFunc_WriteCoord, v[0]);
+	engfunc(EngFunc_WriteCoord, v[1]);
+	engfunc(EngFunc_WriteCoord, v[2] + 12.0);
+	write_short(g_sprBoom);
+	write_byte(14);
+	write_byte(24);
+	write_byte(TE_EXPLFLAG_NOPARTICLES);
+	message_end();
+
+	engfunc(EngFunc_MessageBegin, MSG_PVS, SVC_TEMPENTITY, v, 0);     // ring as wide as the push
+	write_byte(TE_BEAMCYLINDER);
+	engfunc(EngFunc_WriteCoord, v[0]);
+	engfunc(EngFunc_WriteCoord, v[1]);
+	engfunc(EngFunc_WriteCoord, v[2] + 8.0);
+	engfunc(EngFunc_WriteCoord, v[0]);
+	engfunc(EngFunc_WriteCoord, v[1]);
+	engfunc(EngFunc_WriteCoord, v[2] + 8.0 + fRadius * 2.0);
+	write_short(g_sprBeam);
+	write_byte(0);
+	write_byte(0);
+	write_byte(4);
+	write_byte(14);
+	write_byte(0);
+	write_byte(255);
+	write_byte(140);
+	write_byte(60);
+	write_byte(190);
+	write_byte(0);
+	message_end();
+}
+
+// On the ground it stands across the throw, on a wall it sticks straight out of it.
+wall_make(id, const Float:v[3], const Float:n[3], const Float:dir[3]) {
+	new w = 0;
+	while (w < MAX_WALLS && g_iWall[w]) {
+		w++;
+	}
+	if (w == MAX_WALLS) {
+		return;
+	}
+
+	new Float:ax[2], Float:o[3], Float:len, Float:a[3], Float:b[3], Float:fr;
+	o = v;
+	if (floatabs(n[2]) >= 0.7) {
+		ax[0] = dir[1];
+		ax[1] = -dir[0];
+		len = floatsqroot(ax[0] * ax[0] + ax[1] * ax[1]);
+		if (len < 0.15) {                               // thrown straight down: across his view
+			get_entvar(id, var_v_angle, a);
+			ax[0] = floatsin(a[1], degrees);
+			ax[1] = -floatcos(a[1], degrees);
+			len = 1.0;
+		}
+		if (n[2] < 0.0) {
+			o[2] -= WALL_HIGH;
+		}
+	} else {
+		ax[0] = n[0];
+		ax[1] = n[1];
+		len = floatsqroot(ax[0] * ax[0] + ax[1] * ax[1]);
+	}
+	ax[0] /= len;
+	ax[1] /= len;
+	if (floatabs(n[2]) < 0.7) {
+		o[0] += ax[0] * (WALL_HALF - 4.0);
+		o[1] += ax[1] * (WALL_HALF - 4.0);
+		a[0] = v[0] + ax[0] * 12.0;
+		a[1] = v[1] + ax[1] * 12.0;
+		a[2] = v[2];
+		b = a;
+		b[2] -= 100.0;
+		engfunc(EngFunc_TraceLine, a, b, IGNORE_MONSTERS, 0, 0);
+		get_tr2(0, TR_flFraction, fr);
+		if (fr < 1.0) {
+			get_tr2(0, TR_vecEndPos, b);
+			o[2] = b[2];                                // the ground is near: stand on it, no gap under it
+		} else {
+			o[2] -= WALL_HIGH * 0.5;
+		}
+	}
+
+	new ent = rg_create_entity("info_target");
+	if (is_nullent(ent)) {
+		return;
+	}
+	new Float:ang[3], Float:vColor[3];
+	ang[1] = floatatan2(ax[1], ax[0], degrees);
+	vColor[0] = g_iTeam[id] == T ? 255.0 : 40.0;
+	vColor[1] = g_iTeam[id] == T ? 40.0 : 110.0;
+	vColor[2] = g_iTeam[id] == T ? 40.0 : 255.0;
+	set_entvar(ent, var_classname, "cap_wall");
+	engfunc(EngFunc_SetModel, ent, WALL_MODEL);
+	set_entvar(ent, var_movetype, MOVETYPE_NONE);
+	set_entvar(ent, var_solid, SOLID_NOT);
+	set_entvar(ent, var_angles, ang);
+	set_entvar(ent, var_renderfx, kRenderFxGlowShell);
+	set_entvar(ent, var_rendercolor, vColor);
+	set_entvar(ent, var_renderamt, 6.0);
+	engfunc(EngFunc_SetSize, ent, Float:{ -48.0, -48.0, -40.0 }, Float:{ 48.0, 48.0, 72.0 });
+	engfunc(EngFunc_SetOrigin, ent, o);
+	flag_anim(ent, 1);
+	emit_sound(ent, CHAN_BODY, "debris/concrete1.wav", 1.0, ATTN_NORM, 0, PITCH_NORM);
+
+	g_iWall[w] = ent;
+	g_vWall[w] = o;
+	g_fWallLeft[w] = get_pcvar_float(g_pHeWall);
+	g_iWalls++;
+
+	// The solid part: boxes can not be turned, so a wall at an angle is a row of small ones.
+	new bool:bStraight = floatabs(ax[0]) > 0.998 || floatabs(ax[1]) > 0.998;
+	new Float:lo[3], Float:hi[3];
+	hi[0] = bStraight && floatabs(ax[0]) > 0.5 ? WALL_HALF : 8.0;
+	hi[1] = bStraight && floatabs(ax[1]) > 0.5 ? WALL_HALF : 8.0;
+	hi[2] = WALL_HIGH;
+	lo[0] = -hi[0];
+	lo[1] = -hi[1];
+	lo[2] = -WALL_DEEP;
+	for (new c = 0; c < (bStraight ? 1 : WALL_COLS); c++) {
+		new col = rg_create_entity("info_target");
+		if (is_nullent(col)) {
+			continue;
+		}
+		a = o;
+		if (!bStraight) {
+			new Float:f = (float(c) - float(WALL_COLS - 1) * 0.5) * 2.0 * WALL_HALF / float(WALL_COLS);
+			a[0] += ax[0] * f;
+			a[1] += ax[1] * f;
+		}
+		set_entvar(col, var_classname, "cap_wallpart");
+		engfunc(EngFunc_SetModel, col, WALL_MODEL);     // drawn fully see-through, but the player's own game has to know it
+		set_entvar(col, var_movetype, MOVETYPE_NONE);
+		set_entvar(col, var_rendermode, kRenderTransAlpha);
+		set_entvar(col, var_renderamt, 0.0);
+		set_entvar(col, var_iuser3, WALL_MARK);
+		set_entvar(col, var_solid, SOLID_BBOX);
+		engfunc(EngFunc_SetSize, col, lo, hi);
+		engfunc(EngFunc_SetOrigin, col, a);
+		g_iWallCol[w][c] = col;
+	}
+}
+
+wall_remove(w, bool:bSound) {
+	if (bSound) {
+		emit_sound(g_iWall[w], CHAN_BODY, "debris/bustconcrete1.wav", 0.7, ATTN_NORM, 0, PITCH_NORM);
+	}
+	set_entvar(g_iWall[w], var_flags, get_entvar(g_iWall[w], var_flags) | FL_KILLME);
+	g_iWall[w] = 0;
+	g_iWalls--;
+	for (new c = 0; c < WALL_COLS; c++) {
+		if (g_iWallCol[w][c]) {
+			set_entvar(g_iWallCol[w][c], var_solid, SOLID_NOT);
+			set_entvar(g_iWallCol[w][c], var_flags, get_entvar(g_iWallCol[w][c], var_flags) | FL_KILLME);
+			g_iWallCol[w][c] = 0;
+		}
+		g_bWallHidden[w][c] = false;
+	}
+}
+
+// Someone stood where a wall came up: the parts he is in let him walk out and are solid for him after that.
+walls_let_out(id) {
+	if (!g_iWalls) {
+		return;
+	}
+	new Float:v[3];
+	get_entvar(id, var_origin, v);
+	for (new w = 0; w < MAX_WALLS; w++) {
+		if (!g_iWall[w] || get_distance_f(v, g_vWall[w]) > 200.0) {
+			continue;
+		}
+		for (new c = 0; c < WALL_COLS; c++) {
+			if (g_iWallCol[w][c] && overlap(id, g_iWallCol[w][c])) {
+				set_entvar(g_iWallCol[w][c], var_solid, SOLID_NOT);
+				g_bWallHidden[w][c] = true;
+			}
+		}
+	}
+}
+
+// New round, new game or the end: no walls, nothing in the air, everyone starts with an HE again.
+he_clear() {
+	for (new w = 0; w < MAX_WALLS; w++) {
+		if (g_iWall[w]) {
+			wall_remove(w, false);
+		}
+	}
+	new ent = MaxClients;
+	while ((ent = rg_find_ent_by_class(ent, "grenade"))) {
+		new iMark = get_entvar(ent, var_iuser3) - HE_MARK;
+		if (iMark == HE_PUSH || iMark == HE_WALL) {
+			he_kill(ent);
+		}
+	}
+	for (new i = 1; i <= MaxClients; i++) {
+		g_fHeWait[i] = 0.0;
+		g_fNoFall[i] = 0.0;
+	}
+}
+
+// ---------------------------------------------------------------------------
 // Flags
 // ---------------------------------------------------------------------------
 
@@ -552,6 +1027,7 @@ round_reset() {
 	flag_home(T);
 	flag_home(CT);
 	nades_show_all(true);
+	he_clear();
 	g_iRound++;
 	g_fFreeze = get_pcvar_float(g_pFreeze);
 	g_fAfkCheck = 5.0;
@@ -589,7 +1065,7 @@ jail_player(id, by, why) {
 	g_iJailSpot[id] = random(g_iJails[g_iTeam[id]]);
 	move_player(id, g_vJail[g_iTeam[id]][g_iJailSpot[id]]);
 	set_entvar(id, var_health, 100.0);
-	if (user_has_weapon(id, CSW_FLASHBANG) || user_has_weapon(id, CSW_SMOKEGRENADE)) {
+	if (user_has_weapon(id, CSW_FLASHBANG) || user_has_weapon(id, CSW_SMOKEGRENADE) || user_has_weapon(id, CSW_HEGRENADE)) {
 		rg_remove_all_items(id);                    // no throwing grenades out of jail
 		rg_give_item(id, "weapon_knife");
 	}
@@ -703,11 +1179,20 @@ public fwPreThinkPost(id) {
 			g_bHidden[i] = true;
 		}
 	}
+	walls_let_out(id);
+	if (g_iState == ST_LIVE) {
+		he_mode_key(id);
+	}
 	return FMRES_IGNORED;
 }
 
 public fwPostThink(id) {
 	restore_solid();
+
+	// Landed after a push: this landing still does no damage, the next one does.
+	if (g_fNoFall[id] > 0.0 && (get_entvar(id, var_flags) & FL_ONGROUND) && get_gametime() > g_fPushAt[id] + 0.2) {
+		g_fNoFall[id] = floatmin(g_fNoFall[id], get_gametime() + 0.05);
+	}
 
 	if (g_iState != ST_LIVE || !is_playing(id) || !g_iCarry[id]) {
 		return FMRES_IGNORED;
@@ -748,10 +1233,25 @@ restore_solid() {
 			}
 		}
 	}
+	if (g_iWalls) {
+		for (new w = 0; w < MAX_WALLS; w++) {
+			for (new c = 0; c < WALL_COLS; c++) {
+				if (g_bWallHidden[w][c]) {
+					g_bWallHidden[w][c] = false;
+					if (g_iWallCol[w][c]) set_entvar(g_iWallCol[w][c], var_solid, SOLID_BBOX);
+				}
+			}
+		}
+	}
 }
 
 // The same rules on the player's screen, otherwise walking through looks jerky.
 public fwAddToFullPackPost(es, e, ent, host, hostflags, player, pSet) {
+	if (!player && g_iWalls && ent > MaxClients && g_iState != ST_OFF && get_orig_retval() && is_playing(host)
+		&& get_entvar(ent, var_iuser3) == WALL_MARK && overlap(host, ent)) {
+		set_es(es, ES_Solid, SOLID_NOT);
+		return FMRES_IGNORED;
+	}
 	if (!player || g_iState == ST_OFF || ent == host || ent < 1 || ent > MaxClients) {
 		return FMRES_IGNORED;
 	}
@@ -786,6 +1286,8 @@ public rgTakeDamage(const victim, inflictor, attacker, Float:dmg, bits) {
 			} else {
 				explain_no_stab(attacker, victim);
 			}
+		} else if ((bits & DMG_FALL) && get_gametime() < g_fNoFall[victim]) {
+			// thrown by an HE: the landing does nothing
 		} else if (!(bits & DMG_FALL) || get_pcvar_num(g_pFall)) {
 			if (Float:get_entvar(victim, var_health) - dmg >= 1.0) {
 				return HC_CONTINUE;             // normal fall damage
@@ -893,6 +1395,9 @@ reset_player(id) {
 	g_fOutsider[id] = 0.0;
 	g_fSwapJail[id] = 0.0;
 	g_bHidden[id] = false;
+	g_iHeMode[id] = HE_PUSH;
+	g_fHeWait[id] = 0.0;
+	g_fNoFall[id] = 0.0;
 	g_bPassCmd[id] = false;
 }
 
@@ -1367,6 +1872,7 @@ game_start(id) {
 	rg_update_teamscores(0, 0, false);
 	g_iState = ST_FREEZE;
 	nades_show_all(true);
+	he_clear();
 	if (cvar_exists("mp_infinite_grenades")) {
 		set_cvar_num("mp_infinite_grenades", 0);    // warm-up has this on and turns it back on afterwards
 	}
@@ -1500,6 +2006,7 @@ game_off() {
 	g_iState = ST_OFF;
 	restore_solid();
 	nades_show_all(false);
+	he_clear();
 	flag_home(T);
 	flag_home(CT);
 	for (new i = 1; i <= MaxClients; i++) {
@@ -1641,6 +2148,7 @@ public taskTick() {
 		case ST_LIVE: {
 			tick_jail(dt);
 			tick_nades(dt);
+			tick_he(dt);
 			if (g_iState == ST_LIVE && !g_bSudden) {
 				g_fLeft -= dt;
 				if (g_fLeft <= 0.0) {
@@ -1712,7 +2220,7 @@ tick_jail(Float:dt) {
 // ---------------------------------------------------------------------------
 
 show_huds() {
-	new szFlag[3][48], szTime[16];
+	new szFlag[3][48], szTime[16], szHe[64];
 	for (new t = T; t <= CT; t++) {
 		if (g_iFlagBy[t]) {
 			formatex(szFlag[t], charsmax(szFlag[]), "%n has it", g_iFlagBy[t]);
@@ -1738,18 +2246,19 @@ show_huds() {
 		if (!is_user_connected(i) || !is_playing(i) || g_iState != ST_LIVE) {
 			continue;
 		}
+		he_text(i, szHe, charsmax(szHe));
 		if (g_fJail[i] > 0.0) {
 			set_hudmessage(255, 160, 60, -1.0, 0.80, 0, 0.0, 1.2, 0.0, 0.1, -1);
 			ShowSyncHudMsg(i, g_hudMe, "JAIL: %d", floatround(g_fJail[i], floatround_ceil));
 		} else if (g_iCarry[i]) {
 			set_hudmessage(255, 220, 60, -1.0, 0.80, 0, 0.0, 1.2, 0.0, 0.1, -1);
-			ShowSyncHudMsg(i, g_hudMe, "YOU HAVE THE FLAG - run to your own flag^nJump on an enemy's head to jail him");
+			ShowSyncHudMsg(i, g_hudMe, "YOU HAVE THE FLAG - run to your own flag^nJump on an enemy's head to jail him%s", szHe);
 		} else if (is_intruder(i)) {
 			set_hudmessage(255, 80, 80, -1.0, 0.80, 0, 0.0, 1.2, 0.0, 0.1, -1);
-			ShowSyncHudMsg(i, g_hudMe, "ENEMY SIDE - they can stab you");
+			ShowSyncHudMsg(i, g_hudMe, "ENEMY SIDE - they can stab you%s", szHe);
 		} else {
 			set_hudmessage(100, 255, 140, -1.0, 0.80, 0, 0.0, 1.2, 0.0, 0.1, -1);
-			ShowSyncHudMsg(i, g_hudMe, "YOUR SIDE - you can stab intruders");
+			ShowSyncHudMsg(i, g_hudMe, "YOUR SIDE - you can stab intruders%s", szHe);
 		}
 	}
 }
