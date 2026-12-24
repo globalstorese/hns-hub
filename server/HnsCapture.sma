@@ -140,6 +140,7 @@ new Float:g_fAfkCheck;
 // Players
 new bool:g_bAlive[MAX_PLAYERS + 1];
 new g_iTeam[MAX_PLAYERS + 1];
+new Float:g_fNoScore[MAX_PLAYERS + 1];     // when he was last told that his own flag is gone
 new g_iCarry[MAX_PLAYERS + 1];          // team whose flag the player carries, 0 = none
 new Float:g_fJail[MAX_PLAYERS + 1];     // seconds of jail left, 0 = free
 new g_iJailSpot[MAX_PLAYERS + 1];
@@ -176,7 +177,7 @@ public plugin_precache() {
 }
 
 public plugin_init() {
-	register_plugin("Match: Capture", "1.5.2", "Benji");
+	register_plugin("Match: Capture", "1.5.3", "Benji");
 
 	g_pPoints   = create_cvar("hns_cap_points", "15", FCVAR_NONE, "Points to win (6-15)", true, 6.0, true, 15.0);
 	g_pTime     = create_cvar("hns_cap_time", "15", FCVAR_NONE, "Game length in minutes (5, 15 or 20)", true, 1.0, true, 60.0);
@@ -987,6 +988,9 @@ flag_take(team, id) {
 	play_all("buttons/blip2");
 	client_print_color(0, print_team_default, "%s ^3%n ^1took the ^4%s ^1flag! He can be stabbed ^4anywhere^1.", g_szPrefix, id, TEAM_NAME[team]);
 	big_text(team == T ? 255 : 80, team == T ? 80 : 150, team == T ? 80 : 255, 3.0, "%n TOOK THE %s FLAG", id, TEAM_NAME[team]);
+	if (g_iFlagBy[T] && g_iFlagBy[CT]) {
+		client_print_color(0, print_team_default, "%s ^4Both flags are taken^1! Nobody can score until a team gets its own flag back.", g_szPrefix);
+	}
 }
 
 flag_anim(ent, seq) {
@@ -1230,8 +1234,13 @@ public fwPostThink(id) {
 	if (floatabs(v[0] - g_vFlag[team][0]) < TOUCH_XY
 		&& floatabs(v[1] - g_vFlag[team][1]) < TOUCH_XY
 		&& floatabs(v[2] - g_vFlag[team][2]) < TOUCH_Z) {
-		// Also when his own flag is taken: with both flags out, the first one home scores.
-		flag_score(id);
+		// Only with his own flag on the stand. Both flags out: one team has to take its flag back first.
+		if (!g_iFlagBy[team]) {
+			flag_score(id);
+		} else if (get_gametime() > g_fNoScore[id] + 2.0) {
+			g_fNoScore[id] = get_gametime();
+			client_print(id, print_center, "Your flag is taken! Stab %n to get it back, then you can score.", g_iFlagBy[team]);
+		}
 	}
 	return FMRES_IGNORED;
 }
@@ -1419,6 +1428,7 @@ reset_player(id) {
 	g_iHeMode[id] = HE_PUSH;
 	g_fHeWait[id] = 0.0;
 	g_fNoFall[id] = 0.0;
+	g_fNoScore[id] = 0.0;
 	g_bPassCmd[id] = false;
 }
 
@@ -2272,6 +2282,9 @@ show_huds() {
 		if (g_fJail[i] > 0.0) {
 			set_hudmessage(255, 160, 60, -1.0, 0.80, 0, 0.0, 1.2, 0.0, 0.1, -1);
 			ShowSyncHudMsg(i, g_hudMe, "JAIL: %d", floatround(g_fJail[i], floatround_ceil));
+		} else if (g_iCarry[i] && g_iFlagBy[g_iTeam[i]]) {
+			set_hudmessage(255, 160, 60, -1.0, 0.80, 0, 0.0, 1.2, 0.0, 0.1, -1);
+			ShowSyncHudMsg(i, g_hudMe, "YOU HAVE THE FLAG - but %n has yours^nYour team must get it back before you can score%s", g_iFlagBy[g_iTeam[i]], szHe);
 		} else if (g_iCarry[i]) {
 			set_hudmessage(255, 220, 60, -1.0, 0.80, 0, 0.0, 1.2, 0.0, 0.1, -1);
 			ShowSyncHudMsg(i, g_hudMe, "YOU HAVE THE FLAG - run to your own flag^nJump on an enemy's head to jail him%s", szHe);
