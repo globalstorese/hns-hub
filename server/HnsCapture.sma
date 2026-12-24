@@ -10,7 +10,7 @@
  *   cap_flash, cap_smoke      where a flashbang / smoke grenade lies (optional)
  *
  * Everyone has one HE during the match, the bind +HEswitch changes what it does:
- *   PUSH  explodes on the first touch and throws enemies and yourself away (no damage)
+ *   PUSH  explodes on the first touch and throws enemies, team mates and yourself away (no damage)
  *   WALL  sticks where it lands and a small wall comes up for a while
  *
  * On such a map /mix, /start, /stop, /pause, /live, /rr, /swap and /score run
@@ -177,7 +177,7 @@ public plugin_precache() {
 }
 
 public plugin_init() {
-	register_plugin("Match: Capture", "1.5.3", "Benji");
+	register_plugin("Match: Capture", "1.5.4", "Benji");
 
 	g_pPoints   = create_cvar("hns_cap_points", "15", FCVAR_NONE, "Points to win (6-15)", true, 6.0, true, 15.0);
 	g_pTime     = create_cvar("hns_cap_time", "15", FCVAR_NONE, "Game length in minutes (5, 15 or 20)", true, 1.0, true, 60.0);
@@ -682,13 +682,13 @@ public touchHe(const ent, const other) {
 	}
 }
 
-// Throws every enemy near the point away from it, and the thrower himself. No damage, not through walls.
+// Throws everyone near the point away from it: enemies, team mates and the thrower himself. No damage, not through walls.
 he_push(owner, const Float:v[3]) {
 	new Float:p[3], Float:d[3], Float:vel[3], Float:lo[3], Float:hi[3], Float:fr;
 	new Float:fRadius = get_pcvar_float(g_pHeRadius), Float:fPush = get_pcvar_float(g_pHePush);
 
 	for (new i = 1; i <= MaxClients; i++) {
-		if (!is_user_connected(i) || !is_playing(i) || g_fJail[i] > 0.0 || (i != owner && g_iTeam[i] == g_iTeam[owner])) {
+		if (!is_user_connected(i) || !is_playing(i) || g_fJail[i] > 0.0) {
 			continue;
 		}
 		get_entvar(i, var_absmin, lo);
