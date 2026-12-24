@@ -41,7 +41,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.21"
+#define VERSION "5.22"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -94,7 +94,7 @@
 #define TASK_WATCH    59060
 #define TASK_REPUP    59080
 #define TASK_TRIGWEB  59070
-#define TW_PER_TICK   350           // trigger surfaces written per tenth of a second
+#define TW_PER_TICK   60            // trigger surfaces written per tenth of a second
 #define TW_CHUNK      13500         // characters per database row
 #define WATCH_EVERY   3.0           // how often we ask whether the live page is open
 #define WATCH_KEEP    30            // seconds after the last visit that the full feed keeps running
@@ -131,7 +131,7 @@
 #define POLL_EVERY    3.0
 
 #define LIVE_EVERY    10.0
-#define RATES_EVERY   5.0
+#define RATES_EVERY   10.0
 
 #define OFS_pPlayer     41
 #define XO_WEAPON       4
@@ -201,6 +201,7 @@ new g_feed[16384];
 #define FEED_ROW      15000         // characters per live feed row (AMX Mod X sends at most 16 384)
 #define FEED_ROWS     8
 new Float:g_recLast[33];
+new Float:g_dtPos[33][3], Float:g_dtAt[33], g_dtFlags[33], g_dtTrg[33];     // last trigger check
 // a #1 run waiting for its last frames before it is saved
 new g_saveTrick[33] = { -1, ... };
 new g_saveMs[33];
@@ -294,6 +295,7 @@ new g_steam[33][35];
 #define HAT_MODEL     "models/kaytos_partyhat2.mdl"
 #define HAT_ALL       (1 << 9) - 1
 new const g_hatName[][] = { "red", "yellow", "green", "blue", "purple", "white", "black", "rainbow", "gold", "unique" };
+new bool:g_items;                  // inventory and worn items on (tj_items)
 new bool:g_hatReady, g_hatOwned[33], g_hatWear[33] = { -1, ... }, g_hatEnt[33];
 new g_cvHatOwner;
 // Capes: same idea, worn on the back. Skin = colour * 3 + emblem.
@@ -380,6 +382,7 @@ new g_hudName, g_hudInfo;
 
 new cv_host, cv_user, cv_pass, cv_dbname, cv_respawn, cv_drawdist;
 new cv_address, cv_settings, cv_rates, cv_fpskick;
+new g_rateTry[33];
 new g_fpsBad[33][2];
 new bool:g_polling;
 new bool:g_mapChanging;
@@ -387,8 +390,30 @@ new g_nextMap[64];
 new Trie:g_tAdmins;   // [0] fps_max too high, [1] fps_override on: checks in a row
 
 // =====================================================================
+// "tj_items 1" in configs/trickjump.cfg turns the inventory and the worn models on. Read here, because
+// models have to be loaded before the server runs the config. Off = nothing about items is loaded or asked.
+read_items_switch()
+{
+	new path[160], line[128], key[32], val[16];
+	get_configsdir(path, charsmax(path));
+	add(path, charsmax(path), "/trickjump.cfg");
+	new f = file_exists(path) ? fopen(path, "rt") : 0;
+	if (!f)
+		return;
+	while (!feof(f))
+	{
+		line[0] = 0;
+		fgets(f, line, charsmax(line));
+		trim(line);
+		if (parse(line, key, charsmax(key), val, charsmax(val)) >= 2 && equali(key, "tj_items"))
+			g_items = str_to_num(val) != 0;
+	}
+	fclose(f);
+}
+
 public plugin_precache()
 {
+	read_items_switch();
 	g_beam = precache_model("sprites/laserbeam.spr");
 	// only when the model is installed, so a missing file can't stop the server
 	precache_model(CAM_MODEL);
@@ -398,24 +423,24 @@ public plugin_precache()
 		precache_model(USP_P_MODEL);
 		g_uspReady = true;
 	}
-	if (file_exists(CAPE_MODEL))
+	if (g_items && file_exists(CAPE_MODEL))
 	{
 		precache_model(CAPE_MODEL);
 		g_capeReady = true;
 	}
-	if (file_exists(PACK_MODEL) && file_exists(PACKU_MODEL) && file_exists(SHELL_MODEL))
+	if (g_items && file_exists(PACK_MODEL) && file_exists(PACKU_MODEL) && file_exists(SHELL_MODEL))
 	{
 		precache_model(PACK_MODEL);
 		precache_model(PACKU_MODEL);
 		precache_model(SHELL_MODEL);
 		g_packReady = true;
 	}
-	if (file_exists(MASK_MODEL))
+	if (g_items && file_exists(MASK_MODEL))
 	{
 		precache_model(MASK_MODEL);
 		g_maskReady = true;
 	}
-	if (file_exists(HAT_MODEL))
+	if (g_items && file_exists(HAT_MODEL))
 	{
 		precache_model(HAT_MODEL);
 		g_hatReady = true;
@@ -437,6 +462,7 @@ public plugin_init()
 		register_cvar("kt_whitelist", "0");   // so kaytos.cfg can be copied from the HNS server as-is
 
 	cv_respawn  = register_cvar("tj_respawn", "1");
+	register_cvar("tj_items", "0");         // inventory on/off, takes effect on the next map (see read_items_switch)
 	cv_drawdist = register_cvar("tj_draw_distance", "1200");
 	cv_address  = register_cvar("tj_public_address", "");   // ip:port for the KAYTOS "Join" button (empty = automatic)
 	cv_settings = register_cvar("tj_force_settings", "1");  // 100aa, endless rounds, rates
@@ -508,9 +534,12 @@ public plugin_init()
 	set_task(RATES_EVERY, "task_Rates", TASK_RATES, _, _, "b");
 	set_task(POLL_EVERY, "task_Poll", TASK_POLL, _, _, "b");
 	set_task(60.0, "task_LoadAdmins", TASK_ADMINS, _, _, "b");
-	set_task(8.0, "task_Items", TASK_ITEMS, _, _, "b");
+	if (g_items)
+	{
+		set_task(8.0, "task_Items", TASK_ITEMS, _, _, "b");
+		set_task(60.0, "task_Drops", TASK_DROPS, _, _, "b");
+	}
 	set_task(WEBCHAT_EVERY, "task_WebChat", TASK_WEBCHAT, _, _, "b");
-	set_task(60.0, "task_Drops", TASK_DROPS, _, _, "b");
 	register_srvcmd("kt_give", "srv_Give");
 	g_tradeSince = get_systime() - 5;
 	g_tAdmins = TrieCreate();
@@ -666,18 +695,27 @@ public cvar_Result(id, const cvar[], const value[])
 	}
 	else if (equal(cvar, "cl_updaterate"))
 	{
-		if (floatround(v) != 102)
+		if (floatround(v) != 102 && g_rateTry[id] < 9)
+		{
+			g_rateTry[id]++;
 			client_cmd(id, "cl_updaterate 102");
+		}
 	}
 	else if (equal(cvar, "cl_cmdrate"))
 	{
-		if (floatround(v) != 128)
+		if (floatround(v) != 128 && g_rateTry[id] < 9)
+		{
+			g_rateTry[id]++;
 			client_cmd(id, "cl_cmdrate 128");
+		}
 	}
 	else if (equal(cvar, "rate"))
 	{
-		if (floatround(v) != 100000)
+		if (floatround(v) != 100000 && g_rateTry[id] < 9)
+		{
+			g_rateTry[id]++;
 			client_cmd(id, "rate 100000");
+		}
 	}
 }
 
@@ -685,7 +723,7 @@ fps_problem(id, which, const fix[])
 {
 	client_cmd(id, fix);
 	g_fpsBad[id][which]++;
-	if (g_fpsBad[id][which] >= 4 && get_pcvar_num(cv_fpskick))
+	if (g_fpsBad[id][which] >= 3 && get_pcvar_num(cv_fpskick))
 	{
 		server_cmd("kick #%d ^"FPS is locked to 100: type fps_max 100 and fps_override 0 in console^"", get_user_userid(id));
 		return;
@@ -1477,9 +1515,7 @@ hat_load(id)
 	g_packWear[id] = -1;
 	g_maskOwned[id] = 0;
 	g_maskWear[id] = -1;
-	if (g_tuple == Empty_Handle)
-		return;
-	if (!g_mysql)
+	if (!g_items || g_tuple == Empty_Handle || !g_mysql)
 		return;
 	new q[200], data[2];
 	data[0] = id;
@@ -2356,6 +2392,11 @@ detect_surface(id, const Float:amin[3], const Float:amax[3], bool:onGround)
 				new t = g_polyTrg[p];
 				if (!t)
 					continue;
+				// far above, below or beside: most of the list on hills and towers ends here
+				if (amax[2] < g_polyMin[p][2] - 3.0 || amin[2] > g_polyMax[p][2] + 3.0
+				 || amax[0] < g_polyMin[p][0] - 3.0 || amin[0] > g_polyMax[p][0] + 3.0
+				 || amax[1] < g_polyMin[p][1] - 3.0 || amin[1] > g_polyMax[p][1] + 3.0)
+					continue;
 
 				new Float:nx = g_polyN[p][0], Float:ny = g_polyN[p][1], Float:nz = g_polyN[p][2];
 				new Float:score, Float:dist, Float:d;
@@ -2543,9 +2584,20 @@ public fw_PostThink(id)
 		return FMRES_IGNORED;
 	}
 
-	new t = detect_trigger(id);
-	g_cur[id] = t;
 	new Float:now = get_gametime();
+	// standing still: the answer from a moment ago is still right
+	new Float:dpos[3], dflags = pev(id, pev_flags) & (FL_ONGROUND | FL_DUCKING);
+	pev(id, pev_origin, dpos);
+	if (now - g_dtAt[id] > 0.25 || now < g_dtAt[id] || dflags != g_dtFlags[id]
+	 || dpos[0] != g_dtPos[id][0] || dpos[1] != g_dtPos[id][1] || dpos[2] != g_dtPos[id][2])
+	{
+		g_dtTrg[id] = detect_trigger(id);
+		g_dtAt[id] = now;
+		g_dtFlags[id] = dflags;
+		g_dtPos[id] = dpos;
+	}
+	new t = g_dtTrg[id];
+	g_cur[id] = t;
 	if (!t)
 	{
 		// landed somewhere without a trigger (missed the jump): that has to break the route,
@@ -3138,7 +3190,7 @@ cos_free(ent)
 // the check runs for every entity and every player many times a second: only while it is needed
 pack_hook()
 {
-	new bool:need = g_cosCount > 0;
+	new bool:need = g_cosCount > 0 || g_watching > 0;
 	for (new id = 1; id <= 32 && !need; id++)
 		need = g_invis[id];
 	if (need && !g_packFwd)
@@ -3156,8 +3208,10 @@ public fw_PackPre(es, e, ent, host, hostflags, player, pset)
 		return FMRES_IGNORED;
 	if (player)
 	{
-		// spectators always see the player they watch
-		if (!g_invis[host] || ent == host || !is_user_alive(host))
+		// spectators always see the player they watch; replay bots are not for people who are playing
+		if (ent == host || !is_user_alive(host))
+			return FMRES_IGNORED;
+		if (!g_invis[host] && !(ent <= 32 && g_isReplayBot[ent]))
 			return FMRES_IGNORED;
 	}
 	else
@@ -3284,6 +3338,8 @@ public cmd_Inventory(id)
 
 open_inventory(id, const with[])
 {
+	if (items_off(id))
+		return;
 	if (!g_mysql || g_tuple == Empty_Handle || !g_steam[id][0] || is_user_bot(id))
 	{
 		client_print_color(id, print_team_default, "^4[TJ]^1 The inventory needs the KAYTOS database. Try ^4kaytos.xyz^1.");
@@ -3318,8 +3374,18 @@ public sql_InvCode(failstate, Handle:query, error[], errnum, data[], size, Float
 	client_print_color(id, print_team_default, "^4[TJ]^1 Inventory opened. Nothing showing? Type ^4cl_disablehtmlmotd 0^1 in the console, or use ^4kaytos.xyz^1.");
 }
 
+bool:items_off(id)
+{
+	if (g_items)
+		return false;
+	client_print_color(id, print_team_default, "^4[TJ]^1 The inventory is off on the server for now. Your items are safe.");
+	return true;
+}
+
 show_trade_menu(id)
 {
+	if (items_off(id))
+		return;
 	new m = menu_create("\yTrade with...^n\dPick a player on the server", "mh_Trade");
 	new name[32], info[8], n;
 	for (new pl = 1; pl <= 32; pl++)
@@ -3555,7 +3621,7 @@ public task_RewardJoin(tid)
 
 reward_check(id)
 {
-	if (!g_mysql || g_tuple == Empty_Handle || !g_steam[id][0] || g_steam[id][0] != 'S')
+	if (!g_items || !g_mysql || g_tuple == Empty_Handle || !g_steam[id][0] || g_steam[id][0] != 'S')
 		return;
 	new q[700], data[2];
 	formatex(q, charsmax(q), "SELECT (SELECT COUNT(*) FROM tj_times WHERE steamid = '%s'), (SELECT COUNT(DISTINCT k.tier) FROM tj_times x JOIN tj_tricks k ON k.id = x.trick_id WHERE x.steamid = '%s' AND k.tier BETWEEN 1 AND 7), (SELECT COUNT(*) FROM tj_times x JOIN tj_tricks k ON k.id = x.trick_id WHERE x.steamid = '%s' AND k.tier = 7), (SELECT GROUP_CONCAT(reward) FROM kt_rewards WHERE steamid = '%s')",
@@ -3803,6 +3869,7 @@ reset_player(id)
 	g_steam[id][0] = 0;
 	g_fpsBad[id][0] = 0;
 	g_fpsBad[id][1] = 0;
+	g_rateTry[id] = 0;
 }
 
 public task_LoadPB(taskid)
@@ -4282,7 +4349,8 @@ public cmd_Say(id)
 		show_trade_menu(id);
 	else if (equali(cmd, "cape") || equali(cmd, "capes") || equali(cmd, "hat") || equali(cmd, "hats") || equali(cmd, "partyhat"))
 	{
-		client_print_color(id, print_team_default, "^4[TJ]^1 Hats and capes are put on in your ^4/inventory^1 now.");
+		if (g_items)
+			client_print_color(id, print_team_default, "^4[TJ]^1 Hats and capes are put on in your ^4/inventory^1 now.");
 		open_inventory(id, "");
 	}
 	else if (equali(cmd, "hub") || equali(cmd, "lobby"))
@@ -4401,6 +4469,10 @@ all_chat(id)
 public task_WebChat()
 {
 	if (g_tuple == Empty_Handle || !g_mysql)
+		return;
+	new pl[32], num;
+	get_players(pl, num, "ch");
+	if (!num)
 		return;
 	new q[256];
 	formatex(q, charsmax(q), "SELECT id, name, text FROM tj_chat WHERE src = 1 AND delivered = 0 AND id > %d AND created > %d ORDER BY id LIMIT 8", g_webChatLast, get_systime() - 60);
@@ -6299,6 +6371,7 @@ start_replay(id, t)
 	g_playLastTime[id] = get_gametime();
 	g_playEndWait[id] = 0.0;
 	g_watching++;
+	pack_hook();
 	drive_bot(id);
 
 	// the viewer becomes a spectator of the bot
@@ -6358,7 +6431,10 @@ stop_replay(id, bool:tell, bool:putBack = true)
 	if (g_playTrick[id] < 0 && g_play[id] == Invalid_Array)
 		return;
 	if (g_playTrick[id] >= 0)
+	{
 		g_watching--;
+		pack_hook();
+	}
 	g_playTrick[id] = -1;
 	if (g_play[id] != Invalid_Array)
 		ArrayDestroy(g_play[id]);
@@ -6519,6 +6595,8 @@ drive_bot(id)
 
 	new Float:now = get_gametime();
 	new Float:dt = now - g_playLastTime[id];
+	if (dt >= 0.0 && dt < 0.0095)          // the server runs up to 1000 frames a second, players see about 100
+		return;
 	g_playLastTime[id] = now;
 	if (dt < 0.0 || dt > 0.5) dt = 0.0;
 	g_playClock[id] += g_playSlow[id] ? dt * 0.5 : dt;
