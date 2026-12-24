@@ -9,7 +9,7 @@
  *   cap_seat                   seats in the stands for spectators, /stands (optional)
  *   cap_flash, cap_smoke      where a flashbang / smoke grenade lies (optional)
  *
- * Everyone has one HE during the match, right click changes what it does:
+ * Everyone has one HE during the match, the bind +HEswitch changes what it does:
  *   PUSH  explodes on the first touch and throws enemies and yourself away (no damage)
  *   WALL  sticks where it lands and a small wall comes up for a while
  *
@@ -31,6 +31,7 @@
 
 #define TASK_TICK    771100
 #define TASK_EQUIP   771200
+#define TASK_HEHELP  771300
 #define TICK         0.1
 #define MAX_POINTS   40
 #define MAX_NADES    16
@@ -175,7 +176,7 @@ public plugin_precache() {
 }
 
 public plugin_init() {
-	register_plugin("Match: Capture", "1.5.0", "Benji");
+	register_plugin("Match: Capture", "1.5.1", "Benji");
 
 	g_pPoints   = create_cvar("hns_cap_points", "15", FCVAR_NONE, "Points to win (6-15)", true, 6.0, true, 15.0);
 	g_pTime     = create_cvar("hns_cap_time", "15", FCVAR_NONE, "Game length in minutes (5, 15 or 20)", true, 1.0, true, 60.0);
@@ -190,7 +191,7 @@ public plugin_init() {
 	g_pAfk      = create_cvar("hns_cap_afk", "40", FCVAR_NONE, "Pause when a player does nothing for this long, 0 = off", true, 0.0, true, 600.0);
 	g_pKnifeHp  = create_cvar("hns_cap_knifehp", "100", FCVAR_NONE, "Health in the knife rounds on this map", true, 1.0, true, 255.0);
 
-	g_pHe       = create_cvar("hns_cap_he", "1", FCVAR_NONE, "Everyone gets an HE: right click changes push / wall", true, 0.0, true, 1.0);
+	g_pHe       = create_cvar("hns_cap_he", "1", FCVAR_NONE, "Everyone gets an HE: +HEswitch changes push / wall", true, 0.0, true, 1.0);
 	g_pHeTime   = create_cvar("hns_cap_hetime", "40", FCVAR_NONE, "Seconds until the next HE after a throw", true, 1.0, true, 600.0);
 	g_pHePush   = create_cvar("hns_cap_hepush", "650", FCVAR_NONE, "How hard the HE pushes", true, 100.0, true, 1500.0);
 	g_pHeRadius = create_cvar("hns_cap_heradius", "200", FCVAR_NONE, "How far the push reaches", true, 50.0, true, 600.0);
@@ -206,6 +207,11 @@ public plugin_init() {
 	if (!g_bCapMap) {
 		return;
 	}
+
+	register_clcmd("+HEswitch", "cmdHeSwitch");
+	register_clcmd("-HEswitch", "cmdHeSwitchUp");       // the key goes up: nothing to do
+	register_clcmd("+heswitch", "cmdHeSwitch");
+	register_clcmd("-heswitch", "cmdHeSwitchUp");
 
 	register_forward(FM_PlayerPreThink, "fwPreThinkPost", 1);
 	register_forward(FM_PlayerPostThink, "fwPostThink", 0);
@@ -535,24 +541,38 @@ he_text(id, szText[], iLen) {
 		return;
 	}
 	if (he_has(id)) {
-		formatex(szText, iLen, "^nHE: %s   (right click with it: %s)", HE_NAME[g_iHeMode[id]], HE_NAME[1 - g_iHeMode[id]]);
+		formatex(szText, iLen, "^nHE: %s   (+HEswitch: %s)", HE_NAME[g_iHeMode[id]], HE_NAME[1 - g_iHeMode[id]]);
 	} else if (g_fHeWait[id] > 0.0) {
-		formatex(szText, iLen, "^nnext HE in %d", floatround(g_fHeWait[id], floatround_ceil));
+		formatex(szText, iLen, "^nnext HE in %d   (%s)", floatround(g_fHeWait[id], floatround_ceil), HE_NAME[g_iHeMode[id]]);
 	}
 }
 
-// Right click with the HE in the hand.
-he_mode_key(id) {
-	if (!(get_entvar(id, var_button) & IN_ATTACK2) || (get_entvar(id, var_oldbuttons) & IN_ATTACK2) || !get_pcvar_num(g_pHe)) {
-		return;
-	}
-	new wpn = get_member(id, m_pActiveItem);
-	if (is_nullent(wpn) || get_member(wpn, m_iId) != WEAPON_HEGRENADE) {
-		return;
+// bind "key" "+HEswitch": works any time, also before he holds the HE.
+public cmdHeSwitch(id) {
+	if (!is_user_connected(id) || !get_pcvar_num(g_pHe)) {
+		return PLUGIN_HANDLED;
 	}
 	g_iHeMode[id] = 1 - g_iHeMode[id];
 	client_print(id, print_center, "HE: %s", HE_NAME[g_iHeMode[id]]);
 	client_cmd(id, "spk buttons/lightswitch2");
+	return PLUGIN_HANDLED;
+}
+
+public cmdHeSwitchUp(id) {
+	return PLUGIN_HANDLED;
+}
+
+he_help(id) {
+	if (get_pcvar_num(g_pHe)) {
+		client_print_color(id, print_team_default, "%s HE: switch ^4PUSH ^1/ ^4WALL ^1with your own key. Type in console: ^4bind ^"key^" ^"+HEswitch^"", g_szPrefix);
+	}
+}
+
+public taskHeHelp(id) {
+	id -= TASK_HEHELP;
+	if (is_user_connected(id)) {
+		he_help(id);
+	}
 }
 
 public rgThrowHe(const id) {
@@ -1180,9 +1200,6 @@ public fwPreThinkPost(id) {
 		}
 	}
 	walls_let_out(id);
-	if (g_iState == ST_LIVE) {
-		he_mode_key(id);
-	}
 	return FMRES_IGNORED;
 }
 
@@ -1347,6 +1364,9 @@ public rgKilledPost(const id) {
 public client_putinserver(id) {
 	reset_player(id);
 	arrayset(g_eStat[id], 0, STATS);
+	if (g_bCapMap) {
+		set_task(10.0, "taskHeHelp", id + TASK_HEHELP);     // when he has picked a team and reads the chat
+	}
 	if (g_tStats && g_iState != ST_OFF) {           // back in the same game: his numbers go on
 		new szAuth[35];
 		get_user_authid(id, szAuth, charsmax(szAuth));
@@ -1357,6 +1377,7 @@ public client_putinserver(id) {
 }
 
 public client_disconnected(id) {
+	remove_task(id + TASK_HEHELP);
 	if (g_iCarry[id]) {
 		new team = g_iCarry[id];
 		flag_home(team);
@@ -1905,6 +1926,7 @@ game_start(id) {
 	}
 	client_print_color(0, print_team_default, "%s ^4Capture^1: first to ^4%d ^1points, ^4%d ^1minutes.", g_szPrefix, get_pcvar_num(g_pPoints), get_pcvar_num(g_pTime));
 	client_print_color(0, print_team_default, "%s Bring the enemy flag to your own flag: ^4+%d^1. Cross the middle and they can stab you.", g_szPrefix, get_pcvar_num(g_pPerFlag));
+	he_help(0);
 }
 
 game_finish(iWinner) {
