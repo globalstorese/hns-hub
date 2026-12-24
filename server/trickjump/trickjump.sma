@@ -41,7 +41,7 @@
 #pragma dynamic 65536
 
 #define PLUGIN  "TrickJump"
-#define VERSION "5.20"
+#define VERSION "5.21"
 #define AUTHOR  "KAYTOS"
 
 #define TADMIN_FLAG   ADMIN_LEVEL_A   // "m"
@@ -92,6 +92,7 @@
 #define TASK_HUBHUD   59000
 #define TASK_FEED     59050         // (was 59100, the same as TASK_SPEED)
 #define TASK_WATCH    59060
+#define TASK_REPUP    59080
 #define TASK_TRIGWEB  59070
 #define TW_PER_TICK   350           // trigger surfaces written per tenth of a second
 #define TW_CHUNK      13500         // characters per database row
@@ -184,15 +185,18 @@ new Float:g_stT[33][STAT_MAX], Float:g_stV[33][STAT_MAX], g_stK[33][STAT_MAX];
 new g_stHead[33], g_stCount[33], Float:g_stLast[33], Float:g_stYaw[33];
 new g_recHead[33], g_recCount[33];
 // live gameplay for the website
-new Float:g_lvS[33][FEED_MAX][REC_CELLS], g_lvN[33], g_lvHead[33], Float:g_lvLast[33];
+new Float:g_lvT[33][FEED_MAX], g_lvTxt[33][FEED_MAX][64], g_lvN[33], g_lvHead[33], Float:g_lvLast[33];
 new g_lvTrick[33] = { -1, ... }, g_lvMs[33], Float:g_lvAt[33];
 new bool:g_feedEmpty, Float:g_feedBeat;
 new g_watchAge = 99999, Float:g_idleFeedAt;
 new g_lineSeq, g_drawSlice, g_beamLife = 6;
+new g_trgPoly[MAX_TRG], g_polyNext[MAX_POLY], bool:g_trgFace[MAX_TRG];
 // trigger shapes for the website's trick creator (tj_trig_web): written a little at a time
 new g_twVer, g_twStage, g_twPos, g_twChunk, g_twLen;
 new bool:g_twHasFace[MAX_TRG];
 new g_twBuf[TW_CHUNK + 2600];
+// a replay on its way to the website
+new g_upFile, g_upTrick, g_upLeft, g_upChunk, bool:g_upWant[MAX_TRICKS];
 new g_feed[16384];
 #define FEED_ROW      15000         // characters per live feed row (AMX Mod X sends at most 16 384)
 #define FEED_ROWS     8
@@ -295,10 +299,10 @@ new g_cvHatOwner;
 // Capes: same idea, worn on the back. Skin = colour * 3 + emblem.
 #define CAPE_MODEL    "models/kaytos_cape2.mdl"
 // Rainbow backpack: worn on the back instead of a cape (one back item at a time)
-#define PACK_MODEL    "models/kaytos_pack2.mdl"
-#define PACKU_MODEL   "models/kaytos_packu.mdl"   // Unique Backpack (green / silver, "Cream")
-#define SHELL_MODEL   "models/kaytos_shell.mdl"   // Unique Turtle Shell (back slot, pack index 2)
-#define MASK_MODEL    "models/kaytos_mask.mdl"    // Unique Gas Mask (own face slot)
+#define PACK_MODEL    "models/kaytos_pack3.mdl"
+#define PACKU_MODEL   "models/kaytos_packu2.mdl"   // Unique Backpack (green / silver, "Cream")
+#define SHELL_MODEL   "models/kaytos_shell2.mdl"   // Unique Turtle Shell (back slot, pack index 2)
+#define MASK_MODEL    "models/kaytos_mask2.mdl"    // Unique Gas Mask (own face slot)
 new bool:g_maskReady, g_maskOwned[33], g_maskWear[33] = { -1, ... }, g_maskEnt[33];
 new bool:g_packReady, g_packOwned[33], g_packWear[33] = { -1, ... }, g_packEnt[33];
 // KAYTOS USP: the normal USP with KAYTOS textures, for everyone on the server
@@ -450,6 +454,7 @@ public plugin_init()
 	register_clcmd("tj_cp", "cmd_Cp");      // bind a key: bind f "tj_cp"
 	register_clcmd("tj_3rd", "cmd_Third");
 	register_clcmd("tj_speed", "cmd_Speed");
+	register_clcmd("tj_invis", "cmd_Invis");
 	register_clcmd("tj_gc", "cmd_Gc");      // bind a key: bind g "tj_gc"
 	register_clcmd("tj_replay", "cmd_Replay");
 	register_clcmd("tj_duel", "cmd_Duel");
@@ -1167,6 +1172,8 @@ public sql_Quiet(failstate, Handle:query, error[], errnum, data[], size, Float:q
 
 public plugin_end()
 {
+	if (g_upFile)
+		fclose(g_upFile);
 	// map change while watching: back into a team on the next map, bots out
 	for (new id = 1; id <= 32; id++)
 	{
@@ -1395,6 +1402,7 @@ cam_on(id)
 		set_pev(ent, pev_renderamt, 0.0);
 		set_pev(ent, pev_owner, id);
 		g_camEnt[id] = ent;
+		cos_set(ent, -id);
 	}
 	cam_update(id);
 	engfunc(EngFunc_SetView, id, ent);
@@ -1405,7 +1413,10 @@ cam_off(id)
 	if (is_user_connected(id))
 		engfunc(EngFunc_SetView, id, id);
 	if (g_camEnt[id] && pev_valid(g_camEnt[id]))
+	{
+		cos_free(g_camEnt[id]);
 		engfunc(EngFunc_RemoveEntity, g_camEnt[id]);
+	}
 	g_camEnt[id] = 0;
 }
 
@@ -1563,7 +1574,10 @@ cape_index(const name[])
 mask_remove(id)
 {
 	if (g_maskEnt[id] && pev_valid(g_maskEnt[id]))
+	{
+		cos_free(g_maskEnt[id]);
 		engfunc(EngFunc_RemoveEntity, g_maskEnt[id]);
+	}
 	g_maskEnt[id] = 0;
 }
 
@@ -1587,6 +1601,7 @@ mask_apply(id)
 		set_pev(ent, pev_solid, SOLID_NOT);
 		set_pev(ent, pev_owner, id);
 		g_maskEnt[id] = ent;
+		cos_set(ent, id);
 	}
 	set_pev(ent, pev_aiment, id);
 	set_pev(ent, pev_effects, pev(ent, pev_effects) & ~EF_NODRAW);
@@ -1595,7 +1610,10 @@ mask_apply(id)
 pack_remove(id)
 {
 	if (g_packEnt[id] && pev_valid(g_packEnt[id]))
+	{
+		cos_free(g_packEnt[id]);
 		engfunc(EngFunc_RemoveEntity, g_packEnt[id]);
+	}
 	g_packEnt[id] = 0;
 }
 
@@ -1618,6 +1636,7 @@ pack_apply(id)
 		set_pev(ent, pev_solid, SOLID_NOT);
 		set_pev(ent, pev_owner, id);
 		g_packEnt[id] = ent;
+		cos_set(ent, id);
 	}
 	engfunc(EngFunc_SetModel, ent, g_packWear[id] == 2 ? SHELL_MODEL : g_packWear[id] == 1 ? PACKU_MODEL : PACK_MODEL);
 	set_pev(ent, pev_aiment, id);
@@ -1627,7 +1646,10 @@ pack_apply(id)
 cape_remove(id)
 {
 	if (g_capeEnt[id] && pev_valid(g_capeEnt[id]))
+	{
+		cos_free(g_capeEnt[id]);
 		engfunc(EngFunc_RemoveEntity, g_capeEnt[id]);
+	}
 	g_capeEnt[id] = 0;
 }
 
@@ -1650,6 +1672,7 @@ cape_apply(id)
 		set_pev(ent, pev_solid, SOLID_NOT);
 		set_pev(ent, pev_owner, id);
 		g_capeEnt[id] = ent;
+		cos_set(ent, id);
 	}
 	set_pev(ent, pev_aiment, id);
 	set_pev(ent, pev_skin, g_capeWear[id]);
@@ -1732,7 +1755,10 @@ public mh_Capes(id, menu, item)
 hat_remove(id)
 {
 	if (g_hatEnt[id] && pev_valid(g_hatEnt[id]))
+	{
+		cos_free(g_hatEnt[id]);
 		engfunc(EngFunc_RemoveEntity, g_hatEnt[id]);
+	}
 	g_hatEnt[id] = 0;
 }
 
@@ -1756,6 +1782,7 @@ hat_apply(id)
 		set_pev(ent, pev_solid, SOLID_NOT);
 		set_pev(ent, pev_owner, id);
 		g_hatEnt[id] = ent;
+		cos_set(ent, id);
 	}
 	set_pev(ent, pev_aiment, id);
 	set_pev(ent, pev_skin, g_hatWear[id]);
@@ -2247,8 +2274,27 @@ grid_cell(Float:v)
 	return clamp(floatround((v - GRID_ORIGIN) / GRID_SIZE, floatround_floor), 0, GRID_N - 1);
 }
 
+// surfaces of one trigger, one after the other: g_trgPoly[t], g_polyNext[p], ... (-1 = end)
+link_polys()
+{
+	for (new t = 0; t < MAX_TRG; t++)
+	{
+		g_trgPoly[t] = -1;
+		g_trgFace[t] = false;
+	}
+	for (new p = g_polyCount - 1; p >= 0; p--)
+	{
+		new t = g_polyTrg[p];
+		g_polyNext[p] = g_trgPoly[t];
+		g_trgPoly[t] = p;
+		if (g_polyType[p] == POLY_FACE)
+			g_trgFace[t] = true;
+	}
+}
+
 build_grid()
 {
+	link_polys();
 	new count[GRID_N * GRID_N];
 	for (new p = 0; p < g_polyCount; p++)
 	{
@@ -3060,6 +3106,103 @@ public task_SpecList()
 // players, never stand on their heads (crouched or not)
 new bool:g_semiOff[33];
 
+// Worn items and third-person cameras are entities. Every worn item makes the viewer's game set up the
+// whole player model again, so each is only sent to players who can really see it. /invis hides players too.
+#define COS_ENTS      2048
+#define COS_FAR       1500.0        // worn items further away than this are not sent
+new g_cosOf[COS_ENTS];              // entity -> player wearing it (minus: that player's own camera)
+new g_cosCount;
+new bool:g_invis[33];               // /invis: don't show me the other players
+new g_packFwd;
+
+cos_set(ent, who)
+{
+	if (ent > 32 && ent < COS_ENTS)
+	{
+		if (!g_cosOf[ent]) g_cosCount++;
+		g_cosOf[ent] = who;
+	}
+	pack_hook();
+}
+
+// before an entity is removed: its number can be used again for something else
+cos_free(ent)
+{
+	if (ent > 32 && ent < COS_ENTS && g_cosOf[ent])
+	{
+		g_cosOf[ent] = 0;
+		g_cosCount--;
+	}
+}
+
+// the check runs for every entity and every player many times a second: only while it is needed
+pack_hook()
+{
+	new bool:need = g_cosCount > 0;
+	for (new id = 1; id <= 32 && !need; id++)
+		need = g_invis[id];
+	if (need && !g_packFwd)
+		g_packFwd = register_forward(FM_AddToFullPack, "fw_PackPre");
+	else if (!need && g_packFwd)
+	{
+		unregister_forward(FM_AddToFullPack, g_packFwd);
+		g_packFwd = 0;
+	}
+}
+
+public fw_PackPre(es, e, ent, host, hostflags, player, pset)
+{
+	if (host < 1 || host > 32)
+		return FMRES_IGNORED;
+	if (player)
+	{
+		// spectators always see the player they watch
+		if (!g_invis[host] || ent == host || !is_user_alive(host))
+			return FMRES_IGNORED;
+	}
+	else
+	{
+		if (ent >= COS_ENTS || !g_cosOf[ent])
+			return FMRES_IGNORED;
+		new who = g_cosOf[ent];
+		if (who < 0)                    // a camera: only for its own player
+		{
+			if (-who == host) return FMRES_IGNORED;
+		}
+		else if (who == host)           // your own items: only in third person
+		{
+			if (g_third[host]) return FMRES_IGNORED;
+		}
+		else if (is_user_alive(host))
+		{
+			if (!g_invis[host])
+			{
+				static Float:a[3], Float:b[3];
+				pev(host, pev_origin, a);
+				pev(ent, pev_origin, b);
+				if (get_distance_f(a, b) < COS_FAR) return FMRES_IGNORED;
+			}
+		}
+		else if (pev(host, pev_iuser1) != 4 || pev(host, pev_iuser2) != who)    // 4 = through their eyes
+			return FMRES_IGNORED;
+	}
+	forward_return(FMV_CELL, 0);
+	return FMRES_SUPERCEDE;
+}
+
+public cmd_Invis(id)
+{
+	toggle_invis(id);
+	return PLUGIN_HANDLED;
+}
+
+toggle_invis(id)
+{
+	g_invis[id] = !g_invis[id];
+	pack_hook();
+	client_print_color(id, print_team_default, "^4[TJ]^1 Other players are now %s^1. ^4/invis^1 to switch (bind a key: ^4bind v tj_invis^1).", g_invis[id] ? "^3hidden" : "^4visible");
+}
+
 public fw_SemiPre(id)
 {
 	if (!is_user_alive(id))
@@ -3606,6 +3749,8 @@ public client_disconnected(id)
 	g_capeWear[id] = -1;
 	cam_off(id);
 	g_third[id] = false;
+	g_invis[id] = false;
+	pack_hook();
 	g_hatOwned[id] = 0;
 	g_hatWear[id] = -1;
 	if (g_saveTrick[id] >= 0)
@@ -4129,6 +4274,8 @@ public cmd_Say(id)
 		toggle_speed(id);
 	else if (equali(cmd, "3rd") || equali(cmd, "thirdperson") || equali(cmd, "3rdperson") || equali(cmd, "cam"))
 		toggle_third(id);
+	else if (equali(cmd, "invis") || equali(cmd, "hide") || equali(cmd, "hideplayers"))
+		toggle_invis(id);
 	else if (equali(cmd, "inventory") || equali(cmd, "inv") || equali(cmd, "items") || equali(cmd, "i"))
 		open_inventory(id, "");
 	else if (equali(cmd, "trade") || equali(cmd, "trades"))
@@ -4410,9 +4557,12 @@ show_main(id)
 		len += formatex(menu[len], charsmax(menu) - len, "^n\r8. \yTAdmin^n");
 	else if (g_hub)
 		len += formatex(menu[len], charsmax(menu) - len, "^n\r8. \wMaps \d(/maps)^n");
+	else
+		len += formatex(menu[len], charsmax(menu) - len, "^n");
+	len += formatex(menu[len], charsmax(menu) - len, "\r9. \wHide other players %s^n", g_invis[id] ? "\y[ON]" : "\d[OFF]");
 	len += formatex(menu[len], charsmax(menu) - len, "^n\r0. \wExit");
 
-	show_menu(id, MENU_KEY_1 | MENU_KEY_2 | MENU_KEY_3 | MENU_KEY_4 | MENU_KEY_5 | MENU_KEY_6 | MENU_KEY_7 | MENU_KEY_8 | MENU_KEY_0, menu, -1, "TJ Main");
+	show_menu(id, MENU_KEY_1 | MENU_KEY_2 | MENU_KEY_3 | MENU_KEY_4 | MENU_KEY_5 | MENU_KEY_6 | MENU_KEY_7 | MENU_KEY_8 | MENU_KEY_9 | MENU_KEY_0, menu, -1, "TJ Main");
 }
 
 public mh_Main(id, key)
@@ -4431,6 +4581,7 @@ public mh_Main(id, key)
 			if (is_tadmin(id)) { show_admin(id); return PLUGIN_HANDLED; }
 			if (g_hub) { show_maps(id); return PLUGIN_HANDLED; }
 		}
+		case 8: toggle_invis(id);
 		case 9: return PLUGIN_HANDLED;
 	}
 	show_main(id);
@@ -5199,6 +5350,7 @@ merge_triggers(id, from, into)
 		if (g_polyTrg[p] == from) g_polyTrg[p] = into;
 	if (g_trgHull[from])
 		g_trgHull[into] = true;
+	link_polys();
 	for (new b = 0; b < g_boxCount; b++)
 		if (g_boxTrg[b] == from) g_boxTrg[b] = into;
 
@@ -5255,6 +5407,7 @@ delete_trigger(id, t)
 	}
 	for (new p = 0; p < g_polyCount; p++)
 		if (g_polyTrg[p] == t) g_polyTrg[p] = 0;
+	link_polys();
 	for (new b = 0; b < g_boxCount; b++)
 		if (g_boxTrg[b] == t) g_boxTrg[b] = 0;
 	g_trgUsed[t] = false;
@@ -5394,14 +5547,9 @@ draw_trigger(id, t, r, g, b, Float:maxdist, budget)
 	pev(id, pev_origin, origin);
 
 	// draw the visible faces; collision pieces only for triggers that have no face
-	new bool:hasFace = false;
-	for (new p = 0; p < g_polyCount; p++)
-		if (g_polyTrg[p] == t && g_polyType[p] == POLY_FACE) { hasFace = true; break; }
-
-	for (new p = 0; p < g_polyCount && used < budget; p++)
+	new bool:hasFace = g_trgFace[t];
+	for (new p = g_trgPoly[t]; p != -1 && used < budget; p = g_polyNext[p])
 	{
-		if (g_polyTrg[p] != t)
-			continue;
 		if (g_polyType[p] == POLY_CROUCH || (hasFace && g_polyType[p] == POLY_STAND))
 			continue;
 		// standing pieces are at centre height: draw them at the feet
@@ -5572,47 +5720,79 @@ rep_upload(t)
 {
 	if (g_tuple == Empty_Handle || t < 0 || t >= g_trickCount)
 		return;
-	new file[192];
-	replay_file(t, file, charsmax(file));
-	new f = fopen(file, "rb");
-	if (!f)
-		return;
-	new magic, ms, frames, when, nm[32], st[32];
-	fread(f, magic, BLOCK_INT);
-	fread(f, ms, BLOCK_INT);
-	fread(f, frames, BLOCK_INT);
-	fread(f, when, BLOCK_INT);
-	fread_blocks(f, nm, 32, BLOCK_INT);
-	fread_blocks(f, st, 32, BLOCK_INT);
-	if (magic != REP_MAGIC || frames < 2 || frames > REC_MAX)
+	if (g_upFile && g_upTrick == t)         // a faster run came in while the old one was going out
 	{
-		fclose(f);
+		fclose(g_upFile);
+		g_upFile = 0;
+	}
+	g_upWant[t] = true;
+	if (!task_exists(TASK_REPUP))
+		set_task(0.1, "task_RepUp", TASK_REPUP, _, _, "b");
+}
+
+// ten rows a second: doing a whole replay at once stopped the server for a moment on every new #1
+public task_RepUp()
+{
+	if (!g_upFile)
+	{
+		new t = 0;
+		while (t < g_trickCount && !g_upWant[t]) t++;
+		if (t >= g_trickCount)
+		{
+			remove_task(TASK_REPUP);
+			return;
+		}
+		g_upWant[t] = false;
+		new file[192];
+		replay_file(t, file, charsmax(file));
+		new f = fopen(file, "rb");
+		if (!f)
+			return;
+		new magic, ms, frames, when, nm[32], st[32];
+		fread(f, magic, BLOCK_INT);
+		fread(f, ms, BLOCK_INT);
+		fread(f, frames, BLOCK_INT);
+		fread(f, when, BLOCK_INT);
+		fread_blocks(f, nm, 32, BLOCK_INT);
+		fread_blocks(f, st, 32, BLOCK_INT);
+		if (magic != REP_MAGIC || frames < 2 || frames > REC_MAX)
+		{
+			fclose(f);
+			return;
+		}
+		new d[96];
+		formatex(d, charsmax(d), "DELETE FROM tj_replay_frames WHERE trick_id=%d", g_trickDbId[t]);
+		SQL_ThreadQuery(g_tuple, "sql_Ignore", d);
+		g_upFile = f;
+		g_upTrick = t;
+		g_upLeft = frames;
+		g_upChunk = 0;
 		return;
 	}
 	static q[REP_CHUNK + 200], data[REP_CHUNK + 80];
-	formatex(q, charsmax(q), "DELETE FROM tj_replay_frames WHERE trick_id=%d", g_trickDbId[t]);
-	SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
-	new Float:fr[REC_CELLS], len, chunk;
+	new Float:fr[REC_CELLS], len;
 	data[0] = 0;
-	for (new k = 0; k < frames; k++)
+	while (g_upLeft > 0 && len < REP_CHUNK)
 	{
-		if (fread_blocks(f, fr, REC_CELLS, BLOCK_INT) != REC_CELLS)
+		if (fread_blocks(g_upFile, fr, REC_CELLS, BLOCK_INT) != REC_CELLS)
+		{
+			g_upLeft = 0;
 			break;
+		}
+		g_upLeft--;
 		len += formatex(data[len], charsmax(data) - len, "%d,%d,%d,%d,%d,%d,%d;",
 			floatround(fr[0] * 1000.0), floatround(fr[1] * 10.0), floatround(fr[2] * 10.0), floatround(fr[3] * 10.0),
 			floatround(fr[4] * 10.0), floatround(fr[5] * 10.0), floatround(fr[6]));
-		if (len >= REP_CHUNK)
-		{
-			formatex(q, charsmax(q), "INSERT INTO tj_replay_frames (trick_id, chunk, data) VALUES (%d, %d, '%s')", g_trickDbId[t], chunk++, data);
-			SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
-			len = 0; data[0] = 0;
-		}
 	}
-	fclose(f);
 	if (len)
 	{
-		formatex(q, charsmax(q), "INSERT INTO tj_replay_frames (trick_id, chunk, data) VALUES (%d, %d, '%s')", g_trickDbId[t], chunk++, data);
+		formatex(q, charsmax(q), "INSERT INTO tj_replay_frames (trick_id, chunk, data) VALUES (%d, %d, '%s')", g_trickDbId[g_upTrick], g_upChunk++, data);
 		SQL_ThreadQuery(g_tuple, "sql_Ignore", q);
+	}
+	if (g_upLeft <= 0)
+	{
+		fclose(g_upFile);
+		g_upFile = 0;
 	}
 }
 
@@ -5664,10 +5844,14 @@ live_frame(id)
 	new Float:o[3], Float:a[3], flags = pev(id, pev_flags), n = g_lvHead[id];
 	pev(id, pev_origin, o);
 	pev(id, pev_v_angle, a);
-	g_lvS[id][n][0] = now;
-	g_lvS[id][n][1] = o[0]; g_lvS[id][n][2] = o[1]; g_lvS[id][n][3] = o[2];
-	g_lvS[id][n][4] = a[0]; g_lvS[id][n][5] = a[1];
-	g_lvS[id][n][6] = float(((flags & FL_DUCKING) ? ST_DUCK : 0) | ((flags & FL_ONGROUND) ? ST_GROUND : 0));
+	g_lvT[id][n] = now;
+	if (g_watchAge < WATCH_KEEP)
+		formatex(g_lvTxt[id][n], charsmax(g_lvTxt[][]), "%d,%d,%d,%d,%d,%d,%d;",
+			floatround(now * 1000.0), floatround(o[0] * 10.0), floatround(o[1] * 10.0), floatround(o[2] * 10.0),
+			floatround(a[0] * 10.0), floatround(a[1] * 10.0),
+			((flags & FL_DUCKING) ? ST_DUCK : 0) | ((flags & FL_ONGROUND) ? ST_GROUND : 0));
+	else
+		g_lvTxt[id][n][0] = 0;
 	g_lvHead[id] = (n + 1) % FEED_MAX;
 	if (g_lvN[id] < FEED_MAX)
 		g_lvN[id]++;
@@ -5729,12 +5913,8 @@ public task_Feed()
 		for (new j = 0; watched && j < g_lvN[id] && pl < charsmax(piece) - 60; j++)
 		{
 			new k = (g_lvHead[id] - g_lvN[id] + j + FEED_MAX) % FEED_MAX;
-			if (now - g_lvS[id][k][0] > FEED_WINDOW)
-				continue;
-			pl += formatex(piece[pl], charsmax(piece) - pl, "%d,%d,%d,%d,%d,%d,%d;",
-				floatround(g_lvS[id][k][0] * 1000.0), floatround(g_lvS[id][k][1] * 10.0), floatround(g_lvS[id][k][2] * 10.0),
-				floatround(g_lvS[id][k][3] * 10.0), floatround(g_lvS[id][k][4] * 10.0), floatround(g_lvS[id][k][5] * 10.0),
-				floatround(g_lvS[id][k][6]));
+			if (now - g_lvT[id][k] <= FEED_WINDOW)
+				pl += copy(piece[pl], charsmax(piece) - pl, g_lvTxt[id][k]);
 		}
 		if (len + pl > FEED_ROW && count > 0)
 		{
