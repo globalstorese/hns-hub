@@ -68,12 +68,17 @@ async function withLock(db, fn) {
 
 // Maps for queue mixes: the 'queue_maps' setting (comma list) if set, otherwise
 // every [skill] map from hns-maps.ini except the 1v1 ones.
+const CSGO_DEFAULT_MAPS = ['hns_tyo', 'hns_flowtown', 'hns_bbcity', 'hns_jukecity', 'hns_rooftops', 'hns_oilrig'];
+
 export async function mapPool(db) {
   const custom = String((await getSetting(db, 'queue_maps')) || '')
     .split(',').map((s) => s.trim()).filter((s) => /^[\w.\-]{1,64}$/.test(s));
   if (custom.length) return [...new Set(custom)];
   const [rows] = await db.query("SELECT name FROM kt_maps WHERE category = 'skill' ORDER BY name");
-  return rows.map((r) => r.name).filter((n) => !/1v1/i.test(n));
+  const maps = rows.map((r) => r.name).filter((n) => !/1v1/i.test(n));
+  // CS:GO before its server has reported any maps: the usual CS:GO HNS maps.
+  if (!maps.length && db.game === 'csgo') return CSGO_DEFAULT_MAPS.slice();
+  return maps;
 }
 
 export const activeQMatch = (db) => activeMatch(db);
@@ -295,7 +300,7 @@ async function matchView(db, m, me) {
     ready: { 1: Boolean(m.ready_a), 2: Boolean(m.ready_b) },
     note: m.note,
     // The mix server (ZAP #4284) unless an admin set another address in Settings.
-    server: (server && server.value) || MIX_SERVER,
+    server: (server && server.value) || (db.game === 'csgo' ? '' : MIX_SERVER),
     players: players.map((p) => {
       const acc = accBy.get(p.steamid);
       const r = rateBy.get(p.steamid);
@@ -491,7 +496,7 @@ export async function spectate(db, env, me, id) {
         [m.id, me.steamid, String(me.name || '').slice(0, 64), now()]);
     }
     const [[server]] = await db.query("SELECT value FROM kt_settings WHERE name = 'server_address'");
-    return { ok: true, server: (server && server.value) || MIX_SERVER };
+    return { ok: true, server: (server && server.value) || (db.game === 'csgo' ? '' : MIX_SERVER) };
   });
 }
 

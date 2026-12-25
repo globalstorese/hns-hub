@@ -220,6 +220,7 @@ const TABS = [
   ['admins', 'In-game admins', 'view'],
   ['logins', 'Admin logins', 'users'],
   ['tj', 'Trick Jump', 'view'],
+  ['csgo', 'CS:GO', 'view'],
   ['history', 'History', 'view']
 ];
 
@@ -246,7 +247,7 @@ async function screenAdmin(tab) {
   document.getElementById('admin-refresh').addEventListener('click', () => route());
 
   const body = document.getElementById('admin-body');
-  const render = { players: tabPlayers, bans: tabBans, whitelist: tabWhitelist, admins: tabAdmins, logins: tabLogins, tj: tabTj, history: tabHistory }[tab];
+  const render = { players: tabPlayers, bans: tabBans, whitelist: tabWhitelist, admins: tabAdmins, logins: tabLogins, tj: tabTj, csgo: tabCsgo, history: tabHistory }[tab];
   await render(body, ov);
 }
 
@@ -388,6 +389,40 @@ async function tabPlayers(body, ov) {
 // Three parts: Tricks (organized by map: delete tricks, records, replays),
 // Server (map change, who is on) and Admins (TAdmins / admins).
 let tjAdm = { view: 'tricks', map: '', q: '' };
+
+// CS:GO server: its address (shown on the CS:GO pages and used by the queue), the queue's
+// map pool, and stopping a stuck CS:GO queue mix.
+async function tabCsgo(body) {
+  const d = await call('GET', '/csgo/settings');
+  const canEdit = perm('users');
+  body.innerHTML = `
+    <section class="card" style="padding:18px;display:flex;flex-direction:column;gap:14px">
+      <div><h2 style="margin:0">CS:GO server</h2>
+        <div class="sub">The CS:GO HNS mix server: the KAYTOS queue sends picked players here. Install the CS:GO plugins (kaytos_mix and kaytos_core) on it first.</div></div>
+      <label class="field"><span class="overline">Server address</span>
+        <input class="input" id="cg-addr" placeholder="123.45.67.89:27015" value="${esc(d.serverAddress)}"${canEdit ? '' : ' disabled'}></label>
+      <label class="field"><span class="overline">Queue maps (empty = the maps the server reports)</span>
+        <input class="input" id="cg-maps" placeholder="hns_tyo, hns_flowtown, hns_bbcity" value="${esc((d.queueMaps || '').split(',').join(', '))}"${canEdit ? '' : ' disabled'}></label>
+      ${canEdit ? '<div class="actions"><button class="btn primary" type="button" id="cg-save">Save</button></div>' : ''}
+    </section>
+    <section class="card" style="padding:18px;display:flex;flex-direction:column;gap:10px">
+      <div><h2 style="margin:0">CS:GO queue mix</h2><div class="sub">Stops the CS:GO queue mix that is running now (picks, bans or on the server).</div></div>
+      <div class="actions"><button class="btn danger" type="button" id="cg-cancel">Cancel CS:GO queue mix</button></div>
+    </section>`;
+  const save = body.querySelector('#cg-save');
+  if (save) save.addEventListener('click', async () => {
+    try {
+      await call('POST', '/csgo/settings', { serverAddress: body.querySelector('#cg-addr').value.trim(), queueMaps: body.querySelector('#cg-maps').value });
+      toast('CS:GO settings saved.', 'ok');
+    } catch (err) { toast(cleanError(err), 'bad'); }
+  });
+  body.querySelector('#cg-cancel').addEventListener('click', async () => {
+    try {
+      const r = await call('POST', '/csgo/qmatch/cancel');
+      toast(r && r.id ? `CS:GO queue mix #${r.id} canceled.` : 'No CS:GO queue mix is running.', 'ok');
+    } catch (err) { toast(cleanError(err), 'bad'); }
+  });
+}
 
 async function tabTj(body) {
   const d = await call('GET', '/tj');

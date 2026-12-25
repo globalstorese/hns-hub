@@ -129,6 +129,12 @@ let serverAddr = '';
 // ---------------------------------------------------------------------------
 
 async function refreshLive() {
+  // CS:GO: only what the service reports (its server address is set in the admin page).
+  if (game === 'csgo') {
+    lastLive = null;
+    renderSideStatus();
+    return null;
+  }
   serverAddr = await hns.serverAddress();
   lastLive = serverAddr ? await hns.queryServer() : null;
   renderSideStatus();
@@ -142,6 +148,12 @@ function renderSideStatus() {
     sideStatus.innerHTML = l
       ? `<div style="display:flex;align-items:center;gap:8px;font-weight:600"><span class="dot"></span>${esc(l.players)} / ${esc(l.maxPlayers)} online</div><div class="small ellipsis">Trick Jump · ${esc(l.map)}</div>`
       : `<div style="display:flex;align-items:center;gap:8px;font-weight:600"><span class="dot off"></span>Trick Jump</div><div class="small">Server not reporting</div>`;
+    return;
+  }
+  if (game === 'csgo') {
+    sideStatus.innerHTML = svc
+      ? `<div style="display:flex;align-items:center;gap:8px;font-weight:600"><span class="dot"></span>${esc(svc.players)} / ${esc(svc.maxPlayers)} online</div><div class="small ellipsis">CS:GO · ${esc(svc.map)}</div>`
+      : `<div style="display:flex;align-items:center;gap:8px;font-weight:600"><span class="dot grey"></span>CS:GO server</div><div class="small">Not online yet</div>`;
     return;
   }
   if (GAMES[game] && GAMES[game].soon) {
@@ -165,11 +177,11 @@ function renderSideStatus() {
 }
 
 // ---------------------------------------------------------------------------
-// Games: CS 1.6 (live) and CS:GO (coming soon). The chosen game is remembered.
+// Games: HNS Matches and Trick Jump on CS 1.6, and HNS Matches on CS:GO. The chosen game is remembered.
 const GAMES = {
   cs16: { key: 'cs16', name: 'HNS Matches', group: 'CS 1.6', short: 'HNS Matches', tile: '1.6', soon: false, home: '#/home' },
   tj: { key: 'tj', name: 'Trick Jump', group: 'CS 1.6', short: 'Trick Jump', tile: 'TJ', soon: false, home: '#/tj-home' },
-  csgo: { key: 'csgo', name: 'Counter-Strike: Global Offensive', group: 'CS:GO', short: 'CS:GO', tile: 'GO', soon: true, home: '#/home' }
+  csgo: { key: 'csgo', name: 'HNS Matches', group: 'CS:GO', short: 'CS:GO', tile: 'GO', soon: false, home: '#/home' }
 };
 // Game icons (own drawings in the CS style; the tile colour says which game it is).
 const GAME_ICONS = {
@@ -211,6 +223,8 @@ function checkCreator(force) {
   })();
   return creatorCheck;
 }
+// CS:GO has the mix pages; the rest (cash matches, teams, 3D live view, Trick Jump) is CS 1.6 only.
+const CSGO_PAGES = ['play', 'home', 'matches', 'match', 'ranked', 'duel', 'players', 'player', 'settings', 'login', 'admin', 'games', 'start'];
 const HNS_PAGES = ['play', 'home', 'mix-live', 'matches', 'match', 'ranked', 'duel', 'cash', 'prize', 'teams'];
 let lastTj = null; // latest Trick Jump overview (sidebar status)
 function savedGame() {
@@ -220,10 +234,16 @@ let game = savedGame() || 'cs16';
 function setGame(key) {
   game = GAMES[key] ? key : 'cs16';
   try { localStorage.setItem('kt_game', game); } catch { /* not saved, still works this session */ }
+  // Game data (mixes, players, ranked, queue) comes from that game's copy.
+  if (hns.setGame) hns.setGame(game);
+  lastService = null;
+  lastLive = null;
+  if (game === 'csgo') serverAddr = '';
+  document.body.classList.toggle('game-csgo', game === 'csgo');
   renderGameSwitch();
   renderSideStatus();
   const navAdmin = document.getElementById('nav-admin');
-  if (navAdmin) navAdmin.href = game === 'tj' ? '#/admin/tj' : '#/admin';
+  if (navAdmin) navAdmin.href = game === 'tj' ? '#/admin/tj' : game === 'csgo' ? '#/admin/csgo' : '#/admin';
 }
 const gameSwitch = document.getElementById('game-switch');
 function renderGameSwitch() {
@@ -232,10 +252,16 @@ function renderGameSwitch() {
     <div class="gs-pill" role="group" aria-label="Game">
       <a href="#" class="gs-opt${g.key === 'cs16' ? ' on' : ''}" data-game="cs16" title="HNS Matches"${g.key === 'cs16' ? ' aria-current="true"' : ''}>HNS</a>
       <a href="#" class="gs-opt${g.key === 'tj' ? ' on' : ''}" data-game="tj" title="Trick Jump"${g.key === 'tj' ? ' aria-current="true"' : ''}>TJ</a>
+      <a href="#" class="gs-opt${g.key === 'csgo' ? ' on' : ''}" data-game="csgo" title="HNS Matches on CS:GO"${g.key === 'csgo' ? ' aria-current="true"' : ''}>CS:GO</a>
       <a href="#/games" class="gs-more${g.soon ? ' on' : ''}" title="All games" aria-label="All games"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg></a>
     </div>`;
   document.body.classList.toggle('game-soon', !!g.soon);
   document.body.classList.toggle('sec-tj', g.key === 'tj');
+}
+
+// The CS:GO home data, when the CS:GO section is open (the games page reads it for its card).
+async function fetchCsgoHome() {
+  return game === 'csgo' ? hns.home() : null;
 }
 
 async function screenGames() {
@@ -243,6 +269,10 @@ async function screenGames() {
   try { info = await hns.home(); } catch { /* the card still works without numbers */ }
   try { tj = await hns.tj(); lastTj = tj; } catch { /* same */ }
   const tjLive = tj && tj.live;
+  let cg = null;
+  try { cg = await fetchCsgoHome(); } catch { /* the card still works without numbers */ }
+  const csgoLive = cg && cg.live;
+  const csgoLine = csgoLive ? `${esc(csgoLive.players)} / ${esc(csgoLive.maxPlayers)} online · ${esc(csgoLive.map)}` : 'The CS:GO server is being set up - the queue already works';
   const tjLine = tjLive ? `${esc(tjLive.players)} / ${esc(tjLive.maxPlayers)} online · ${esc(tjLive.map)}` : 'Trick Jump server not reporting';
   const live = info && info.live;
   const online = live ? `${esc(live.players)} / ${esc(live.maxPlayers)} online · ${esc(live.map)}` : 'Server status unavailable';
@@ -257,11 +287,11 @@ async function screenGames() {
       </span>
     </button>`;
   view.innerHTML = `
-    <div class="page-head"><div class="titles"><h1>Choose where to go</h1><div class="sub">HNS Matches and Trick Jump on CS 1.6, and CS:GO soon. You can switch any time from the top of the menu.</div></div></div>
+    <div class="page-head"><div class="titles"><h1>Choose where to go</h1><div class="sub">HNS Matches and Trick Jump on CS 1.6, and HNS Matches on CS:GO. You can switch any time from the top of the menu.</div></div></div>
     <section class="games" aria-label="Games">
       ${card(GAMES.cs16, `Hide'n'Seek mixes, match history, 5v5 and 1v1 ranked and the live mix view.<br><span class="muted">${online}</span>`, '<span class="pill on"><span class="dot"></span>Live</span>')}
       ${card(GAMES.tj, `Tricks in tiers 1-9, records, top 10 per trick and the Trick Jump leaderboard.<br><span class="muted">${tjLine}</span>`, tjLive ? '<span class="pill on"><span class="dot"></span>Live</span>' : '')}
-      ${card(GAMES.csgo, 'The KAYTOS CS:GO server is on its way. Matches, players, ranked and live mixes will work the same as on CS 1.6.', '<span class="pill soon">Coming soon</span>')}
+      ${card(GAMES.csgo, `Hide'n'Seek mixes on CS:GO: queue, captains, picks and map bans, match history and 5v5 / 1v1 ranked.<br><span class="muted">${csgoLine}</span>`, csgoLive ? '<span class="pill on"><span class="dot"></span>Live</span>' : '<span class="pill soon">Server coming</span>')}
     </section>`;
 }
 
@@ -304,7 +334,7 @@ document.addEventListener('click', (e) => {
   if (!g) return;
   e.preventDefault();
   setGame(g.dataset.game);
-  const home = game === 'cs16' && play.account ? '#/play' : GAMES[game].home;
+  const home = (game === 'cs16' || game === 'csgo') && play.account ? '#/play' : GAMES[game].home;
   if (location.hash === home) route(); else location.hash = home;
 });
 
@@ -534,7 +564,10 @@ async function screenHome() {
   lastService = data.live || null;
   // The service already reports the server; only ask the server directly when it does not.
   let live = null;
-  if (data.live) {
+  if (game === 'csgo') {
+    serverAddr = data.serverAddress || '';
+    renderSideStatus();
+  } else if (data.live) {
     serverAddr = await hns.serverAddress();
     renderSideStatus();
   } else {
@@ -576,6 +609,13 @@ async function screenHome() {
         <div class="status-line"><span class="dot off"></span><span class="bad">No reply</span><span class="sub">· ${esc(serverAddr)}</span></div>
         <div class="sub">The server is offline or restarting.</div>
       </div>`;
+  } else if (game === 'csgo') {
+    liveCard = `
+      <div class="left">
+        <div class="status-line"><span class="dot grey"></span><span class="sub">The CS:GO server is being set up</span></div>
+        <div class="sub">You can already queue: mixes, picks and map bans work, and the server joins in as soon as it's online.</div>
+        <div><a class="btn ghost" href="#/play">Go to the queue</a></div>
+      </div>`;
   } else {
     liveCard = `
       <div class="left">
@@ -606,11 +646,11 @@ async function screenHome() {
     <div class="page-head">
       <div class="titles">
         <h1>Active</h1>
-        <div class="sub">${serverAddr ? (name ? esc(name) + ' · ' : '') + esc(serverAddr) : 'No server set yet'}${data.sample ? ' &nbsp;<span class="pill sample">Sample data</span>' : ''}</div>
+        <div class="sub">${serverAddr ? (name ? esc(name) + ' · ' : '') + esc(serverAddr) : game === 'csgo' ? 'CS:GO server coming' : 'No server set yet'}${data.sample ? ' &nbsp;<span class="pill sample">Sample data</span>' : ''}</div>
       </div>
       ${joinable
         ? `<a class="btn primary" href="#" data-join="${esc(serverAddr)}">Join server</a>`
-        : `<a class="btn ghost" href="#/settings">Server settings</a>`}
+        : game === 'csgo' ? '' : `<a class="btn ghost" href="#/settings">Server settings</a>`}
     </div>
     <section class="card live" aria-label="Live server">${liveCard}</section>
     <div id="live-qmix"></div>
@@ -2065,6 +2105,7 @@ async function loadPage(quiet) {
   checkCreator();
   // Each section (HNS Matches / Trick Jump) has its own pages: follow the page.
   if (TJ_PAGES.includes(page) && game !== 'tj' && !GAMES[game].soon) setGame('tj');
+  if (game === 'csgo' && page && !CSGO_PAGES.includes(page)) setGame('cs16');
   if (HNS_PAGES.includes(page) && game === 'tj') {
     if (page === 'home' || !page) { location.hash = '#/tj-home'; return; }
     setGame('cs16');
@@ -2149,6 +2190,9 @@ window.addEventListener('DOMContentLoaded', async function start() {
   const upd = await hns.updateState();
   appVersion = upd.current;
   renderUpdate(upd);
+  // The saved section decides which game's data the first calls read.
+  if (hns.setGame) await hns.setGame(game);
+  document.body.classList.toggle('game-csgo', game === 'csgo');
   renderGameSwitch();
   renderSideStatus();
   await refreshAdminLink();

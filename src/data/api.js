@@ -5,6 +5,12 @@
 
 const TIMEOUT_MS = 10000;
 
+// Game data (mixes, players, ranked, queue) has a CS:GO copy under /api/csgo.
+let currentGame = 'cs16';
+const GAME_PATH = /^\/(home|matches|matches\/[^?]{1,80}|players|players\/[^?]{1,80}|ranked|duel|live|queue|queue\/(join|leave)|qmatch\/\d{1,10}\/(pick|ban|spectate|chat))(\?.*)?$/;
+function setGame(game) { currentGame = game === 'csgo' ? 'csgo' : 'cs16'; }
+function gamePath(path) { return currentGame === 'csgo' && GAME_PATH.test(path) ? '/csgo' + path : path; }
+
 function makeApi(baseUrl) {
   const base = String(baseUrl || '').replace(/\/+$/, '');
 
@@ -12,7 +18,7 @@ function makeApi(baseUrl) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
     try {
-      const res = await fetch(base + '/api' + path, {
+      const res = await fetch(base + '/api' + gamePath(path), {
         method,
         signal: ctrl.signal,
         headers: {
@@ -60,4 +66,4 @@ function makeApi(baseUrl) {
   };
 }
 
-module.exports = { makeApi };
+module.exports = { makeApi, setGame };

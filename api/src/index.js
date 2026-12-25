@@ -1,6 +1,6 @@
 // KAYTOS API (Cloudflare Worker).
 // Public: home, matches, players. Admin: login + actions, checked per role.
-import { connect, ensureSchema, HttpError } from './db.js';
+import { connect, ensureSchema, gameDb, HttpError } from './db.js';
 import * as pub from './public.js';
 import * as adm from './admin.js';
 import { processPending } from './ratings.js';
@@ -32,6 +32,42 @@ async function readBody(request) {
   }
 }
 
+// CS:GO: the same mix pages and queue as CS 1.6, on the CS:GO copies of the game tables.
+// Sign-in (accounts, token secret) stays shared, so one Steam sign-in works for both games.
+async function routeCsgo(request, env, raw, url, method, rest) {
+  const db = gameDb(raw, 'csgo');
+  const cenv = { ...env, GAME: 'csgo', SERVER_ADDRESS: env.CSGO_SERVER_ADDRESS || '' };
+  const [a, b, c] = rest;
+  if (method === 'GET' && ['home', 'matches', 'players', 'ranked', 'duel'].includes(a)) {
+    try {
+      await processPending(db);
+    } catch (err) {
+      console.error('csgo ranked update failed', err);
+    }
+  }
+  if (method === 'GET' && a === 'health') return { ok: true, game: 'csgo' };
+  if (method === 'GET' && a === 'home' && !b) return pub.home(db, cenv);
+  if (method === 'GET' && a === 'matches' && !b) return pub.matches(db);
+  if (method === 'GET' && a === 'matches' && b) return pub.match(db, decodeURIComponent(b));
+  if (method === 'GET' && a === 'players' && !b) return pub.players(db, url.searchParams.get('q'));
+  if (method === 'GET' && a === 'players' && b) return pub.player(db, decodeURIComponent(b));
+  if (method === 'GET' && a === 'ranked' && !b) return pub.ranked(db, url.searchParams.get('side'));
+  if (method === 'GET' && a === 'duel' && !b) return pub.duel(db);
+  if (method === 'GET' && a === 'live' && !b) return pub.liveMix(db);
+  if (a === 'me' || a === 'queue' || a === 'qmatch') {
+    const me = await player.authPlayer(raw, env, request);
+    if (method === 'GET' && a === 'me' && !b) return { account: player.publicAccount(me) };
+    if (method === 'GET' && a === 'queue' && !b) return queue.state(db, cenv, me);
+    if (method === 'POST' && a === 'queue' && b === 'join') return queue.join(db, cenv, me);
+    if (method === 'POST' && a === 'queue' && b === 'leave') return queue.leave(db, me);
+    if (method === 'POST' && a === 'qmatch' && b && c === 'pick') return queue.pick(db, cenv, me, b, await readBody(request));
+    if (method === 'POST' && a === 'qmatch' && b && c === 'chat') return queue.chat(db, me, b, await readBody(request));
+    if (method === 'POST' && a === 'qmatch' && b && c === 'spectate') return queue.spectate(db, cenv, me, b);
+    if (method === 'POST' && a === 'qmatch' && b && c === 'ban') return queue.ban(db, cenv, me, b, await readBody(request));
+  }
+  throw new HttpError(404, 'Not found.');
+}
+
 async function route(request, env, db) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '') || '/';
@@ -39,6 +75,7 @@ async function route(request, env, db) {
   const parts = path.split('/').filter(Boolean); // ['api', ...]
   if (parts[0] !== 'api') throw new HttpError(404, 'Not found.');
   const [, a, b, c, d, e, f] = parts;
+  if (a === 'csgo') return routeCsgo(request, env, db, url, method, parts.slice(2));
 
   // Public
   if (method === 'GET' && a === 'health') return { ok: true, version: 1 };
@@ -196,6 +233,14 @@ async function route(request, env, db) {
   if (method === 'POST' && b === 'settings') return adm.saveSettings(db, user, await readBody(request));
   if (method === 'POST' && b === 'ratings' && c === 'reset') return adm.resetRanked(db, user);
   if (method === 'POST' && b === 'qmatch' && c === 'cancel') return adm.cancelQueueMix(db, user);
+  // CS:GO server: address, queue map pool, cancel a stuck CS:GO queue mix.
+  if (b === 'csgo') {
+    const g = gameDb(db, 'csgo');
+    if (method === 'GET' && c === 'settings') return adm.csgoSettings(g, user);
+    if (method === 'POST' && c === 'settings') return adm.saveCsgoSettings(g, user, await readBody(request));
+    if (method === 'POST' && c === 'qmatch' && d === 'cancel') return adm.cancelQueueMix(g, user);
+    throw new HttpError(404, 'Not found.');
+  }
   if (b === 'tj') {
     if (method === 'GET' && !c) return adm.tjOverview(db, user);
     if (method === 'POST' && c === 'map' && !d) return adm.tjChangeMap(db, user, await readBody(request));

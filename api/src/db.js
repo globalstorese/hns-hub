@@ -6,6 +6,32 @@ import SCHEMA from '../../server/schema.sql';
 
 let schemaReady = false;
 
+// CS:GO keeps its own copy of every game table (cg_matches, cg_queue, ...): same columns,
+// same code, separate data. Accounts, avatars, friends, items and the panel stay shared.
+export const GAME_TABLES = [
+  'players', 'matches', 'match_players', 'rounds', 'round_stats', 'live', 'live_players', 'live_mix',
+  'live_round', 'live_events', 'maps', 'whitelist', 'bans', 'admins', 'commands', 'settings', 'ratings',
+  'rating_changes', 'rated_matches', 'match_mode', 'duel_ratings', 'duel_changes', 'queue', 'qmatch',
+  'qmatch_players', 'qmatch_spec', 'qmatch_chat', 'leave_strikes'
+];
+const GAME_RE = new RegExp(`\\bkt_(${[...GAME_TABLES].sort((x, y) => y.length - x.length).join('|')})\\b`, 'g');
+
+export function toGameSql(sql, game) {
+  return game === 'csgo' ? String(sql).replace(GAME_RE, 'cg_$1') : sql;
+}
+
+// The same connection, with every game table pointed at that game's copy.
+export function gameDb(db, game) {
+  if (game !== 'csgo') return db;
+  return {
+    game,
+    raw: db,
+    query: (sql, params) => db.query(typeof sql === 'string' ? toGameSql(sql, game) : { ...sql, sql: toGameSql(sql.sql, game) }, params),
+    execute: (sql, params) => db.execute(toGameSql(sql, game), params),
+    end: () => db.end()
+  };
+}
+
 // Creates any missing kt_ tables (same schema the game server plugin uses).
 // Runs once per Worker instance; every statement is CREATE TABLE IF NOT EXISTS.
 export async function ensureSchema(db) {
@@ -13,6 +39,12 @@ export async function ensureSchema(db) {
   const statements = SCHEMA.replace(/--[^\n]*/g, '').split(';').map((s) => s.trim()).filter(Boolean);
   for (const sql of statements) {
     await db.query(sql);
+  }
+  // CS:GO copies of the game tables.
+  for (const sql of statements) {
+    if (!/^CREATE TABLE IF NOT EXISTS kt_/i.test(sql)) continue;
+    const cg = toGameSql(sql, 'csgo');
+    if (cg !== sql) await db.query(cg);
   }
   schemaReady = true;
 }

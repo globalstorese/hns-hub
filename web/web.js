@@ -30,11 +30,16 @@
     try { localStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
   }
 
+  // Game data (mixes, players, ranked, queue) has a CS:GO copy under /api/csgo.
+  let currentGame = 'cs16';
+  const GAME_PATH = /^\/(home|matches|matches\/[^?]{1,80}|players|players\/[^?]{1,80}|ranked|duel|live|queue|queue\/(join|leave)|qmatch\/\d{1,10}\/(pick|ban|spectate|chat))(\?.*)?$/;
+  const gamePath = (path) => (currentGame === 'csgo' && GAME_PATH.test(path) ? '/csgo' + path : path);
+
   async function request(method, path, body, auth) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
     try {
-      const res = await fetch('/api' + path, {
+      const res = await fetch('/api' + gamePath(path), {
         method,
         signal: ctrl.signal,
         headers: {
@@ -149,6 +154,7 @@
       },
       call: playerCall
     },
+    setGame: async (game) => { currentGame = game === 'csgo' ? 'csgo' : 'cs16'; return true; },
     attention: async (title, text) => {
       if (!document.hidden && document.hasFocus()) return;
       try {

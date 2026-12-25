@@ -617,3 +617,4 @@ a.trx-top:hover { background: rgba(255, 255, 255, .03); }
 .trx-top b { font: 800 16px/1 var(--head); color: var(--faint); }
 .trx-t { font: 800 20px/1 var(--head); }
 @media (max-width: 960px) { .trx-grid { grid-template-columns: 1fr; } .trx-hero { margin: -20px -18px 0; padding: 110px 18px 26px; } }
+body.game-csgo .page-head .titles::before { content: 'KAYTOS · CS:GO'; }

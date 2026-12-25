@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('hns', {
     logout: () => ipcRenderer.invoke('player:logout'),
     call: (method, path, body) => ipcRenderer.invoke('player:call', method, path, body)
   },
+  setGame: (game) => ipcRenderer.invoke('app:game', String(game || '')),
   attention: (title, text) => ipcRenderer.invoke('app:attention', title, text),
   openExternal: (url) => ipcRenderer.invoke('open:external', url),
   updateState: () => ipcRenderer.invoke('update:get'),

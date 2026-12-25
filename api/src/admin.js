@@ -541,6 +541,28 @@ export async function settings(db, user) {
   return { serverAddress: (await getSetting(db, 'server_address')) || '' };
 }
 
+// CS:GO server settings (stored in cg_settings).
+export async function csgoSettings(db, user) {
+  need(user, 'view');
+  return {
+    serverAddress: (await getSetting(db, 'server_address')) || '',
+    queueMaps: (await getSetting(db, 'queue_maps')) || ''
+  };
+}
+
+export async function saveCsgoSettings(db, user, body) {
+  need(user, 'users');
+  const addr = cleanText(body.serverAddress, 64);
+  if (addr && !/^[A-Za-z0-9.\-]+(:\d{1,5})?$/.test(addr)) {
+    throw new HttpError(400, 'Server address should look like 123.45.67.89:27015');
+  }
+  const maps = String(body.queueMaps || '').split(/[\s,]+/).map((m) => m.trim()).filter((m) => /^[\w.\-]{1,64}$/.test(m));
+  await setSetting(db, 'server_address', addr);
+  await setSetting(db, 'queue_maps', [...new Set(maps)].join(','));
+  await log(db, user, 'settings', '', '', 'CS:GO: ' + (addr ? 'server ' + addr : 'server cleared') + (maps.length ? ', maps ' + maps.join(' ') : ''));
+  return { serverAddress: addr, queueMaps: maps.join(',') };
+}
+
 // Owner: start ranked over. Every mix is rated again from 1000, oldest first.
 export async function resetRanked(db, user) {
   need(user, 'users');

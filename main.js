@@ -5,7 +5,7 @@ const path = require('path');
 const fs = require('fs');
 
 const sample = require('./src/data/sample');
-const { makeApi } = require('./src/data/api');
+const { makeApi, setGame: setApiGame } = require('./src/data/api');
 const pkg = require('./package.json');
 const { queryServer } = require('./src/a2s');
 const updater = require('./src/updater');
@@ -132,7 +132,7 @@ function adminApi() {
   return makeApi(url);
 }
 
-const ADMIN_PATH = /^\/(me|overview|kick|slay|ban|unban|map|bans|history|whitelist|admins|users|commands|settings|ratings|qmatch)(\/[A-Za-z0-9_%:.\-]{1,80})?(\?limit=\d{1,3})?$/;
+const ADMIN_PATH = /^(\/(me|overview|kick|slay|ban|unban|map|bans|history|whitelist|admins|users|commands|settings|ratings|qmatch)(\/[A-Za-z0-9_%:.\-]{1,80})?(\?limit=\d{1,3})?|\/csgo\/(settings|qmatch\/cancel))$/;
 const ADMIN_TJ_PATH = /^\/tj(\/map|\/commands\/\d{1,10}|\/admins(\/[A-Za-z0-9_%:.\-]{1,80})?|\/hats(\/[A-Za-z0-9_%:.\-]{1,80}\/[a-z\-]{1,24})?|\/tricks\/\d{1,10}(\/replay|\/times\/[A-Za-z0-9_%:.\-]{1,80})?|\/items|\/trades\/\d{1,10}\/revert)?$/;
 const ADMIN_METHODS = ['GET', 'POST', 'PATCH', 'DELETE'];
 
@@ -409,6 +409,11 @@ ipcMain.handle('player:call', (_e, method, apiPath, body) => {
   return playerCall(m, p, body && typeof body === 'object' ? body : undefined);
 });
 // A match was found / it is your turn: flash the taskbar and show a Windows notification.
+// The section the window shows (CS 1.6 / Trick Jump / CS:GO) picks which game's data the calls read.
+ipcMain.handle('app:game', (_e, game) => {
+  setApiGame(game === 'csgo' ? 'csgo' : 'cs16');
+  return true;
+});
 ipcMain.handle('app:attention', (_e, title, text) => {
   if (!mainWin) return false;
   if (!mainWin.isFocused()) {
