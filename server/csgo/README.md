@@ -6,18 +6,19 @@ the same mix rules, and queue mixes from kaytos.xyz.
 | Plugin | What it does |
 |---|---|
 | `kaytos_mix.smx` | Port of HnsMatchSystem: training, knife round, public, deathmatch and mix (timer or MR), pause, surrender, AFK pause, swap, the last T's grenade menu, checkpoints |
-| `kaytos_core.smx` | Port of KaytosCore: link to the site database, admins, bans and whitelist from the site, Live page, queue mixes (only picked players, captains `/ready`, 10 minute timer mix), leave bans, help for a team that is a player short, match history and ranked |
+| `kaytos_core.smx` | Port of KaytosCore: link to the site database, admins, bans and whitelist from the site, Live page and kill feed, queue mixes (only picked players, captains `/ready`, 10 minute timer mix), cash and scramble money matches (everyone `/ready`, long jump round, 15 minutes), long jump stats, leave bans, help for a team that is a player short, match history and ranked, kick/slay/ban/map from the admin page |
+| `kaytos_live.smx` | Port of KaytosLive: the 3D live view and round replays on the site (last 15 mixes) |
 
 ## What you need
 
 - A CS:GO server (any host with FTP, 128 tick if possible)
-- Metamod:Source 1.11+ and SourceMod 1.11+
+- Metamod:Source 1.11+ and SourceMod 1.11+ (the plugins are built with the SourceMod 1.11 compiler)
 - The HNS maps listed in `addons/sourcemod/configs/kaytos/maps.ini`
 - The KAYTOS MySQL database (the same one the CS 1.6 server uses)
 
 ## Install
 
-1. Upload `compiled/kaytos_mix.smx` and `compiled/kaytos_core.smx` to `csgo/addons/sourcemod/plugins/`.
+1. Upload `compiled/kaytos_mix.smx`, `compiled/kaytos_core.smx` and `compiled/kaytos_live.smx` to `csgo/addons/sourcemod/plugins/`.
 2. Upload the `cfg` folder into `csgo/` (it adds `cfg/sourcemod/kaytos/...`).
 3. Upload `addons/sourcemod/configs/kaytos/maps.ini` to `csgo/addons/sourcemod/configs/kaytos/`.
 4. Open `csgo/addons/sourcemod/configs/databases.cfg` and add the `"kaytos"` entry from
@@ -35,11 +36,14 @@ round time, rules) and `cfg/sourcemod/kaytos_core.cfg` (`kt_whitelist 1` makes t
 Everyone: `/score`, `/spec`, `/back`, `/cp`, `/tp`, `/hnshelp`, `/sur` (in a mix).
 Admins (flag f): `/mix`, `/mode`, `/mr`, `/timer`, `/pub`, `/dm`, `/start`, `/kf`, `/stop`, `/skill`, `/boost`,
 `/rr`, `/swap`, `/pause`, `/live`, `/specall`, `/ttall`, `/ctall`.
-Queue mixes: captains type `/ready` (or `/unready`); `/qmix` shows the status.
+Queue mixes: captains type `/ready` (or `/unready`); `/qmix` shows the status. Prize matches: every player types `/ready`.
+Long jumps: `/lj` (messages on/off), `/mylj`, `/ljtop`.
 
 ## Differences from CS 1.6
 
 - CS:GO has no freeze time setting that works for HNS, so the plugin keeps CTs frozen and
   blinded during the hide time itself and ends rounds itself.
 - SteamIDs: CS:GO reports `STEAM_1:`; the plugin turns them into `STEAM_0:` so they match the site.
-- The Live page's 3D view, cash matches and teams are CS 1.6 only.
+- Players join CS:GO through the old version: in Steam, right-click Counter-Strike 2 -> Properties -> Betas -> **csgo_legacy**.
+- Prize matches tint the teams blue (CT) and red (T) instead of using special player models.
+- Teams are shared by both games; cash matches, long jumps, bans and ranked are per game. Prize match bans count for both.
