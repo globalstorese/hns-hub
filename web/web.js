@@ -32,7 +32,7 @@
 
   // Game data (mixes, players, ranked, queue) has a CS:GO copy under /api/csgo.
   let currentGame = 'cs16';
-  const GAME_PATH = /^\/(home|matches|matches\/[^?]{1,80}|players|players\/[^?]{1,80}|ranked|duel|live|queue|queue\/(join|leave)|qmatch\/\d{1,10}\/(pick|ban|spectate|chat))(\?.*)?$/;
+  const GAME_PATH = /^\/(home|matches|matches\/[^?]{1,80}|players|players\/[^?]{1,80}|ranked|duel|live|queue|queue\/(join|leave)|qmatch\/\d{1,10}\/(pick|ban|spectate|chat)|mix\/(live|recordings|round\/\d{1,10}\/\d{1,4})|prize|prize\/(mine|requests)|prize\/\d{1,10}|prize\/\d{1,10}\/(join|leave|team|withdraw|cancel|claim|paid))(\?.*)?$/;
   const gamePath = (path) => (currentGame === 'csgo' && GAME_PATH.test(path) ? '/csgo' + path : path);
 
   async function request(method, path, body, auth) {

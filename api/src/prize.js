@@ -22,7 +22,7 @@
 // bans the player from prize matches: 24 hours, then 48, 96 ... (kt_prize_strikes).
 import { HttpError, now, getSetting } from './db.js';
 import { avatarsFor } from './avatars.js';
-import { withQueueLock, elosFor, activeQMatch, MIX_SERVER } from './queue.js';
+import { withQueueLock, elosFor, activeQMatch, MIX_SERVER, CSGO_SERVER, CSGO_DEFAULT_MAPS } from './queue.js';
 
 const OWNER = 'STEAM_0:0:18819991';
 const TEAM_SIZE = 5;
@@ -60,7 +60,8 @@ const inList = (ids) => ids.map(() => '?').join(',');
 export async function isPrizeAdmin(db, me) {
   if (!me) return false;
   if (me.steamid === OWNER) return true;
-  const list = String((await getSetting(db, 'prize_admins')) || '').split(/[\s,]+/).filter(Boolean);
+  // the prize admin list is shared by both games
+  const list = String((await getSetting(db.raw || db, 'prize_admins')) || '').split(/[\s,]+/).filter(Boolean);
   return list.includes(me.steamid);
 }
 
@@ -255,7 +256,12 @@ export async function kick(db, me, body) {
 async function prizeMaps(db) {
   const custom = String((await getSetting(db, 'prize_maps')) || '').split(',').map((s) => s.trim()).filter((s) => /^[\w.\-]{1,64}$/.test(s));
   if (custom.length) return custom;
-  const [rows] = await db.query('SELECT name FROM kt_maps');
+  const [rows] = await db.query('SELECT name, category FROM kt_maps');
+  if (db.game === 'csgo') {
+    // CS:GO: the queue's skill maps from the server, or the default CS:GO pool
+    const skill = rows.filter((r) => r.category === 'skill').map((r) => r.name);
+    return (skill.length ? skill : CSGO_DEFAULT_MAPS).slice(0, 6);
+  }
   const names = rows.map((r) => r.name).filter((n) => !/1v1/i.test(n));
   const out = [];
   for (const want of DEFAULT_MAPS) {
@@ -488,7 +494,7 @@ export async function detail(db, me, id) {
     ...(await summary(db, p, me)),
     lobbyAt: p.lobby_at, deadline: p.deadline, step: LOBBY_STEP, lead: LOBBY_LEAD, spin: LOBBY_SPIN,
     maps: parse(p.maps, []),
-    server: show && ['server', 'playing'].includes(p.state) ? ((server && server.value) || MIX_SERVER) : '',
+    server: show && ['server', 'playing'].includes(p.state) ? ((server && server.value) || (db.game === 'csgo' ? CSGO_SERVER : MIX_SERVER)) : '',
     tTeam: p.t_team || (q ? q.t_team : 0),
     qmatch: q ? { state: q.state, deadline: q.deadline, note: q.note, ready: (q.ready_a || 0) + (q.ready_b || 0) } : null,
     players: players.map((x) => ({

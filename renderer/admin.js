@@ -32,7 +32,12 @@ function perm(p) {
   return Boolean(adminUser && adminUser.perms && adminUser.perms.includes(p));
 }
 
+// While CS:GO is picked, the server parts of the panel work on the CS:GO server.
+const GAME_ADMIN = /^\/(overview|kick|slay|ban|unban|map|bans|commands|whitelist|admins|ratings\/reset)(\/|$)/;
+const onCsgo = () => typeof game !== 'undefined' && game === 'csgo';
+
 async function call(method, path, body) {
+  if (onCsgo() && GAME_ADMIN.test(path)) path = '/csgo' + path;
   try {
     return await hns.admin.call(method, path, body);
   } catch (err) {
@@ -240,7 +245,7 @@ async function screenAdmin(tab) {
 
   view.innerHTML = `
     <div class="page-head"><div class="titles"><h1>Admin</h1>
-      <div class="sub">Signed in as ${esc(adminUser.username)} · ${esc(ROLE_LABEL[adminUser.role] || adminUser.role)}</div></div>
+      <div class="sub">Signed in as ${esc(adminUser.username)} · ${esc(ROLE_LABEL[adminUser.role] || adminUser.role)} · ${onCsgo() ? 'CS:GO server' : 'CS 1.6 server'}</div></div>
       <button class="btn ghost" type="button" id="admin-refresh">Refresh</button></div>
     <div class="tabs" role="tablist" aria-label="Admin sections">${tabs}</div>
     <div id="admin-body" style="display:flex;flex-direction:column;gap:20px"><div class="loading">Loading…</div></div>`;

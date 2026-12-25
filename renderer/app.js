@@ -224,7 +224,7 @@ function checkCreator(force) {
   return creatorCheck;
 }
 // CS:GO has the mix pages; the rest (cash matches, teams, 3D live view, Trick Jump) is CS 1.6 only.
-const CSGO_PAGES = ['play', 'home', 'matches', 'match', 'ranked', 'duel', 'players', 'player', 'settings', 'login', 'admin', 'games', 'start'];
+const CSGO_PAGES = ['play', 'home', 'mix-live', 'cash', 'prize', 'teams', 'matches', 'match', 'ranked', 'duel', 'players', 'player', 'settings', 'login', 'admin', 'games', 'start'];
 const HNS_PAGES = ['play', 'home', 'mix-live', 'matches', 'match', 'ranked', 'duel', 'cash', 'prize', 'teams'];
 let lastTj = null; // latest Trick Jump overview (sidebar status)
 function savedGame() {
@@ -238,12 +238,14 @@ function setGame(key) {
   if (hns.setGame) hns.setGame(game);
   lastService = null;
   lastLive = null;
+  // cash matches are per game too: forget the other game's open match
+  if (typeof pz !== 'undefined') { pz.top = ''; pz.open = false; }
   if (game === 'csgo') serverAddr = '';
   document.body.classList.toggle('game-csgo', game === 'csgo');
   renderGameSwitch();
   renderSideStatus();
   const navAdmin = document.getElementById('nav-admin');
-  if (navAdmin) navAdmin.href = game === 'tj' ? '#/admin/tj' : game === 'csgo' ? '#/admin/csgo' : '#/admin';
+  if (navAdmin) navAdmin.href = game === 'tj' ? '#/admin/tj' : '#/admin';
 }
 const gameSwitch = document.getElementById('game-switch');
 function renderGameSwitch() {

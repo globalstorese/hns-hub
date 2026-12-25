@@ -472,21 +472,17 @@ function playHero(d, m) {
       </div>
     </section>
     <section class="ph-strip" aria-label="What's on">
-      ${isCsgo ? `<a href="#/home"><span>SERVER</span><b>${d.serverOnline ? 'Online' : 'Being set up'}</b></a>
-      <a href="#/duel"><span>1V1 RANKED</span><b>Duel ratings</b></a>` : `<a href="#/mix-live"><span>LIVE NOW</span><b>${liveText}</b></a>
-      <a href="#/cash"><span>CASH MATCHES</span><b>${top ? `Open · <em>${esc(top)}</em>` : 'Nothing open'}</b></a>`}
+      <a href="#/mix-live"><span>LIVE NOW</span><b>${liveText}</b></a>
+      <a href="#/cash"><span>CASH MATCHES</span><b>${top ? `Open · <em>${esc(top)}</em>` : 'Nothing open'}</b></a>
       <a href="#/ranked"><span>RANKED</span><b>T and CT ratings</b></a>
       <a href="#/matches"><span>YOUR LAST MIX</span><b>${d.recent ? `${esc(d.recent.map || 'Mix')} · #${esc(d.recent.id)}` : 'None yet'}</b></a>
     </section>
     <div class="ph-h"><h2>Jump in</h2></div>
     <section class="ph-cards">
-      ${isCsgo ? `<a class="ph-card img" href="#/matches" style="--img:url(img/bg-ruins.jpg)">
-        <span class="ph-tag dark">CS:GO</span><b>Match history</b><span>Every CS:GO mix, round by round</span></a>
-      <a class="ph-card img" href="#/ranked" style="--img:url(img/game-hns.jpg)">
-        <span class="ph-tag dark">5V5</span><b>Ranked</b><span>T and CT Elo from CS:GO mixes</span></a>` : `<a class="ph-card img" href="#/mix-live" style="--img:url(img/bg-ruins.jpg)">
+      <a class="ph-card img" href="#/mix-live" style="--img:url(img/bg-ruins.jpg)">
         <span class="ph-tag">● LIVE · 30 s delay</span><b>Watch the mix</b><span>Both teams in 3D, side by side</span></a>
       <a class="ph-card gold" href="#/cash"><span class="ph-kick">CASH MATCHES</span><b class="ph-money">${top ? esc(top) : '$'}</b>
-        <span>${top ? 'Open now · sign up' : 'Prize matches by KAYTOS'}</span><i class="ph-arrow" aria-hidden="true">→</i></a>`}
+        <span>${top ? 'Open now · sign up' : 'Prize matches by KAYTOS'}</span><i class="ph-arrow" aria-hidden="true">→</i></a>
       <a class="ph-card img" href="#/duel" style="--img:url(img/game-hns.jpg)">
         <span class="ph-tag dark">1V1</span><b>Duel someone</b><span>/duel or /versus, then /start</span></a>
     </section>`;

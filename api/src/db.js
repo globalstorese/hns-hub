@@ -12,7 +12,8 @@ export const GAME_TABLES = [
   'players', 'matches', 'match_players', 'rounds', 'round_stats', 'live', 'live_players', 'live_mix',
   'live_round', 'live_events', 'maps', 'whitelist', 'bans', 'admins', 'commands', 'settings', 'ratings',
   'rating_changes', 'rated_matches', 'match_mode', 'duel_ratings', 'duel_changes', 'queue', 'qmatch',
-  'qmatch_players', 'qmatch_spec', 'qmatch_chat', 'leave_strikes'
+  'qmatch_players', 'qmatch_spec', 'qmatch_chat', 'leave_strikes',
+  'mixlive_feed', 'rec_mixes', 'rec_rounds', 'rec_frames', 'lj', 'lj_jumps', 'prize', 'prize_players', 'prize_claims'
 ];
 const GAME_RE = new RegExp(`\\bkt_(${[...GAME_TABLES].sort((x, y) => y.length - x.length).join('|')})\\b`, 'g');
 

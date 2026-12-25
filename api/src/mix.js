@@ -7,9 +7,9 @@ import { fixText } from './text.js';
 const FEED_STALE = 8;
 const iso = (t) => (t ? new Date(t * 1000).toISOString() : null);
 
-let ready = false;
+const ready = new Set();
 async function ensureTables(db) {
-  if (ready) return;
+  if (ready.has(db.game || 'cs16')) return;
   await db.query(`CREATE TABLE IF NOT EXISTS kt_mixlive_feed (id TINYINT NOT NULL PRIMARY KEY, updated INT UNSIGNED NOT NULL DEFAULT 0,
     map VARCHAR(64) NOT NULL DEFAULT '', data MEDIUMTEXT NOT NULL) DEFAULT CHARSET=utf8mb4`).catch(() => {});
   await db.query(`CREATE TABLE IF NOT EXISTS kt_rec_mixes (mix_key INT UNSIGNED NOT NULL PRIMARY KEY, map VARCHAR(64) NOT NULL DEFAULT '',
@@ -22,7 +22,7 @@ async function ensureTables(db) {
   await db.query(`CREATE TABLE IF NOT EXISTS kt_rec_frames (mix_key INT UNSIGNED NOT NULL, round_no SMALLINT UNSIGNED NOT NULL,
     steamid VARCHAR(35) NOT NULL, chunk SMALLINT UNSIGNED NOT NULL, data MEDIUMTEXT NOT NULL,
     PRIMARY KEY (mix_key, round_no, steamid, chunk)) DEFAULT CHARSET=ascii`).catch(() => {});
-  ready = true;
+  ready.add(db.game || 'cs16');
 }
 
 const nums = (s) => String(s || '').split(';').filter(Boolean).map((x) => x.split(',').map(Number)).filter((v) => v.length === 7 && v.every(Number.isFinite));

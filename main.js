@@ -132,7 +132,7 @@ function adminApi() {
   return makeApi(url);
 }
 
-const ADMIN_PATH = /^(\/(me|overview|kick|slay|ban|unban|map|bans|history|whitelist|admins|users|commands|settings|ratings|qmatch)(\/[A-Za-z0-9_%:.\-]{1,80})?(\?limit=\d{1,3})?|\/csgo\/(settings|qmatch\/cancel))$/;
+const ADMIN_PATH = /^(\/(me|overview|kick|slay|ban|unban|map|bans|history|whitelist|admins|users|commands|settings|ratings|qmatch)(\/[A-Za-z0-9_%:.\-]{1,80})?(\?limit=\d{1,3})?|\/csgo\/(settings|qmatch\/cancel|overview|kick|slay|ban|unban|map|bans|ratings\/reset|(commands|whitelist|admins)(\/[A-Za-z0-9_%:.\-]{1,80})?))$/;
 const ADMIN_TJ_PATH = /^\/tj(\/map|\/commands\/\d{1,10}|\/admins(\/[A-Za-z0-9_%:.\-]{1,80})?|\/hats(\/[A-Za-z0-9_%:.\-]{1,80}\/[a-z\-]{1,24})?|\/tricks\/\d{1,10}(\/replay|\/times\/[A-Za-z0-9_%:.\-]{1,80})?|\/items|\/trades\/\d{1,10}\/revert)?$/;
 const ADMIN_METHODS = ['GET', 'POST', 'PATCH', 'DELETE'];
 

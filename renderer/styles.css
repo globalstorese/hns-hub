@@ -1363,6 +1363,4 @@ body.lv-wide .main { max-width: none; }
   color: #ffd98a; background: rgba(255, 195, 90, .12); border: 1px solid rgba(255, 195, 90, .35); }
 
 /* CS:GO section: the mix pages only (cash matches, teams and the 3D live view are CS 1.6) */
-body.game-csgo .nav[data-nav="cash"],
-body.game-csgo .nav[data-nav="teams"],
-body.game-csgo .nav[data-nav="mix-live"] { display: none !important; }
+

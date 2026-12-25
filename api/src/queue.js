@@ -68,7 +68,7 @@ async function withLock(db, fn) {
 
 // Maps for queue mixes: the 'queue_maps' setting (comma list) if set, otherwise
 // every [skill] map from hns-maps.ini except the 1v1 ones.
-const CSGO_DEFAULT_MAPS = ['hns_tyo', 'hns_flowtown', 'hns_bbcity', 'hns_jukecity', 'hns_rooftops', 'hns_oilrig'];
+export const CSGO_DEFAULT_MAPS = ['hns_tyo', 'hns_flowtown', 'hns_bbcity', 'hns_jukecity', 'hns_rooftops', 'hns_oilrig'];
 
 export async function mapPool(db) {
   const custom = String((await getSetting(db, 'queue_maps')) || '')

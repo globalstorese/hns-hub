@@ -32,6 +32,32 @@ async function readBody(request) {
   }
 }
 
+// Teams (shared by both games) and Cash / Scramble money matches (one set per game).
+async function routePrize(db, me, request, url, method, a, b, c, d) {
+  if (method === 'GET' && a === 'teams' && !b) return prize.teams(db, me);
+  if (method === 'POST' && a === 'teams' && !b) return prize.createTeam(db, me, await readBody(request));
+  if (method === 'POST' && a === 'teams' && b === 'invite' && !c) return prize.invite(db, me, await readBody(request));
+  if (method === 'POST' && a === 'teams' && b === 'uninvite' && !c) return prize.cancelInvite(db, me, await readBody(request));
+  if (method === 'POST' && a === 'teams' && b === 'invites' && c && (d === 'accept' || d === 'decline')) return prize.answerInvite(db, me, c, d === 'accept');
+  if (method === 'POST' && a === 'teams' && b === 'leave' && !c) return prize.leaveTeam(db, me);
+  if (method === 'POST' && a === 'teams' && b === 'kick' && !c) return prize.kick(db, me, await readBody(request));
+  if (method === 'GET' && a === 'prize' && !b) return prize.overview(db, me);
+  if (method === 'GET' && a === 'prize' && b === 'mine' && !c) return prize.mine(db, me);
+  if (method === 'GET' && a === 'prize' && b === 'requests' && !c) return prize.requests(db, me);
+  if (method === 'POST' && a === 'prize' && !b) return prize.create(db, me, await readBody(request));
+  if (method === 'GET' && a === 'prize' && /^\d+$/.test(b || '') && !c) return prize.detail(db, me, b);
+  if (method === 'POST' && a === 'prize' && /^\d+$/.test(b || '')) {
+    if (c === 'join') return prize.join(db, me, b);
+    if (c === 'leave') return prize.leave(db, me, b);
+    if (c === 'team') return prize.signTeam(db, me, b, await readBody(request));
+    if (c === 'withdraw') return prize.withdrawTeam(db, me, b);
+    if (c === 'cancel') return prize.cancel(db, me, b);
+    if (c === 'claim') return prize.claim(db, me, b, await readBody(request));
+    if (c === 'paid') return prize.markPaid(db, me, b, await readBody(request));
+  }
+throw new HttpError(404, 'Not found.');
+}
+
 // CS:GO: the same mix pages and queue as CS 1.6, on the CS:GO copies of the game tables.
 // Sign-in (accounts, token secret) stays shared, so one Steam sign-in works for both games.
 async function routeCsgo(request, env, raw, url, method, rest) {
@@ -54,6 +80,14 @@ async function routeCsgo(request, env, raw, url, method, rest) {
   if (method === 'GET' && a === 'ranked' && !b) return pub.ranked(db, url.searchParams.get('side'));
   if (method === 'GET' && a === 'duel' && !b) return pub.duel(db);
   if (method === 'GET' && a === 'live' && !b) return pub.liveMix(db);
+  // 3D live view and round replays (kaytos_live.smx)
+  if (method === 'GET' && a === 'mix' && b === 'live' && !c) return mix.live(db);
+  if (method === 'GET' && a === 'mix' && b === 'recordings' && !c) return mix.recordings(db);
+  if (method === 'GET' && a === 'mix' && b === 'round' && c && rest[3]) return mix.round(db, c, rest[3]);
+  if (a === 'teams' || a === 'prize') {
+    const me = await player.authPlayer(raw, env, request);
+    return routePrize(db, me, request, url, method, a, b, c, rest[3]);
+  }
   if (a === 'me' || a === 'queue' || a === 'qmatch') {
     const me = await player.authPlayer(raw, env, request);
     if (method === 'GET' && a === 'me' && !b) return { account: player.publicAccount(me) };
@@ -143,28 +177,7 @@ async function route(request, env, db) {
   // Signed-in players: queue and queue mixes
   if (a === 'teams' || a === 'prize') {
     const me = await player.authPlayer(db, env, request);
-    if (method === 'GET' && a === 'teams' && !b) return prize.teams(db, me);
-    if (method === 'POST' && a === 'teams' && !b) return prize.createTeam(db, me, await readBody(request));
-    if (method === 'POST' && a === 'teams' && b === 'invite' && !c) return prize.invite(db, me, await readBody(request));
-    if (method === 'POST' && a === 'teams' && b === 'uninvite' && !c) return prize.cancelInvite(db, me, await readBody(request));
-    if (method === 'POST' && a === 'teams' && b === 'invites' && c && (d === 'accept' || d === 'decline')) return prize.answerInvite(db, me, c, d === 'accept');
-    if (method === 'POST' && a === 'teams' && b === 'leave' && !c) return prize.leaveTeam(db, me);
-    if (method === 'POST' && a === 'teams' && b === 'kick' && !c) return prize.kick(db, me, await readBody(request));
-    if (method === 'GET' && a === 'prize' && !b) return prize.overview(db, me);
-    if (method === 'GET' && a === 'prize' && b === 'mine' && !c) return prize.mine(db, me);
-    if (method === 'GET' && a === 'prize' && b === 'requests' && !c) return prize.requests(db, me);
-    if (method === 'POST' && a === 'prize' && !b) return prize.create(db, me, await readBody(request));
-    if (method === 'GET' && a === 'prize' && /^\d+$/.test(b || '') && !c) return prize.detail(db, me, b);
-    if (method === 'POST' && a === 'prize' && /^\d+$/.test(b || '')) {
-      if (c === 'join') return prize.join(db, me, b);
-      if (c === 'leave') return prize.leave(db, me, b);
-      if (c === 'team') return prize.signTeam(db, me, b, await readBody(request));
-      if (c === 'withdraw') return prize.withdrawTeam(db, me, b);
-      if (c === 'cancel') return prize.cancel(db, me, b);
-      if (c === 'claim') return prize.claim(db, me, b, await readBody(request));
-      if (c === 'paid') return prize.markPaid(db, me, b, await readBody(request));
-    }
-    throw new HttpError(404, 'Not found.');
+    return routePrize(db, me, request, url, method, a, b, c, d);
   }
 
   if (a === 'me' || a === 'queue' || a === 'qmatch') {
@@ -234,11 +247,31 @@ async function route(request, env, db) {
   if (method === 'POST' && b === 'ratings' && c === 'reset') return adm.resetRanked(db, user);
   if (method === 'POST' && b === 'qmatch' && c === 'cancel') return adm.cancelQueueMix(db, user);
   // CS:GO server: address, queue map pool, cancel a stuck CS:GO queue mix.
+  // Players, bans, whitelist, in-game admins and commands of the CS:GO server: the same panel on the cg_ tables.
   if (b === 'csgo') {
     const g = gameDb(db, 'csgo');
     if (method === 'GET' && c === 'settings') return adm.csgoSettings(g, user);
     if (method === 'POST' && c === 'settings') return adm.saveCsgoSettings(g, user, await readBody(request));
     if (method === 'POST' && c === 'qmatch' && d === 'cancel') return adm.cancelQueueMix(g, user);
+    if (method === 'GET' && c === 'overview' && !d) return adm.overview(g, user);
+    if (method === 'POST' && c === 'kick' && !d) return adm.kick(g, user, await readBody(request));
+    if (method === 'POST' && c === 'slay' && !d) return adm.slay(g, user, await readBody(request));
+    if (method === 'POST' && c === 'ban' && !d) return adm.ban(g, user, await readBody(request));
+    if (method === 'POST' && c === 'unban' && !d) return adm.unban(g, user, await readBody(request));
+    if (method === 'POST' && c === 'map' && !d) return adm.changeMap(g, user, await readBody(request));
+    if (method === 'GET' && c === 'bans' && !d) return adm.bans(g, user);
+    if (method === 'GET' && c === 'commands' && d) return adm.commandStatus(g, user, d);
+    if (method === 'POST' && c === 'ratings' && d === 'reset') return adm.resetRanked(g, user);
+    if (c === 'whitelist') {
+      if (method === 'GET' && !d) return adm.whitelist(g, user);
+      if (method === 'POST' && !d) return adm.whitelistAdd(g, user, await readBody(request));
+      if (method === 'DELETE' && d) return adm.whitelistRemove(g, user, d);
+    }
+    if (c === 'admins') {
+      if (method === 'GET' && !d) return adm.admins(g, user);
+      if (method === 'POST' && !d) return adm.adminAdd(g, user, await readBody(request));
+      if (method === 'DELETE' && d) return adm.adminRemove(g, user, d);
+    }
     throw new HttpError(404, 'Not found.');
   }
   if (b === 'tj') {

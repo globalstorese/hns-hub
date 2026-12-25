@@ -11,13 +11,14 @@
 #include <sourcemod>
 #include <sdktools>
 #include <cstrike>
+#include <sdkhooks>
 #include <kaytos_mix>
 #include <kaytos_cg_schema>
 
 #pragma semicolon 1
 #pragma newdecls required
 
-#define VERSION "1.0.0"
+#define VERSION "1.1.0"
 
 public Plugin myinfo = {
 	name = "KAYTOS Core (CS:GO)",
@@ -37,6 +38,13 @@ public Plugin myinfo = {
 #define LEAVE_BASE_MIN   30
 #define LEAVE_MAX_MIN    10080
 #define LEAVE_RESET_DAYS 7
+// Prize matches (Cash / Scramble money matches from the site)
+#define PRIZE_WINTIME    15.0      // minutes
+#define PRIZE_GRACE      300.0     // 5 minutes to come back, then a prize match ban
+#define LJ_ROUND_TIME    30        // the long jump round that decides who starts as T
+#define LJ_MIN           200.0     // shorter jumps are hops and do not count
+#define LJ_MAX           280.0     // longer is not a clean long jump (boost, bug)
+#define COMMAND_MAX_AGE  120       // commands from the admin page older than this are dropped
 
 #define PH_NONE    0
 #define PH_FREEZE  1
@@ -70,6 +78,27 @@ ArrayList g_QLeave;            // "STEAM|name"
 int g_QShort[3];               // queue team -> players gone for good
 int g_QLifeTeam;               // queue team whose first T death this round gets an extra life
 bool g_QAutoUnpause;
+
+// Prize match (a queue mix the site marks "Cash match #12" / "Scramble money match #12")
+int g_QPrize;
+char g_QPrizeKind[12];
+char g_QTeamName[3][32];
+char g_QPrizeText[32];
+StringMap g_QReadyP;           // prize match: every player types /ready
+bool g_LJRound;
+int g_LJLeft;
+StringMap g_LJRoundJumps;      // SteamID -> distance in the long jump round
+Handle g_hLJTick;
+
+// Long jumps (warm-up and the prize match LJ round)
+bool g_LJAir[MAXPLAYERS + 1], g_LJOk[MAXPLAYERS + 1], g_LJLastGround[MAXPLAYERS + 1], g_LJMsg[MAXPLAYERS + 1] = { true, ... };
+float g_LJFrom[MAXPLAYERS + 1][3], g_LJLast[MAXPLAYERS + 1][3], g_LJLastVel[MAXPLAYERS + 1][3];
+float g_LJPre[MAXPLAYERS + 1], g_LJAirAt[MAXPLAYERS + 1], g_LJGroundAt[MAXPLAYERS + 1];
+
+// Commands from the admin page
+bool g_CmdPolling;
+bool g_LiveMixShown;
+float g_FallAt[MAXPLAYERS + 1];
 
 // Live and stats
 int g_Phase = PH_NONE;
@@ -105,6 +134,8 @@ public void OnPluginStart() {
 	g_BanReason = new StringMap();
 	g_QTeam = new StringMap();
 	g_QSpec = new StringMap();
+	g_QReadyP = new StringMap();
+	g_LJRoundJumps = new StringMap();
 	g_QLeave = new ArrayList(ByteCountToCells(100));
 	g_LiveTotal = new StringMap();
 	g_MPlayers = new ArrayList(ByteCountToCells(128));
@@ -118,6 +149,18 @@ public void OnPluginStart() {
 	RegConsoleCmd("sm_ready", Cmd_Ready, "Queue mix captains: start the mix");
 	RegConsoleCmd("sm_unready", Cmd_Unready);
 	RegConsoleCmd("sm_qmix", Cmd_QInfo);
+	RegConsoleCmd("sm_lj", Cmd_LJToggle, "Long jump messages on/off");
+	RegConsoleCmd("sm_ljtop", Cmd_LJTop, "The 5 longest jumps");
+	RegConsoleCmd("sm_mylj", Cmd_LJMine, "Your best long jump");
+	// In-game admin commands go into the site's history (and bans into the ban list).
+	AddCommandListener(Cmd_AdminHook, "sm_kick");
+	AddCommandListener(Cmd_AdminHook, "sm_ban");
+	AddCommandListener(Cmd_AdminHook, "sm_slay");
+	AddCommandListener(Cmd_AdminHook, "sm_slap");
+	AddCommandListener(Cmd_AdminHook, "sm_map");
+	HookEvent("player_spawn", Event_PlayerSpawn);
+	CreateTimer(2.0, Timer_Commands, _, TIMER_REPEAT);
+	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i)) SDKHook(i, SDKHook_OnTakeDamage, OnTakeDamage);
 	AddCommandListener(Cmd_Say, "say");
 	AddCommandListener(Cmd_Say, "say_team");
 
@@ -445,7 +488,10 @@ public void OnClientPostAdminCheck(int client) {
 	// A queue mix: picked players play, Spectate-from-the-site players watch, admins watch.
 	if (g_QId && g_QLoaded) {
 		int team;
-		if (g_QTeam.GetValue(steam, team)) return;
+		if (g_QTeam.GetValue(steam, team)) {
+			if (g_QPrize) PrizeHere(steam);
+			return;
+		}
 		if (g_QSpec.GetValue(steam, team)) return;
 		if (!IsAdminClient(client)) {
 			// Someone who just pressed Spectate may not be on our list yet: look again shortly.
@@ -513,7 +559,7 @@ public Action Timer_Live(Handle t) {
 public Action Timer_QPoll(Handle t) {
 	if (!g_DbReady || g_QPolling || g_Db == null) return Plugin_Continue;
 	g_QPolling = true;
-	g_Db.Query(Q_QMatch, "SELECT id, state, map, t_team, cap_a, cap_b FROM cg_qmatch WHERE state IN ('server', 'playing') ORDER BY id DESC LIMIT 1");
+	g_Db.Query(Q_QMatch, "SELECT id, state, map, t_team, cap_a, cap_b, note FROM cg_qmatch WHERE state IN ('server', 'playing') ORDER BY id DESC LIMIT 1");
 	return Plugin_Continue;
 }
 
@@ -540,6 +586,9 @@ public void Q_QMatch(Database db, DBResultSet rs, const char[] error, any data) 
 	g_QTTeam = rs.FetchInt(3);
 	rs.FetchString(4, g_QCap[0], sizeof(g_QCap[]));
 	rs.FetchString(5, g_QCap[1], sizeof(g_QCap[]));
+	char note[130];
+	rs.FetchString(6, note, sizeof(note));
+	PrizeFromNote(note);
 	char sql[160];
 	Format(sql, sizeof(sql), "SELECT steamid, team FROM cg_qmatch_players WHERE match_id = %d", id);
 	g_Db.Query(Q_QRoster, sql, id);
@@ -576,7 +625,12 @@ public void Q_QRoster(Database db, DBResultSet rs, const char[] error, int id) {
 	}
 	LogMessage("[KAYTOS] Queue mix #%d loaded on %s.", g_QId, map);
 	QEnforceAll();
-	ChatAll("Queue mix \x0B#%d\x01 on \x0B%s\x01. Captains: type \x0B/ready\x01 when everyone is here.", g_QId, map);
+	if (g_QPrize) {
+		PrizeLoadInfo();
+		ChatAll("\x04Prize match\x01 on \x0B%s\x01. Everyone types \x0B/ready\x01 - then a \x04long jump round\x01 decides who starts as T.", map);
+	} else {
+		ChatAll("Queue mix \x0B#%d\x01 on \x0B%s\x01. Captains: type \x0B/ready\x01 when everyone is here.", g_QId, map);
+	}
 }
 
 public Action Timer_ChangeMap(Handle t) {
@@ -720,9 +774,13 @@ public Action Cmd_Say(int client, const char[] command, int argc) {
 	GetCmdArgString(text, sizeof(text));
 	StripQuotes(text);
 	TrimString(text);
-	if (StrEqual(text, "/ready", false) || StrEqual(text, ".ready", false)) QReady(client);
-	else if (StrEqual(text, "/unready", false) || StrEqual(text, ".unready", false)) QUnready(client);
-	else if (StrEqual(text, "/qmix", false) || StrEqual(text, ".qmix", false)) QInfo(client);
+	// "/ready" and "!ready" already run sm_ready (SourceMod chat triggers); ".ready" is handled here.
+	if (StrEqual(text, ".ready", false)) QReady(client);
+	else if (StrEqual(text, ".unready", false)) QUnready(client);
+	else if (StrEqual(text, ".qmix", false)) QInfo(client);
+	else if (StrEqual(text, ".lj", false)) Cmd_LJToggle(client, 0);
+	else if (StrEqual(text, ".ljtop", false)) Cmd_LJTop(client, 0);
+	else if (StrEqual(text, ".mylj", false)) Cmd_LJMine(client, 0);
 	return Plugin_Continue;
 }
 
@@ -733,6 +791,7 @@ public Action Cmd_QInfo(int client, int args) { if (client) QInfo(client); retur
 void QReady(int client) {
 	if (!g_QId || !g_QLoaded) return;
 	if (g_QStarted) { Chat(client, "The mix is already running."); return; }
+	if (g_QPrize) { PrizeReady(client, true); return; }
 	int c = QCaptain(client);
 	if (c < 0) { Chat(client, "Only the two captains can type /ready."); return; }
 	if (g_QReady[c]) return;
@@ -752,6 +811,7 @@ void QReady(int client) {
 
 void QUnready(int client) {
 	if (!g_QId || g_QStarted) return;
+	if (g_QPrize) { PrizeReady(client, false); return; }
 	int c = QCaptain(client);
 	if (c >= 0 && g_QReady[c]) {
 		g_QReady[c] = false;
@@ -763,6 +823,12 @@ void QUnready(int client) {
 
 void QInfo(int client) {
 	if (!g_QId) { Chat(client, "No queue mix right now."); return; }
+	if (g_QPrize) {
+		int total, here, ready;
+		PrizeCounts(total, here, ready);
+		Chat(client, "Prize match \x0B#%d\x01: \x04%s\x01 vs \x04%s\x01 for \x0B%s\x01 · ready %d/%d · on the server %d/%d", g_QPrize, g_QTeamName[1], g_QTeamName[2], g_QPrizeText, ready, total, here, total);
+		return;
+	}
 	Chat(client, "Queue mix \x0B#%d\x01 · captains ready: %d/2 · missing players: %d", g_QId, view_as<int>(g_QReady[0]) + view_as<int>(g_QReady[1]), QMissing());
 }
 
@@ -774,14 +840,17 @@ public Action Timer_QStart(Handle t) {
 	}
 	int starter;
 	for (int c = 0; c < 2 && !starter; c++) starter = FindBySteam(g_QCap[c]);
+	if (!starter && g_QPrize) {
+		for (int i = 1; i <= MaxClients && !starter; i++) if (IsRealPlayer(i) && QSide(i) != CS_TEAM_NONE) starter = i;
+	}
 	if (!starter) {
 		ChatAll("No captain is on the server - the mix cannot start.");
 		g_QReady[0] = g_QReady[1] = false;
 		QSaveReady();
 		return Plugin_Stop;
 	}
-	// Queue mixes are always a timer mix: survive QMIX_WINTIME minutes as T in total to win.
-	KMix_SetTimerRules(QMIX_WINTIME);
+	// Queue mixes are always a timer mix: survive 10 minutes as T in total to win (prize matches: 15).
+	KMix_SetTimerRules(g_QPrize ? PRIZE_WINTIME : QMIX_WINTIME);
 	if (!KMix_StartMatch(starter)) LogError("[KAYTOS] Queue mix: the mix plugin could not start the match.");
 	if (!g_QStarted && KMix_GetStatus() == KSTATUS_STARTED) {
 		g_QStarted = true;
@@ -838,6 +907,9 @@ void QClear(const char[] msg) {
 	g_QLifeTeam = 0;
 	g_QAutoUnpause = false;
 	delete g_hQStart;
+	g_QPrize = 0;
+	g_QReadyP.Clear();
+	LJRoundStop();
 	ChatAll("%s", msg);
 }
 
@@ -879,9 +951,10 @@ public void KMix_OnPlayerLeaveInMatch(int client) {
 	Format(e, sizeof(e), "%s|%s", steam, name);
 	g_QLeave.PushString(e);
 	DataPack dp;
-	CreateDataTimer(LEAVE_GRACE, Timer_QLeaveExpire, dp, TIMER_FLAG_NO_MAPCHANGE);
+	CreateDataTimer(g_QPrize ? PRIZE_GRACE : LEAVE_GRACE, Timer_QLeaveExpire, dp, TIMER_FLAG_NO_MAPCHANGE);
 	dp.WriteString(steam);
-	ChatAll("\x0B%s\x01 left the mix. They have \x042 minutes\x01 to come back, or they get banned.", name);
+	if (g_QPrize) ChatAll("\x0B%s\x01 left the prize match. They have \x045 minutes\x01 to come back, or they are banned from prize matches.", name);
+	else ChatAll("\x0B%s\x01 left the mix. They have \x042 minutes\x01 to come back, or they get banned.", name);
 }
 
 // Back in time: kaytos_mix puts him back on his team.
@@ -924,7 +997,8 @@ public Action Timer_QLeaveExpire(Handle t, DataPack dp) {
 			else g_QAutoUnpause = true;
 		}
 	}
-	QLeaveBan(steam, name);
+	if (g_QPrize) PrizeStrike(steam, name);
+	else QLeaveBan(steam, name);
 	return Plugin_Stop;
 }
 
@@ -1062,6 +1136,10 @@ public void KMix_OnMatchStarted() {
 	g_PendingRound = -1;
 	g_Phase = PH_FREEZE;
 	for (int i = 1; i <= MaxClients; i++) ResetPlayerStats(i);
+	char sql[128];
+	Format(sql, sizeof(sql), "DELETE FROM cg_live_events WHERE at < %d", GetTime() - 6 * 3600);
+	Query(sql);
+	LiveEvent("mix_start", 0, 0, "");
 	if (g_QId && !g_QStarted) {
 		g_QStarted = true;
 		QSetState("playing", "");
@@ -1127,6 +1205,9 @@ public void Event_PlayerDeath(Event e, const char[] name, bool dontBroadcast) {
 		CreateTimer(1.5, Timer_QExtraLife, GetClientUserId(victim), TIMER_FLAG_NO_MAPCHANGE);
 	}
 	if (!MixRunning() || g_Phase != PH_RUNNING) return;
+	if (IsRealPlayer(attacker) && attacker != victim) LiveEvent("kill", attacker, victim, "");
+	else if (GetGameTime() - g_FallAt[victim] < 0.25) LiveEvent("fall", 0, victim, "");
+	else LiveEvent("died", 0, victim, "");
 	if (GetClientTeam(victim) == CS_TEAM_T) {
 		g_DeathAt[victim] = KMix_GetRoundTime();
 		CloseLastT(victim);
@@ -1155,8 +1236,9 @@ public void Event_PlayerHurt(Event e, const char[] name, bool dontBroadcast) {
 }
 
 public void Event_FallDamage(Event e, const char[] name, bool dontBroadcast) {
-	if (!MixRunning() || g_Phase != PH_RUNNING) return;
 	int client = GetClientOfUserId(e.GetInt("userid"));
+	if (client > 0) g_FallAt[client] = GetGameTime();
+	if (!MixRunning() || g_Phase != PH_RUNNING) return;
 	if (IsRealPlayer(client)) g_Stat[client][RS_FALL] += e.GetFloat("damage");
 }
 
@@ -1230,6 +1312,16 @@ void RecordRound() {
 		g_LiveTotal.SetArray(steam, tot, 3);
 	}
 	g_PendingRound = round;
+	int tAll, tAlive;
+	for (int i = 1; i <= MaxClients; i++) {
+		if (IsRealPlayer(i) && GetClientTeam(i) == CS_TEAM_T) {
+			tAll++;
+			if (IsPlayerAlive(i)) tAlive++;
+		}
+	}
+	char detail[64];
+	Format(detail, sizeof(detail), "%d of %d Ts survived", tAlive, tAll);
+	LiveEvent("round_end", 0, 0, detail);
 	g_MixRound++;
 }
 
@@ -1263,13 +1355,18 @@ public void KMix_OnMatchFinished(int winnerSide) {
 	g_MixRound = 0;
 	g_MixOn = false;
 	g_Phase = PH_NONE;
-	if (g_QId && g_QStarted) {
+	LiveEvent("mix_end", 0, 0, a > b ? "Team A won" : b > a ? "Team B won" : "Draw");
+	if (g_QId && g_QStarted && g_QPrize) {
+		PrizeFinish(a > b ? 1 : b > a ? 2 : 0);
+		QClear("The prize match is over - thanks for playing! The server is open again.");
+	} else if (g_QId && g_QStarted) {
 		QSetState("done", a > b ? "Team A won" : b > a ? "Team B won" : "Draw");
 		QClear("The queue mix is over - thanks for playing! The server is open again.");
 	}
 }
 
 public void KMix_OnMatchCanceled() {
+	if (g_Phase != PH_NONE) LiveEvent("mix_end", 0, 0, "Stopped");
 	// A stopped mix bans nobody who was still on the clock.
 	g_QLeave.Clear();
 	if (g_MixOn && g_MRounds.Length > 0) {
@@ -1287,8 +1384,19 @@ public void KMix_OnMatchCanceled() {
 
 // Live mix table for the site (scores, who is alive, survive times).
 public Action Timer_LiveMix(Handle t) {
-	if (!g_DbReady || !MixRunning()) return Plugin_Continue;
+	if (!g_DbReady) return Plugin_Continue;
 	int now = GetTime();
+	if (!MixRunning() || g_Phase == PH_NONE) {
+		if (g_LiveMixShown) {
+			Query("DELETE FROM cg_live_mix");
+			char q[200];
+			Format(q, sizeof(q), "REPLACE INTO cg_live_round (id, round_no, phase, elapsed, round_time, tt_team, updated) VALUES (1, 0, 0, 0, 0, 0, %d)", now);
+			Query(q);
+			g_LiveMixShown = false;
+		}
+		return Plugin_Continue;
+	}
+	g_LiveMixShown = true;
 	char big[8192] = "REPLACE INTO cg_live_mix (steamid, name, team, side, alive, kills, deaths, rkills, surv, total_surv, updated) VALUES ";
 	int n;
 	char steam[32], name[MAX_NAME_LENGTH], es[70], en[140];
@@ -1413,4 +1521,633 @@ public void Q_UploadMatch(Database db, DBResultSet rs, const char[] error, DataP
 	Query(sql);
 	LogMessage("[KAYTOS] Mix uploaded as CS:GO match #%d (%d rounds).", matchId, rounds.Length);
 	delete players; delete rounds; delete stats;
+}
+
+// ---------------------------------------------------------------------------
+// Prize matches (Cash / Scramble money matches from the site)
+// ---------------------------------------------------------------------------
+
+void PrizeFromNote(const char[] note) {
+	g_QPrize = 0;
+	g_QPrizeKind[0] = '\0';
+	g_QReadyP.Clear();
+	strcopy(g_QTeamName[1], sizeof(g_QTeamName[]), "Team A");
+	strcopy(g_QTeamName[2], sizeof(g_QTeamName[]), "Team B");
+	strcopy(g_QPrizeText, sizeof(g_QPrizeText), "the prize");
+	int at = -1;
+	if (strncmp(note, "Cash match #", 12) == 0) {
+		at = 12;
+		strcopy(g_QPrizeKind, sizeof(g_QPrizeKind), "cash");
+	} else if (strncmp(note, "Scramble money match #", 22) == 0) {
+		at = 22;
+		strcopy(g_QPrizeKind, sizeof(g_QPrizeKind), "scramble");
+	}
+	if (at > 0) g_QPrize = StringToInt(note[at]);
+}
+
+void PrizeLoadInfo() {
+	if (!g_DbReady || !g_QPrize || g_Db == null) return;
+	char sql[400];
+	// Teams are shared by both games (kt_teams); the prize match itself is a CS:GO one (cg_prize).
+	Format(sql, sizeof(sql), "SELECT IFNULL(ta.name, ''), IFNULL(tb.name, ''), p.prize_cents, p.currency FROM cg_prize p LEFT JOIN kt_teams ta ON ta.id = p.team_a LEFT JOIN kt_teams tb ON tb.id = p.team_b WHERE p.id = %d", g_QPrize);
+	g_Db.Query(Q_PrizeInfo, sql, g_QPrize);
+}
+
+public void Q_PrizeInfo(Database db, DBResultSet rs, const char[] error, int prize) {
+	if (rs == null || prize != g_QPrize || !rs.FetchRow()) return;
+	char a[32], b[32], cur[8];
+	rs.FetchString(0, a, sizeof(a));
+	rs.FetchString(1, b, sizeof(b));
+	int cents = rs.FetchInt(2);
+	rs.FetchString(3, cur, sizeof(cur));
+	if (a[0]) strcopy(g_QTeamName[1], sizeof(g_QTeamName[]), a);
+	if (b[0]) strcopy(g_QTeamName[2], sizeof(g_QTeamName[]), b);
+	if (StrEqual(cur, "SEK")) Format(g_QPrizeText, sizeof(g_QPrizeText), "%d kr", cents / 100);
+	else Format(g_QPrizeText, sizeof(g_QPrizeText), "%s%d", StrEqual(cur, "EUR") ? "EUR " : StrEqual(cur, "GBP") ? "GBP " : "$", cents / 100);
+	ChatAll("\x04%s\x01 vs \x04%s\x01 - playing for \x0B%s\x01.", g_QTeamName[1], g_QTeamName[2], g_QPrizeText);
+}
+
+void PrizeHere(const char[] steam) {
+	if (!g_DbReady || !g_QPrize) return;
+	char e[70], sql[200];
+	Esc(steam, e, sizeof(e));
+	Format(sql, sizeof(sql), "UPDATE cg_prize_players SET here = 1 WHERE prize_id = %d AND steamid = '%s'", g_QPrize, e);
+	Query(sql);
+}
+
+// Players of the match: how many there are, how many are on the server, how many are ready.
+void PrizeCounts(int &total, int &here, int &ready) {
+	total = here = ready = 0;
+	StringMapSnapshot snap = g_QTeam.Snapshot();
+	char steam[32];
+	int v;
+	for (int i = 0; i < snap.Length; i++) {
+		snap.GetKey(i, steam, sizeof(steam));
+		total++;
+		if (FindBySteam(steam)) {
+			here++;
+			if (g_QReadyP.GetValue(steam, v)) ready++;
+		}
+	}
+	delete snap;
+}
+
+void PrizeSaveReady() {
+	if (!g_DbReady || !g_QId) return;
+	int r[3], team;
+	StringMapSnapshot snap = g_QReadyP.Snapshot();
+	char steam[32];
+	for (int i = 0; i < snap.Length; i++) {
+		snap.GetKey(i, steam, sizeof(steam));
+		if (g_QTeam.GetValue(steam, team) && team >= 1 && team <= 2 && FindBySteam(steam)) r[team]++;
+	}
+	delete snap;
+	char sql[160];
+	Format(sql, sizeof(sql), "UPDATE cg_qmatch SET ready_a = %d, ready_b = %d, updated = %d WHERE id = %d", r[1], r[2], GetTime(), g_QId);
+	Query(sql);
+}
+
+void PrizeReady(int client, bool on) {
+	if (QSide(client) == CS_TEAM_NONE) {
+		Chat(client, "Only the players of this prize match can ready up.");
+		return;
+	}
+	if (g_LJRound) {
+		Chat(client, "The long jump round is on - jump!");
+		return;
+	}
+	char steam[32];
+	GetSteam(client, steam, sizeof(steam));
+	int v;
+	if (on == g_QReadyP.GetValue(steam, v)) return;
+	if (on) g_QReadyP.SetValue(steam, 1);
+	else {
+		g_QReadyP.Remove(steam);
+		delete g_hQStart;
+	}
+	PrizeSaveReady();
+	int total, here, ready;
+	PrizeCounts(total, here, ready);
+	if (on && ready == total && total > 0) {
+		ChatAll("All \x0B%d\x01 players are ready! The \x04long jump round\x01 starts in 3 seconds.", total);
+		delete g_hQStart;
+		g_hQStart = CreateTimer(3.0, Timer_LJRoundStart, _, TIMER_FLAG_NO_MAPCHANGE);
+	} else if (on) {
+		ChatAll("\x0B%N\x01 is ready (\x0B%d/%d\x01)%s", client, ready, total, here < total ? " - waiting for everyone to join." : ".");
+	} else {
+		ChatAll("\x0B%N\x01 is no longer ready (\x0B%d/%d\x01).", client, ready, total);
+	}
+}
+
+// The long jump round: one try each, the team with the best LJ starts as T.
+public Action Timer_LJRoundStart(Handle t) {
+	g_hQStart = null;
+	if (!g_QId || !g_QPrize || g_QStarted || g_LJRound) return Plugin_Stop;
+	int total, here, ready;
+	PrizeCounts(total, here, ready);
+	if (ready < total) {
+		ChatAll("Not everyone is ready any more (\x0B%d/%d\x01) - type \x0B/ready\x01 again.", ready, total);
+		return Plugin_Stop;
+	}
+	g_LJRound = true;
+	g_LJLeft = LJ_ROUND_TIME;
+	g_LJRoundJumps.Clear();
+	for (int i = 1; i <= MaxClients; i++) {
+		g_LJAir[i] = false;
+		if (IsRealPlayer(i) && QSide(i) != CS_TEAM_NONE) QPlace(i);
+	}
+	ChatAll("\x04LONG JUMP ROUND\x01 - \x0B%d seconds\x01. Your first clean long jump over \x0B%.0f\x01 counts, one try each!", LJ_ROUND_TIME, LJ_MIN);
+	ChatAll("The team with the \x04longest LJ\x01 starts as \x0BT\x01. No damage during the round.");
+	delete g_hLJTick;
+	g_hLJTick = CreateTimer(1.0, Timer_LJTick, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
+	LJHud();
+	return Plugin_Stop;
+}
+
+float LJTeamBest(int team) {
+	float best = 0.0, f;
+	int tm;
+	StringMapSnapshot snap = g_LJRoundJumps.Snapshot();
+	char steam[32];
+	for (int i = 0; i < snap.Length; i++) {
+		snap.GetKey(i, steam, sizeof(steam));
+		g_LJRoundJumps.GetValue(steam, f);
+		if (g_QTeam.GetValue(steam, tm) && tm == team && f > best) best = f;
+	}
+	delete snap;
+	return best;
+}
+
+void LJHud() {
+	PrintHintTextToAll("LONG JUMP ROUND - %d s\n%s  %.2f  |  %.2f  %s\nOne try each: first clean LJ over %.0f counts",
+		g_LJLeft, g_QTeamName[1], LJTeamBest(1), LJTeamBest(2), g_QTeamName[2], LJ_MIN);
+}
+
+public Action Timer_LJTick(Handle t) {
+	if (!g_LJRound) {
+		g_hLJTick = null;
+		return Plugin_Stop;
+	}
+	g_LJLeft--;
+	// everyone on the server has jumped: no need to wait
+	int here, done;
+	float f;
+	StringMapSnapshot snap = g_QTeam.Snapshot();
+	char steam[32];
+	for (int i = 0; i < snap.Length; i++) {
+		snap.GetKey(i, steam, sizeof(steam));
+		if (FindBySteam(steam)) {
+			here++;
+			if (g_LJRoundJumps.GetValue(steam, f)) done++;
+		}
+	}
+	delete snap;
+	LJHud();
+	if (g_LJLeft <= 0 || (here > 0 && done >= here)) {
+		g_hLJTick = null;
+		LJRoundEnd();
+		return Plugin_Stop;
+	}
+	return Plugin_Continue;
+}
+
+void LJRoundStop() {
+	g_LJRound = false;
+	delete g_hLJTick;
+}
+
+void LJRoundEnd() {
+	g_LJRound = false;
+	float a = LJTeamBest(1), b = LJTeamBest(2);
+	int win = a > b ? 1 : b > a ? 2 : GetRandomInt(1, 2);
+	if (a == 0.0 && b == 0.0) ChatAll("Nobody landed a clean long jump - a coin flip decides: \x0B%s\x01 starts as T.", g_QTeamName[win]);
+	else if (a == b) ChatAll("A tie at \x04%.2f\x01 - a coin flip decides: \x0B%s\x01 starts as T.", a, g_QTeamName[win]);
+	else ChatAll("\x0B%s\x01 had the longest jump (\x04%.2f\x01 vs %.2f) and starts as \x0BT\x01!", g_QTeamName[win], a > b ? a : b, a > b ? b : a);
+	g_QTTeam = win;
+	if (g_DbReady) {
+		char sql[200], steam[32], e[70];
+		Format(sql, sizeof(sql), "UPDATE cg_qmatch SET t_team = %d WHERE id = %d", win, g_QId); Query(sql);
+		Format(sql, sizeof(sql), "UPDATE cg_prize SET t_team = %d WHERE id = %d", win, g_QPrize); Query(sql);
+		StringMapSnapshot snap = g_LJRoundJumps.Snapshot();
+		float f;
+		for (int i = 0; i < snap.Length; i++) {
+			snap.GetKey(i, steam, sizeof(steam));
+			g_LJRoundJumps.GetValue(steam, f);
+			Esc(steam, e, sizeof(e));
+			Format(sql, sizeof(sql), "UPDATE cg_prize_players SET lj = %.2f WHERE prize_id = %d AND steamid = '%s'", f, g_QPrize, e);
+			Query(sql);
+		}
+		delete snap;
+	}
+	for (int i = 1; i <= MaxClients; i++) if (IsRealPlayer(i) && QSide(i) != CS_TEAM_NONE) QPlace(i);
+	ChatAll("The \x04%d minute\x01 mix starts in \x0B5 seconds\x01. Good luck!", RoundFloat(PRIZE_WINTIME));
+	g_QReady[0] = g_QReady[1] = true;
+	delete g_hQStart;
+	g_hQStart = CreateTimer(5.0, Timer_QStart, _, TIMER_FLAG_NO_MAPCHANGE);
+}
+
+public void OnClientPutInServer(int client) {
+	SDKHook(client, SDKHook_OnTakeDamage, OnTakeDamage);
+	g_LJAir[client] = false;
+	g_LJMsg[client] = true;
+}
+
+public Action OnTakeDamage(int victim, int &attacker, int &inflictor, float &damage, int &damagetype) {
+	if (g_LJRound) {
+		damage = 0.0;
+		return Plugin_Changed;
+	}
+	return Plugin_Continue;
+}
+
+void PrizeStrike(const char[] steam, const char[] name) {
+	if (!g_DbReady) return;
+	char e[70], r[96], re[200], sql[800];
+	int t = GetTime();
+	Esc(steam, e, sizeof(e));
+	Format(r, sizeof(r), "left CS:GO prize match #%d", g_QPrize);
+	Esc(r, re, sizeof(re));
+	// Prize match bans count for both games (kt_prize_strikes). until_at is set from the old strikes first.
+	Format(sql, sizeof(sql),
+		"INSERT INTO kt_prize_strikes (steamid, strikes, last_at, until_at, reason) VALUES ('%s', 1, %d, %d, '%s') ON DUPLICATE KEY UPDATE until_at = %d + LEAST(768, 24 * POW(2, IF(last_at < %d, 0, strikes))) * 3600, strikes = IF(last_at < %d, 1, strikes + 1), last_at = %d, reason = VALUES(reason)",
+		e, t, t + 86400, re, t, t - 60 * 86400, t - 60 * 86400, t);
+	Query(sql);
+	Format(sql, sizeof(sql), "UPDATE cg_prize_players SET left_game = 1 WHERE prize_id = %d AND steamid = '%s'", g_QPrize, e);
+	Query(sql);
+	LogAction2("KAYTOS", "prize_leave", steam, name, r);
+	ChatAll("\x0B%s\x01 did not come back and is \x04banned from prize matches\x01 (24 hours, doubling every time) and gets no share of the prize.", name);
+}
+
+void PrizeFinish(int win) {
+	if (!g_DbReady || !g_QId) return;
+	char note[64], e[140], sql[400];
+	if (win) Format(note, sizeof(note), "%s won", g_QTeamName[win]);
+	else strcopy(note, sizeof(note), "Draw");
+	Esc(note, e, sizeof(e));
+	// Winner and "done" in one statement, so the site never sees one without the other.
+	Format(sql, sizeof(sql),
+		"UPDATE cg_prize p JOIN cg_qmatch q ON q.id = p.qmatch_id SET p.winner = %d, q.state = 'done', q.note = '%s', q.updated = %d WHERE q.id = %d AND q.state IN ('server', 'playing')",
+		win, e, GetTime(), g_QId);
+	Query(sql);
+	if (win) ChatAll("\x04%s\x01 wins \x0B%s\x01! Winners: send your PayPal on the match page at \x04kaytos.xyz\x01 to get your share.", g_QTeamName[win], g_QPrizeText);
+	else ChatAll("The prize match ended in a draw.");
+}
+
+// Solid team colours in prize matches: blue CTs, red Ts.
+public void Event_PlayerSpawn(Event e, const char[] name, bool dontBroadcast) {
+	int client = GetClientOfUserId(e.GetInt("userid"));
+	if (!IsRealPlayer(client)) return;
+	RequestFrame(Frame_PrizeColour, GetClientUserId(client));
+}
+
+public void Frame_PrizeColour(int userid) {
+	int client = GetClientOfUserId(userid);
+	if (!IsRealPlayer(client) || !IsPlayerAlive(client)) return;
+	if (!g_QPrize) {
+		SetEntityRenderColor(client, 255, 255, 255, 255);
+		return;
+	}
+	if (GetClientTeam(client) == CS_TEAM_CT) SetEntityRenderColor(client, 70, 130, 255, 255);
+	else if (GetClientTeam(client) == CS_TEAM_T) SetEntityRenderColor(client, 255, 70, 70, 255);
+}
+
+// ---------------------------------------------------------------------------
+// Long jumps: measured in warm-up and in the prize match LJ round
+// ---------------------------------------------------------------------------
+
+public void OnPlayerRunCmdPost(int client, int buttons, int impulse, const float vel[3], const float angles[3], int weapon, int subtype, int cmdnum, int tickcount, int seed, const int mouse[2]) {
+	if (!IsRealPlayer(client) || !IsPlayerAlive(client)) {
+		g_LJAir[client] = false;
+		return;
+	}
+	float o[3], v[3];
+	GetClientAbsOrigin(client, o);   // the feet in CS:GO
+	GetEntPropVector(client, Prop_Data, "m_vecVelocity", v);
+	bool ground = (GetEntityFlags(client) & FL_ONGROUND) != 0;
+	float t = GetGameTime();
+	bool active = g_LJRound || !MixRunning();
+	MoveType mt = GetEntityMoveType(client);
+	int water = GetEntProp(client, Prop_Data, "m_nWaterLevel");
+
+	if (!active) {
+		g_LJAir[client] = false;
+	} else if (g_LJLastGround[client] && !ground) {
+		// left the ground: a jump if going up, walking, not in water and normal gravity
+		if (v[2] > 0.0 && mt == MOVETYPE_WALK && water == 0 && LJGravity(client) == 1.0) {
+			g_LJAir[client] = true;
+			g_LJOk[client] = (t - g_LJGroundAt[client]) >= 0.08;   // a bunny hop is not a long jump
+			g_LJFrom[client] = g_LJLast[client];
+			g_LJPre[client] = SquareRoot(g_LJLastVel[client][0] * g_LJLastVel[client][0] + g_LJLastVel[client][1] * g_LJLastVel[client][1]);
+			g_LJAirAt[client] = t;
+		}
+	} else if (g_LJAir[client] && !ground) {
+		float bv[3];
+		GetEntPropVector(client, Prop_Data, "m_vecBaseVelocity", bv);
+		if (mt != MOVETYPE_WALK || water > 0 || bv[0] != 0.0 || bv[1] != 0.0 || bv[2] != 0.0 || GetVectorDistance(o, g_LJLast[client]) > 40.0) {
+			g_LJOk[client] = false;
+		}
+		if (t - g_LJAirAt[client] > 1.2) g_LJAir[client] = false;
+	} else if (g_LJAir[client] && ground) {
+		g_LJAir[client] = false;
+		if (g_LJOk[client]) LJLanded(client, o, t);
+	}
+	if (ground && !g_LJLastGround[client]) g_LJGroundAt[client] = t;
+	g_LJLast[client] = o;
+	g_LJLastVel[client] = v;
+	g_LJLastGround[client] = ground;
+}
+
+float LJGravity(int client) {
+	float g = GetEntityGravity(client);
+	return g == 0.0 ? 1.0 : g;
+}
+
+void LJLanded(int client, const float now[3], float t) {
+	float z0 = g_LJFrom[client][2];
+	if (FloatAbs(now[2] - z0) > 1.0) return;   // landed higher or lower: not a long jump
+	float air = t - g_LJAirAt[client];
+	if (air < 0.5 || air > 0.95) return;
+	// where the feet crossed the take-off height, between the last air frame and now
+	float p[3], v[3];
+	p = g_LJLast[client];
+	v = g_LJLastVel[client];
+	float g = FindConVar("sv_gravity").FloatValue * LJGravity(client);
+	float c = p[2] - z0;
+	float disc = v[2] * v[2] + 2.0 * g * (c > 0.0 ? c : 0.0);
+	float dt = (v[2] + SquareRoot(disc)) / g;
+	if (dt < 0.0 || dt > 0.03) dt = 0.0;
+	float dx = p[0] + v[0] * dt - g_LJFrom[client][0];
+	float dy = p[1] + v[1] * dt - g_LJFrom[client][1];
+	float dist = SquareRoot(dx * dx + dy * dy) + 32.0;
+	if (dist < LJ_MIN || dist > LJ_MAX) return;
+	LJCount(client, dist, g_LJPre[client]);
+}
+
+void LJCount(int client, float dist, float pre) {
+	char steam[32];
+	if (!GetSteam(client, steam, sizeof(steam))) return;
+	int prize = 0;
+	float f;
+	if (g_LJRound && QSide(client) != CS_TEAM_NONE) {
+		if (g_LJRoundJumps.GetValue(steam, f)) {
+			Chat(client, "LJ \x04%.2f\x01 - but your round jump is already in.", dist);
+			return;
+		}
+		g_LJRoundJumps.SetValue(steam, dist);
+		prize = g_QPrize;
+		int team;
+		g_QTeam.GetValue(steam, team);
+		ChatAll("\x0B%N\x01 (%s): \x04%.2f\x01 LJ  (pre %.0f)", client, g_QTeamName[team == 2 ? 2 : 1], dist, pre);
+		LJHud();
+	} else {
+		if (g_LJMsg[client]) Chat(client, "LJ \x04%.2f\x01 units (pre %.0f). \x0B/lj\x01 turns these off.", dist, pre);
+		if (dist >= 250.0) ChatAll("\x0B%N\x01 landed a \x04%.2f\x01 long jump!", client, dist);
+	}
+	if (!g_DbReady) return;
+	char name[MAX_NAME_LENGTH], es[70], en[140], sql[700];
+	int t = GetTime();
+	GetClientName(client, name, sizeof(name));
+	Esc(steam, es, sizeof(es));
+	Esc(name, en, sizeof(en));
+	Format(sql, sizeof(sql), "INSERT INTO cg_lj_jumps (steamid, name, dist, pre, prize_id, at) VALUES ('%s', '%s', %.2f, %.1f, %d, %d)", es, en, dist, pre, prize, t);
+	Query(sql);
+	Format(sql, sizeof(sql),
+		"INSERT INTO cg_lj (steamid, name, best, best_pre, best_at, jumps) VALUES ('%s', '%s', %.2f, %.1f, %d, 1) ON DUPLICATE KEY UPDATE best_pre = IF(%.2f > best, %.1f, best_pre), best_at = IF(%.2f > best, %d, best_at), best = GREATEST(best, %.2f), jumps = jumps + 1, name = VALUES(name)",
+		es, en, dist, pre, t, dist, pre, dist, t, dist);
+	Query(sql);
+}
+
+public Action Cmd_LJToggle(int client, int args) {
+	if (!client) return Plugin_Handled;
+	g_LJMsg[client] = !g_LJMsg[client];
+	Chat(client, "Long jump messages are now \x0B%s\x01.", g_LJMsg[client] ? "on" : "off");
+	return Plugin_Handled;
+}
+
+public Action Cmd_LJMine(int client, int args) {
+	if (!client || !g_DbReady || g_Db == null) return Plugin_Handled;
+	char steam[32], e[70], sql[200];
+	if (!GetSteam(client, steam, sizeof(steam))) return Plugin_Handled;
+	Esc(steam, e, sizeof(e));
+	Format(sql, sizeof(sql), "SELECT best, best_pre, jumps FROM cg_lj WHERE steamid = '%s'", e);
+	g_Db.Query(Q_LJMine, sql, GetClientUserId(client));
+	return Plugin_Handled;
+}
+
+public void Q_LJMine(Database db, DBResultSet rs, const char[] error, int userid) {
+	int client = GetClientOfUserId(userid);
+	if (!client || rs == null) return;
+	if (!rs.FetchRow()) {
+		Chat(client, "No long jumps yet - jump over %.0f units in warm-up.", LJ_MIN);
+		return;
+	}
+	Chat(client, "Your best LJ: \x04%.2f\x01 (pre %.0f) - %d long jumps.", rs.FetchFloat(0), rs.FetchFloat(1), rs.FetchInt(2));
+}
+
+public Action Cmd_LJTop(int client, int args) {
+	if (!client || !g_DbReady || g_Db == null) return Plugin_Handled;
+	g_Db.Query(Q_LJTop, "SELECT name, best FROM cg_lj WHERE best > 0 ORDER BY best DESC LIMIT 5", GetClientUserId(client));
+	return Plugin_Handled;
+}
+
+public void Q_LJTop(Database db, DBResultSet rs, const char[] error, int userid) {
+	int client = GetClientOfUserId(userid);
+	if (!client || rs == null) return;
+	char line[256], name[32];
+	int n = 1;
+	strcopy(line, sizeof(line), "Top LJ:");
+	while (rs.FetchRow() && n <= 5) {
+		rs.FetchString(0, name, sizeof(name));
+		Format(line, sizeof(line), "%s \x0B%d.\x01 %s \x04%.1f\x01", line, n++, name, rs.FetchFloat(1));
+	}
+	Chat(client, "%s", n == 1 ? "No long jumps yet." : line);
+}
+
+// ---------------------------------------------------------------------------
+// Live events (the kill feed on the site's Live page)
+// ---------------------------------------------------------------------------
+
+void LiveEvent(const char[] kind, int actor, int target, const char[] detail) {
+	if (!g_DbReady) return;
+	char s[2][32], n[2][MAX_NAME_LENGTH], es[2][70], en[2][140], ed[140], ek[40];
+	int team[2], ids[2], side;
+	ids[0] = actor;
+	ids[1] = target;
+	for (int i = 0; i < 2; i++) {
+		if (IsRealPlayer(ids[i])) {
+			GetSteam(ids[i], s[i], sizeof(s[]));
+			GetClientName(ids[i], n[i], sizeof(n[]));
+			team[i] = LiveTeam(ids[i], side);
+		}
+		Esc(s[i], es[i], sizeof(es[]));
+		Esc(n[i], en[i], sizeof(en[]));
+	}
+	Esc(detail, ed, sizeof(ed));
+	Esc(kind, ek, sizeof(ek));
+	char sql[900];
+	Format(sql, sizeof(sql),
+		"INSERT INTO cg_live_events (at, round_no, elapsed, kind, actor, actor_name, actor_team, target, target_name, target_team, detail) VALUES (%d, %d, %.1f, '%s', '%s', '%s', %d, '%s', '%s', %d, '%s')",
+		GetTime(), g_MixRound > 1 ? g_MixRound : 1, KMix_GetRoundTime(), ek, es[0], en[0], team[0], es[1], en[1], team[1], ed);
+	Query(sql);
+}
+
+// ---------------------------------------------------------------------------
+// Commands from the admin page (kick, slay, ban, unban, map, reload)
+// ---------------------------------------------------------------------------
+
+public Action Timer_Commands(Handle t) {
+	if (!g_DbReady || g_CmdPolling || g_Db == null) return Plugin_Continue;
+	g_CmdPolling = true;
+	g_Db.Query(Q_Commands, "SELECT id, action, steamid, arg, admin, created FROM cg_commands WHERE status = 'pending' ORDER BY id LIMIT 10");
+	return Plugin_Continue;
+}
+
+public void Q_Commands(Database db, DBResultSet rs, const char[] error, any data) {
+	g_CmdPolling = false;
+	if (rs == null) {
+		LogError("[KAYTOS] Could not read the admin page commands: %s", error);
+		return;
+	}
+	char action[20], steam[32], arg[130], admin[70], result[128], status[12], e1[40], e2[300], sql[600];
+	int t = GetTime();
+	bool reload;
+	while (rs.FetchRow()) {
+		int id = rs.FetchInt(0);
+		rs.FetchString(1, action, sizeof(action));
+		rs.FetchString(2, steam, sizeof(steam));
+		rs.FetchString(3, arg, sizeof(arg));
+		rs.FetchString(4, admin, sizeof(admin));
+		int created = rs.FetchInt(5);
+		if (StrEqual(action, "reload") || StrEqual(action, "ban") || StrEqual(action, "unban")) reload = true;
+		if (!StrEqual(action, "reload") && created < t - COMMAND_MAX_AGE) {
+			strcopy(status, sizeof(status), "expired");
+			strcopy(result, sizeof(result), "Too old - the server was not reachable in time");
+		} else {
+			RunCommand(action, steam, arg, admin, status, sizeof(status), result, sizeof(result));
+		}
+		Esc(status, e1, sizeof(e1));
+		Esc(result, e2, sizeof(e2));
+		Format(sql, sizeof(sql), "UPDATE cg_commands SET status = '%s', result = '%s', done_at = %d WHERE id = %d", e1, e2, t, id);
+		Query(sql);
+	}
+	if (reload) RefreshLists();
+}
+
+void RunCommand(const char[] action, const char[] steam, const char[] arg, const char[] admin, char[] status, int slen, char[] result, int rlen) {
+	strcopy(status, slen, "done");
+	int client = FindBySteam(steam);
+	if (StrEqual(action, "kick")) {
+		if (!client) { strcopy(status, slen, "failed"); strcopy(result, rlen, "Player is not on the server"); return; }
+		ChatAll("\x0B%N\x01 was kicked by \x0B%s\x01.", client, admin);
+		KickClient(client, "%s", arg[0] ? arg : "Kicked by an admin");
+		strcopy(result, rlen, "Kicked");
+	} else if (StrEqual(action, "slay")) {
+		if (!client || !IsPlayerAlive(client)) {
+			strcopy(status, slen, "failed");
+			strcopy(result, rlen, client ? "Player is not alive" : "Player is not on the server");
+			return;
+		}
+		ForcePlayerSuicide(client);
+		ChatAll("\x0B%N\x01 was slain by \x0B%s\x01.", client, admin);
+		strcopy(result, rlen, "Slain");
+	} else if (StrEqual(action, "ban")) {
+		if (client) {
+			ChatAll("\x0B%N\x01 was banned by \x0B%s\x01.", client, admin);
+			KickClient(client, "You are banned from this server%s%s", arg[0] ? ": " : "", arg);
+			strcopy(result, rlen, "Banned and kicked");
+		} else {
+			strcopy(result, rlen, "Banned (player was not on the server)");
+		}
+		g_BanExp.SetValue(steam, 0);   // the ban list reloads right after this
+	} else if (StrEqual(action, "unban")) {
+		g_BanExp.Remove(steam);
+		strcopy(result, rlen, "Unbanned");
+	} else if (StrEqual(action, "map")) {
+		if (!IsMapValid(arg)) { strcopy(status, slen, "failed"); strcopy(result, rlen, "Map file not found on the server"); return; }
+		strcopy(g_NextMap, sizeof(g_NextMap), arg);
+		ChatAll("Changing map to \x0B%s\x01 in 3 seconds (\x0B%s\x01).", arg, admin);
+		delete g_hMapChange;
+		g_hMapChange = CreateTimer(3.0, Timer_ChangeMap, _, TIMER_FLAG_NO_MAPCHANGE);
+		strcopy(result, rlen, "Changing map");
+	} else if (StrEqual(action, "reload")) {
+		strcopy(result, rlen, "Lists reloaded");
+	} else {
+		strcopy(status, slen, "failed");
+		strcopy(result, rlen, "Unknown action");
+	}
+}
+
+// In-game admin commands -> the site's history; in-game bans also go into the ban list.
+public Action Cmd_AdminHook(int client, const char[] command, int argc) {
+	if (!g_DbReady || argc < 1) return Plugin_Continue;
+	if (client && !CheckCommandAccess(client, command, ADMFLAG_GENERIC)) return Plugin_Continue;
+	char target[64], arg2[64], admin[MAX_NAME_LENGTH], details[200];
+	GetCmdArg(1, target, sizeof(target));
+	GetCmdArg(2, arg2, sizeof(arg2));
+	if (client) GetClientName(client, admin, sizeof(admin));
+	else strcopy(admin, sizeof(admin), "Server console");
+	if (StrEqual(command, "sm_map")) {
+		LogAction2(admin, "map", "", "", target);
+		return Plugin_Continue;
+	}
+	int t = FindTarget(client, target, true, false);
+	if (t <= 0) return Plugin_Continue;
+	char tsteam[32], tname[MAX_NAME_LENGTH];
+	GetSteam(t, tsteam, sizeof(tsteam));
+	GetClientName(t, tname, sizeof(tname));
+	if (StrEqual(command, "sm_kick")) {
+		ArgsFrom(2, details, sizeof(details));
+		LogAction2(admin, "kick", tsteam, tname, details);
+	} else if (StrEqual(command, "sm_ban")) {
+		int minutes = StringToInt(arg2);
+		char reason[128];
+		ArgsFrom(3, reason, sizeof(reason));
+		if (minutes) Format(details, sizeof(details), "%d min: %s", minutes, reason[0] ? reason : "No reason");
+		else Format(details, sizeof(details), "Permanent: %s", reason[0] ? reason : "No reason");
+		MirrorBan(tsteam, tname, reason, admin, minutes);
+		LogAction2(admin, "ban", tsteam, tname, details);
+	} else if (StrEqual(command, "sm_slay")) {
+		LogAction2(admin, "slay", tsteam, tname, "");
+	} else if (StrEqual(command, "sm_slap")) {
+		if (arg2[0]) Format(details, sizeof(details), "%s damage", arg2);
+		LogAction2(admin, "slap", tsteam, tname, details);
+	}
+	return Plugin_Continue;
+}
+
+void ArgsFrom(int first, char[] out, int len) {
+	out[0] = '\0';
+	char a[128];
+	for (int i = first; i <= GetCmdArgs(); i++) {
+		GetCmdArg(i, a, sizeof(a));
+		if (out[0]) StrCat(out, len, " ");
+		StrCat(out, len, a);
+	}
+}
+
+void MirrorBan(const char[] steam, const char[] name, const char[] reason, const char[] admin, int minutes) {
+	char e[4][160], sql[800];
+	Esc(steam, e[0], sizeof(e[]));
+	Esc(name, e[1], sizeof(e[]));
+	Esc(reason, e[2], sizeof(e[]));
+	Esc(admin, e[3], sizeof(e[]));
+	int t = GetTime();
+	Format(sql, sizeof(sql), "INSERT INTO cg_bans (steamid, name, reason, admin, created, expires, active) VALUES ('%s', '%s', '%s', '%s', %d, %d, 1)",
+		e[0], e[1], e[2], e[3], t, minutes > 0 ? t + minutes * 60 : 0);
+	Query(sql);
+	CreateTimer(2.0, Timer_Lists);
+}
+
+// History is shared by both servers (kt_actions); CS:GO actions say so in the details.
+void LogAction2(const char[] admin, const char[] action, const char[] tid, const char[] tname, const char[] details) {
+	char e[5][420], d[220], sql[2400];
+	Format(d, sizeof(d), "CS:GO%s%s", details[0] ? ": " : "", details);
+	Esc(admin, e[0], 140);
+	Esc(action, e[1], 60);
+	Esc(tid, e[2], 80);
+	Esc(tname, e[3], 140);
+	Esc(d, e[4], sizeof(e[]));
+	Format(sql, sizeof(sql), "INSERT INTO kt_actions (at, source, admin, action, target_id, target_name, details) VALUES (%d, 'game', '%s', '%s', '%s', '%s', '%s')",
+		GetTime(), e[0], e[1], e[2], e[3], e[4]);
+	Query(sql);
 }
