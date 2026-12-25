@@ -407,7 +407,7 @@ async function tabCsgo(body) {
       <label class="field"><span class="overline">Server address</span>
         <input class="input" id="cg-addr" placeholder="123.45.67.89:27015" value="${esc(d.serverAddress)}"${canEdit ? '' : ' disabled'}></label>
       <label class="field"><span class="overline">Queue maps (empty = the maps the server reports)</span>
-        <input class="input" id="cg-maps" placeholder="hns_tyo, hns_flowtown, hns_bbcity" value="${esc((d.queueMaps || '').split(',').join(', '))}"${canEdit ? '' : ' disabled'}></label>
+        <input class="input" id="cg-maps" placeholder="hns_brickworld_def, hns_rayish_hell, hns_tyo" value="${esc((d.queueMaps || '').split(',').join(', '))}"${canEdit ? '' : ' disabled'}></label>
       ${canEdit ? '<div class="actions"><button class="btn primary" type="button" id="cg-save">Save</button></div>' : ''}
     </section>
     <section class="card" style="padding:18px;display:flex;flex-direction:column;gap:10px">
