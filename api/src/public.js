@@ -1,3 +1,4 @@
+import { CSGO_SERVER } from './queue.js';
 // Public data: what every KAYTOS user sees (no login needed).
 // Shapes match the client's sample data exactly, so the screens work unchanged.
 import { HttpError, now, getSetting } from './db.js';
@@ -179,7 +180,7 @@ export async function home(db, env) {
   const topPics = await avatarsFor(db, top.map((r) => r.steamid), 5);
   return {
     sample: false,
-    serverAddress: env.SERVER_ADDRESS || (await getSetting(db, 'server_address')) || '',
+    serverAddress: env.SERVER_ADDRESS || (await getSetting(db, 'server_address')) || (env.GAME === 'csgo' ? CSGO_SERVER : ''),
     live,
     recent: recent.map(summary),
     top: top.map((r) => shapePlayer(r, topPics)).map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, winRate: p.winRate, avgSurv: p.avgSurv }))

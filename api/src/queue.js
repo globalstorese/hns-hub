@@ -260,6 +260,7 @@ async function tick(db, env) {
 // ---------------------------------------------------------------------------
 
 export const MIX_SERVER = '134.255.252.60:27017';
+export const CSGO_SERVER = '134.255.233.232:27024';   // Aphelium [Mix]
 
 async function matchView(db, m, me) {
   const players = await roster(db, m.id);
@@ -300,7 +301,7 @@ async function matchView(db, m, me) {
     ready: { 1: Boolean(m.ready_a), 2: Boolean(m.ready_b) },
     note: m.note,
     // The mix server (ZAP #4284) unless an admin set another address in Settings.
-    server: (server && server.value) || (db.game === 'csgo' ? '' : MIX_SERVER),
+    server: (server && server.value) || (db.game === 'csgo' ? CSGO_SERVER : MIX_SERVER),
     players: players.map((p) => {
       const acc = accBy.get(p.steamid);
       const r = rateBy.get(p.steamid);
@@ -496,7 +497,7 @@ export async function spectate(db, env, me, id) {
         [m.id, me.steamid, String(me.name || '').slice(0, 64), now()]);
     }
     const [[server]] = await db.query("SELECT value FROM kt_settings WHERE name = 'server_address'");
-    return { ok: true, server: (server && server.value) || (db.game === 'csgo' ? '' : MIX_SERVER) };
+    return { ok: true, server: (server && server.value) || (db.game === 'csgo' ? CSGO_SERVER : MIX_SERVER) };
   });
 }
 
