@@ -40,7 +40,7 @@ Handle g_hArenaDraw;
 
 void ArenaInit() {
 	g_ArenaCrowd = new ArrayList();
-	g_cvCrowd = CreateConVar("kt_arena_crowd", "1", "Audience in the stands around the sky arena (0 = stands only)", _, true, 0.0, true, 1.0);
+	g_cvCrowd = CreateConVar("kt_arena_crowd", "0", "Audience in the stands around the sky arena (0 = stands only)", _, true, 0.0, true, 1.0);
 	g_cvCrowdAnim = CreateConVar("kt_arena_crowd_anim", FAN_ANIM, "Animation the audience plays");
 }
 
