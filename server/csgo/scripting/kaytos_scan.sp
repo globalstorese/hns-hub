@@ -12,6 +12,8 @@ int g_Count;
 
 public void OnPluginStart() {
 	RegServerCmd("kt_scan", Cmd_Scan);
+	RegServerCmd("kt_box", Cmd_Box);
+	RegServerCmd("kt_seq", Cmd_Seq);
 }
 
 public Action Cmd_Scan(int args) {
@@ -70,4 +72,55 @@ void Measure(const char[] path) {
 	if (vmax[0] - vmin[0] < 0.1) { vmin = hmin; vmax = hmax; }
 	g_Out.WriteLine("%s|%.0f %.0f %.0f|%.0f %.0f %.0f|%d", path, vmin[0], vmin[1], vmin[2], vmax[0], vmax[1], vmax[2], solid ? 1 : 0);
 	g_Count++;
+}
+
+// kt_box <model>: exact view box (mins and maxs), to line pieces up.
+public Action Cmd_Box(int args) {
+	char path[PLATFORM_MAX_PATH];
+	GetCmdArg(1, path, sizeof(path));
+	File f = OpenFile(path, "rb", true, NULL_STRING);
+	if (f == null) { PrintToServer("[kt_box] %s: not found", path); return Plugin_Handled; }
+	int v;
+	float b[12];
+	f.Seek(104, SEEK_SET);
+	for (int i = 0; i < 12; i++) { f.ReadInt32(v); b[i] = view_as<float>(v); }
+	delete f;
+	PrintToServer("[kt_box] %s hull %.1f %.1f %.1f / %.1f %.1f %.1f view %.1f %.1f %.1f / %.1f %.1f %.1f", path, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11]);
+	return Plugin_Handled;
+}
+
+int ReadStr(File f, int at, char[] out, int len) {
+	f.Seek(at, SEEK_SET);
+	int i, c;
+	while (i < len - 1 && f.ReadInt8(c) && c) out[i++] = c;
+	out[i] = 0;
+	return i;
+}
+
+// kt_seq <model>: its sequence names and the animation models it includes.
+public Action Cmd_Seq(int args) {
+	char path[PLATFORM_MAX_PATH], name[128], line[1024];
+	GetCmdArg(1, path, sizeof(path));
+	File f = OpenFile(path, "rb", true, NULL_STRING);
+	if (f == null) { PrintToServer("[kt_seq] %s: not found", path); return Plugin_Handled; }
+	int nseq, seqidx, ninc, incidx, lab;
+	f.Seek(188, SEEK_SET); f.ReadInt32(nseq); f.ReadInt32(seqidx);
+	f.Seek(336, SEEK_SET); f.ReadInt32(ninc); f.ReadInt32(incidx);
+	Format(line, sizeof(line), "[kt_seq] %s: %d sequences:", path, nseq);
+	for (int i = 0; i < nseq && i < 80; i++) {
+		int base = seqidx + i * 212;
+		f.Seek(base + 4, SEEK_SET); f.ReadInt32(lab);
+		ReadStr(f, base + lab, name, sizeof(name));
+		if (strlen(line) + strlen(name) > 1000) { PrintToServer("%s", line); line[0] = 0; }
+		Format(line, sizeof(line), "%s %s", line, name);
+	}
+	PrintToServer("%s", line);
+	for (int i = 0; i < ninc; i++) {
+		int base = incidx + i * 8, nidx;
+		f.Seek(base + 4, SEEK_SET); f.ReadInt32(nidx);
+		ReadStr(f, base + nidx, name, sizeof(name));
+		PrintToServer("[kt_seq] includes %s", name);
+	}
+	delete f;
+	return Plugin_Handled;
 }
