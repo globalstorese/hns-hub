@@ -43,6 +43,7 @@ public void OnPluginStart()
 	HookEvent("round_start", Ev_RoundStart, EventHookMode_PostNoCopy);
 	HookEvent("player_disconnect", Ev_Disconnect);
 	RegConsoleCmd("sm_screen", Cmd_Screen, "Pick the player shown on the stadium screen");
+	RegServerCmd("kt_screeninfo", Cmd_Info, "Show the stadium screens the plugin found");
 }
 
 public void OnMapStart()
@@ -205,6 +206,15 @@ bool AimingAtScreen(int client)
 		if (hit) return true;
 	}
 	return false;
+}
+
+public Action Cmd_Info(int args)
+{
+	if (g_ScreenCount == 0) FindScreens();
+	PrintToServer("[kt_screen] screens %d, overview camera %s", g_ScreenCount, EntRefToEntIndex(g_IdleCam) != INVALID_ENT_REFERENCE ? "found" : "missing");
+	for (int s = 0; s < g_ScreenCount; s++)
+		PrintToServer("[kt_screen] screen %d box %.0f %.0f %.0f .. %.0f %.0f %.0f", s, g_ScrMin[s][0], g_ScrMin[s][1], g_ScrMin[s][2], g_ScrMax[s][0], g_ScrMax[s][1], g_ScrMax[s][2]);
+	return Plugin_Handled;
 }
 
 public Action Cmd_Screen(int client, int args)
