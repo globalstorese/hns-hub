@@ -27,6 +27,7 @@ public void OnPluginStart() {
 	RegServerCmd("kt_seq", Cmd_Seq);
 	RegServerCmd("kt_dump", Cmd_Dump);
 	RegServerCmd("kt_animtest", Cmd_AnimTest);
+	RegServerCmd("kt_ls", Cmd_Ls);
 }
 
 public Action Cmd_Scan(int args) {
@@ -211,4 +212,33 @@ public Action Cmd_AnimTest(int args) {
 	}
 	Out("%s", line);
 	return Plugin_Handled;
+}
+
+// kt_ls <dir> <ext> : every file with that extension under a folder (VPKs included) into data/kt_ls.txt
+File g_Ls;
+int g_LsN;
+public Action Cmd_Ls(int args) {
+	char dir[PLATFORM_MAX_PATH], ext[16], path[PLATFORM_MAX_PATH];
+	GetCmdArg(1, dir, sizeof(dir)); GetCmdArg(2, ext, sizeof(ext));
+	BuildPath(Path_SM, path, sizeof(path), "data/kt_ls.txt");
+	g_Ls = OpenFile(path, "a");
+	g_LsN = 0;
+	Ls(dir, ext, 0);
+	delete g_Ls;
+	Out("[kt_ls] %s *%s: %d", dir, ext, g_LsN);
+	return Plugin_Handled;
+}
+void Ls(const char[] dir, const char[] ext, int depth) {
+	if (depth > 6 || g_LsN > 20000) return;
+	DirectoryListing d = OpenDirectory(dir, true, NULL_STRING);
+	if (d == null) return;
+	char name[PLATFORM_MAX_PATH], full[PLATFORM_MAX_PATH];
+	FileType type;
+	while (d.GetNext(name, sizeof(name), type)) {
+		if (name[0] == '.') continue;
+		Format(full, sizeof(full), "%s/%s", dir, name);
+		if (type == FileType_Directory) Ls(full, ext, depth + 1);
+		else if (StrEndsWith(name, ext)) { g_Ls.WriteLine("%s", full); g_LsN++; }
+	}
+	delete d;
 }
