@@ -2,6 +2,7 @@
 // with their size, and whether they have collision, into addons/sourcemod/data/kt_models.txt.
 // Used to pick building pieces for the sky arena. Server console: kt_scan models/props/de_nuke
 #include <sourcemod>
+#include <sdktools>
 #pragma semicolon 1
 #pragma newdecls required
 
