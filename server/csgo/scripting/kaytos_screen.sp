@@ -1,0 +1,272 @@
+// KAYTOS Screen (CS:GO) - the big stadium screens on the arena editions show a player's POV.
+//
+// The map has func_monitor brushes named "kaytos_screen" and an overview point_camera named
+// "kaytos_cam_idle". Dead players and spectators aim at a screen and press E to pick a team and a
+// player; the screen then shows that player's view, for them alone. Players alive in the round
+// are never sent the screens, so they cannot see them.
+//
+// How it is per viewer: every viewer who picked a player gets a point_camera of their own that the
+// plugin moves to that player's eyes every tick, and the server only sends each client their own
+// camera (or the overview camera), so their client renders that one onto the screen.
+
+#include <sourcemod>
+#include <sdktools>
+#include <sdkhooks>
+#include <cstrike>
+
+#pragma semicolon 1
+#pragma newdecls required
+
+public Plugin myinfo = {
+	name = "KAYTOS Screen (CS:GO)",
+	author = "KAYTOS",
+	description = "Stadium screens that show a chosen player's POV to spectators",
+	version = "1.0.0",
+	url = "https://kaytos.xyz"
+};
+
+#define MAX_SCREENS 4
+#define FL_EDICT_ALWAYS (1<<3)
+
+int g_Screens[MAX_SCREENS];
+float g_ScrMin[MAX_SCREENS][3];
+float g_ScrMax[MAX_SCREENS][3];
+int g_ScreenCount;
+int g_IdleCam = INVALID_ENT_REFERENCE;
+int g_Cam[MAXPLAYERS + 1] = {INVALID_ENT_REFERENCE, ...};   // this viewer's own camera
+int g_Watch[MAXPLAYERS + 1];                                  // userid being watched, 0 = overview
+int g_LastButtons[MAXPLAYERS + 1];
+int g_CamOwner[2049];                                         // camera entity -> viewer client
+
+public void OnPluginStart()
+{
+	HookEvent("round_start", Ev_RoundStart, EventHookMode_PostNoCopy);
+	HookEvent("player_disconnect", Ev_Disconnect);
+	RegConsoleCmd("sm_screen", Cmd_Screen, "Pick the player shown on the stadium screen");
+}
+
+public void OnMapStart()
+{
+	g_ScreenCount = 0;
+	g_IdleCam = INVALID_ENT_REFERENCE;
+	for (int i = 1; i <= MaxClients; i++) { g_Cam[i] = INVALID_ENT_REFERENCE; g_Watch[i] = 0; }
+	CreateTimer(1.0, T_Find, _, TIMER_FLAG_NO_MAPCHANGE);
+}
+
+public void Ev_RoundStart(Event e, const char[] n, bool b)
+{
+	CreateTimer(0.5, T_Find, _, TIMER_FLAG_NO_MAPCHANGE);
+}
+
+public Action T_Find(Handle t)
+{
+	FindScreens();
+	return Plugin_Stop;
+}
+
+void FindScreens()
+{
+	g_ScreenCount = 0;
+	char tn[64];
+	int ent = -1;
+	while ((ent = FindEntityByClassname(ent, "func_monitor")) != -1 && g_ScreenCount < MAX_SCREENS) {
+		GetEntPropString(ent, Prop_Data, "m_iName", tn, sizeof(tn));
+		if (StrContains(tn, "kaytos_screen") != 0) continue;
+		float o[3], mn[3], mx[3];
+		GetEntPropVector(ent, Prop_Send, "m_vecOrigin", o);
+		GetEntPropVector(ent, Prop_Send, "m_vecMins", mn);
+		GetEntPropVector(ent, Prop_Send, "m_vecMaxs", mx);
+		for (int k = 0; k < 3; k++) {
+			g_ScrMin[g_ScreenCount][k] = o[k] + mn[k] - 8.0;
+			g_ScrMax[g_ScreenCount][k] = o[k] + mx[k] + 8.0;
+		}
+		g_Screens[g_ScreenCount++] = EntIndexToEntRef(ent);
+		SDKHook(ent, SDKHook_SetTransmit, Hook_ScreenTransmit);
+	}
+	ent = -1;
+	while ((ent = FindEntityByClassname(ent, "point_camera")) != -1) {
+		GetEntPropString(ent, Prop_Data, "m_iName", tn, sizeof(tn));
+		if (!StrEqual(tn, "kaytos_cam_idle")) continue;
+		g_IdleCam = EntIndexToEntRef(ent);
+		g_CamOwner[ent] = 0;
+		SDKHook(ent, SDKHook_SetTransmit, Hook_CamTransmit);
+	}
+}
+
+bool IsViewer(int client)
+{
+	return IsClientInGame(client) && (!IsPlayerAlive(client) || GetClientTeam(client) <= CS_TEAM_SPECTATOR);
+}
+
+// screens: only for the dead and spectators
+public Action Hook_ScreenTransmit(int ent, int client)
+{
+	SetEdictFlags(ent, GetEdictFlags(ent) & ~FL_EDICT_ALWAYS);
+	return IsViewer(client) ? Plugin_Continue : Plugin_Handled;
+}
+
+// cameras: each client gets only their own camera, or the overview one if they picked nobody
+public Action Hook_CamTransmit(int ent, int client)
+{
+	SetEdictFlags(ent, GetEdictFlags(ent) & ~FL_EDICT_ALWAYS);
+	if (!IsViewer(client)) return Plugin_Handled;
+	int owner = g_CamOwner[ent];
+	if (owner == 0) return (g_Watch[client] == 0 || EntRefToEntIndex(g_Cam[client]) == INVALID_ENT_REFERENCE) ? Plugin_Continue : Plugin_Handled;
+	return owner == client ? Plugin_Continue : Plugin_Handled;
+}
+
+int EnsureCam(int client)
+{
+	int cam = EntRefToEntIndex(g_Cam[client]);
+	if (cam != INVALID_ENT_REFERENCE) return cam;
+	cam = CreateEntityByName("point_camera");
+	if (cam == -1) return -1;
+	char tn[32];
+	Format(tn, sizeof(tn), "kaytos_cam_%d", client);
+	DispatchKeyValue(cam, "targetname", tn);
+	DispatchKeyValue(cam, "FOV", "90");
+	DispatchKeyValue(cam, "UseScreenAspectRatio", "0");
+	DispatchKeyValue(cam, "spawnflags", "0");
+	DispatchSpawn(cam);
+	AcceptEntityInput(cam, "SetOn");
+	g_CamOwner[cam] = client;
+	SDKHook(cam, SDKHook_SetTransmit, Hook_CamTransmit);
+	g_Cam[client] = EntIndexToEntRef(cam);
+	return cam;
+}
+
+void DropCam(int client)
+{
+	int cam = EntRefToEntIndex(g_Cam[client]);
+	if (cam != INVALID_ENT_REFERENCE) { g_CamOwner[cam] = 0; AcceptEntityInput(cam, "Kill"); }
+	g_Cam[client] = INVALID_ENT_REFERENCE;
+	g_Watch[client] = 0;
+}
+
+public void Ev_Disconnect(Event e, const char[] n, bool b)
+{
+	int client = GetClientOfUserId(e.GetInt("userid"));
+	if (client > 0) DropCam(client);
+	int uid = e.GetInt("userid");
+	for (int i = 1; i <= MaxClients; i++) if (g_Watch[i] == uid) DropCam(i);
+}
+
+public void OnClientDisconnect(int client) { DropCam(client); }
+
+// move every viewer's camera to the eyes of the player they watch
+public void OnGameFrame()
+{
+	for (int i = 1; i <= MaxClients; i++) {
+		if (g_Watch[i] == 0) continue;
+		int cam = EntRefToEntIndex(g_Cam[i]);
+		if (cam == INVALID_ENT_REFERENCE) continue;
+		int t = GetClientOfUserId(g_Watch[i]);
+		if (t <= 0 || !IsClientInGame(t) || !IsPlayerAlive(t)) continue;   // keeps the last view
+		float eye[3], ang[3], fwd[3];
+		GetClientEyePosition(t, eye);
+		GetClientEyeAngles(t, ang);
+		GetAngleVectors(ang, fwd, NULL_VECTOR, NULL_VECTOR);
+		for (int k = 0; k < 3; k++) eye[k] += fwd[k] * 10.0;   // just in front of their face
+		TeleportEntity(cam, eye, ang, NULL_VECTOR);
+	}
+}
+
+// aim at a screen and press E
+public Action OnPlayerRunCmd(int client, int &buttons)
+{
+	int pressed = buttons & ~g_LastButtons[client];
+	g_LastButtons[client] = buttons;
+	if (!(pressed & IN_USE) || g_ScreenCount == 0 || !IsViewer(client)) return Plugin_Continue;
+	if (AimingAtScreen(client)) TeamMenu(client);
+	return Plugin_Continue;
+}
+
+bool AimingAtScreen(int client)
+{
+	float o[3], ang[3], d[3];
+	GetClientEyePosition(client, o);
+	GetClientEyeAngles(client, ang);
+	GetAngleVectors(ang, d, NULL_VECTOR, NULL_VECTOR);
+	for (int s = 0; s < g_ScreenCount; s++) {
+		if (EntRefToEntIndex(g_Screens[s]) == INVALID_ENT_REFERENCE) continue;
+		float tmin = 0.0, tmax = 6000.0;           // slab test: ray against the screen's box
+		bool hit = true;
+		for (int k = 0; k < 3 && hit; k++) {
+			if (FloatAbs(d[k]) < 0.0001) {
+				if (o[k] < g_ScrMin[s][k] || o[k] > g_ScrMax[s][k]) hit = false;
+				continue;
+			}
+			float t1 = (g_ScrMin[s][k] - o[k]) / d[k], t2 = (g_ScrMax[s][k] - o[k]) / d[k];
+			if (t1 > t2) { float x = t1; t1 = t2; t2 = x; }
+			if (t1 > tmin) tmin = t1;
+			if (t2 < tmax) tmax = t2;
+			if (tmin > tmax) hit = false;
+		}
+		if (hit) return true;
+	}
+	return false;
+}
+
+public Action Cmd_Screen(int client, int args)
+{
+	if (client > 0 && IsViewer(client)) TeamMenu(client);
+	else if (client > 0) PrintToChat(client, " \x04[KAYTOS]\x01 The screen is for spectators and dead players.");
+	return Plugin_Handled;
+}
+
+void TeamMenu(int client)
+{
+	Menu m = new Menu(H_Team);
+	m.SetTitle("Stadium screen - pick a team");
+	m.AddItem("2", "Terrorists");
+	m.AddItem("3", "Counter-Terrorists");
+	m.AddItem("0", "Overview (whole map)");
+	m.Display(client, 20);
+}
+
+public int H_Team(Menu m, MenuAction a, int client, int item)
+{
+	if (a == MenuAction_End) delete m;
+	else if (a == MenuAction_Select) {
+		char info[4];
+		m.GetItem(item, info, sizeof(info));
+		int team = StringToInt(info);
+		if (team == 0) { DropCam(client); PrintToChat(client, " \x04[KAYTOS]\x01 Screen: overview."); }
+		else PlayerMenu(client, team);
+	}
+	return 0;
+}
+
+void PlayerMenu(int client, int team)
+{
+	Menu m = new Menu(H_Player);
+	m.SetTitle(team == CS_TEAM_T ? "Stadium screen - Terrorists" : "Stadium screen - Counter-Terrorists");
+	char uid[12], name[MAX_NAME_LENGTH];
+	int n = 0;
+	for (int i = 1; i <= MaxClients; i++) {
+		if (!IsClientInGame(i) || GetClientTeam(i) != team) continue;
+		IntToString(GetClientUserId(i), uid, sizeof(uid));
+		GetClientName(i, name, sizeof(name));
+		m.AddItem(uid, name, IsPlayerAlive(i) ? ITEMDRAW_DEFAULT : ITEMDRAW_DISABLED);
+		n++;
+	}
+	if (n == 0) m.AddItem("", "(nobody on this team)", ITEMDRAW_DISABLED);
+	m.ExitBackButton = true;
+	m.Display(client, 20);
+}
+
+public int H_Player(Menu m, MenuAction a, int client, int item)
+{
+	if (a == MenuAction_End) delete m;
+	else if (a == MenuAction_Cancel && item == MenuCancel_ExitBack) TeamMenu(client);
+	else if (a == MenuAction_Select) {
+		char info[12];
+		m.GetItem(item, info, sizeof(info));
+		int t = GetClientOfUserId(StringToInt(info));
+		if (t <= 0) return 0;
+		if (EnsureCam(client) == -1) return 0;
+		g_Watch[client] = StringToInt(info);
+		PrintToChat(client, " \x04[KAYTOS]\x01 Screen now shows \x03%N\x01.", t);
+	}
+	return 0;
+}
