@@ -25,6 +25,7 @@ public void OnPluginStart() {
 	RegServerCmd("kt_box", Cmd_Box);
 	RegServerCmd("kt_seq", Cmd_Seq);
 	RegServerCmd("kt_dump", Cmd_Dump);
+	RegServerCmd("kt_animtest", Cmd_AnimTest);
 }
 
 public Action Cmd_Scan(int args) {
@@ -184,5 +185,29 @@ public Action Cmd_Dump(int args) {
 	if (o != null) delete o;
 	delete f;
 	Out("[kt_dump] %s %d bytes %d parts", path, total, part + 1);
+	return Plugin_Handled;
+}
+
+// kt_animtest <model> <seq> [seq...] : does a prop_dynamic of this model find these sequences
+// (include models resolved by the engine)? Writes the sequence numbers it got.
+public Action Cmd_AnimTest(int args) {
+	char mdl[PLATFORM_MAX_PATH], seq[64], line[1024];
+	GetCmdArg(1, mdl, sizeof(mdl));
+	if (!FileExists(mdl, true)) { Out("[kt_animtest] %s: not found", mdl); return Plugin_Handled; }
+	PrecacheModel(mdl);
+	Format(line, sizeof(line), "[kt_animtest] %s:", mdl);
+	for (int a = 2; a <= args; a++) {
+		GetCmdArg(a, seq, sizeof(seq));
+		int ent = CreateEntityByName("prop_dynamic_override");
+		DispatchKeyValue(ent, "model", mdl);
+		DispatchKeyValue(ent, "solid", "0");
+		DispatchKeyValue(ent, "DefaultAnim", seq);
+		DispatchSpawn(ent);
+		SetVariantString(seq);
+		AcceptEntityInput(ent, "SetAnimation");
+		Format(line, sizeof(line), "%s %s=%d", line, seq, GetEntProp(ent, Prop_Send, "m_nSequence"));
+		AcceptEntityInput(ent, "Kill");
+	}
+	Out("%s", line);
 	return Plugin_Handled;
 }
