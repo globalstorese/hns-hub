@@ -34,68 +34,58 @@ public bool Arena_TraceWorld(int entity, int mask) {
 	return entity == 0 || entity > MaxClients;
 }
 
-// Look for the place with the most room under the sky: start at every spawn point and at a
-// grid over the map, go straight up to the ceiling, and check a 640 x 640 x 200 box fits there.
+// Look for the highest open air with the deepest drop under it: for a grid over the map, come
+// down from the top of the world until the point is inside the map (just under the sky), then
+// measure down to the ground. The arena floats ARENA_HEADROOM under the sky there.
 public Action Timer_ArenaFind(Handle t) {
-	float wmin[3], wmax[3];
+	float wmin[3], wmax[3], p[3], down[3];
 	GetEntPropVector(0, Prop_Data, "m_WorldMins", wmin);
 	GetEntPropVector(0, Prop_Data, "m_WorldMaxs", wmax);
-	ArrayList starts = new ArrayList(3);
-	float avgZ, p[3];
-	int spawns;
-	char cls[2][32] = { "info_player_terrorist", "info_player_counterterrorist" };
-	for (int c = 0; c < 2; c++) {
-		int ent = -1;
-		while ((ent = FindEntityByClassname(ent, cls[c])) != -1) {
-			GetEntPropVector(ent, Prop_Data, "m_vecOrigin", p);
-			p[2] += 40.0;
-			starts.PushArray(p);
-			avgZ += p[2];
-			spawns++;
-		}
-	}
-	if (spawns) avgZ /= float(spawns);
-	else avgZ = (wmin[2] + wmax[2]) * 0.5;
-	for (int gx = 1; gx < 8; gx++) {
-		for (int gy = 1; gy < 8; gy++) {
-			p[0] = wmin[0] + (wmax[0] - wmin[0]) * float(gx) / 8.0;
-			p[1] = wmin[1] + (wmax[1] - wmin[1]) * float(gy) / 8.0;
-			p[2] = avgZ;
-			if (!TR_PointOutsideWorld(p)) starts.PushArray(p);
-		}
-	}
 	float best = 0.0, bestPos[3], bestHalf;
 	float halves[3] = { ARENA_HALF, 256.0, 200.0 };
-	for (int i = 0; i < starts.Length; i++) {
-		starts.GetArray(i, p);
-		float up[3];
-		up = p;
-		up[2] = wmax[2];
-		TR_TraceRayFilter(p, up, MASK_PLAYERSOLID, RayType_EndPoint, Arena_TraceWorld);
-		if (TR_StartSolid()) continue;
-		float ceil[3];
-		TR_GetEndPosition(ceil);
-		float floorZ = ceil[2] - ARENA_HEADROOM;
-		if (floorZ < p[2] + 160.0) continue;          // not enough room above the ground
-		for (int h = 0; h < sizeof(halves); h++) {
-			if (ArenaFits(p[0], p[1], floorZ, halves[h])) {
-				// more room and a bigger floor are better; ties go to the middle of the map
-				float score = (ceil[2] - p[2]) + halves[h] * 2.0;
-				if (score > best) {
-					best = score;
-					bestPos[0] = p[0]; bestPos[1] = p[1]; bestPos[2] = floorZ;
-					bestHalf = halves[h];
-				}
+	for (int gx = 1; gx < 12; gx++) {
+		for (int gy = 1; gy < 12; gy++) {
+			p[0] = wmin[0] + (wmax[0] - wmin[0]) * float(gx) / 12.0;
+			p[1] = wmin[1] + (wmax[1] - wmin[1]) * float(gy) / 12.0;
+			// highest point inside the map at this x/y
+			bool inside = false;
+			for (p[2] = wmax[2] - 8.0; p[2] > wmin[2]; p[2] -= 32.0) {
+				if (TR_PointOutsideWorld(p)) continue;
+				TR_TraceRayFilter(p, p, MASK_PLAYERSOLID, RayType_EndPoint, Arena_TraceWorld);
+				if (TR_StartSolid()) continue;
+				inside = true;
 				break;
+			}
+			if (!inside) continue;
+			// the real ceiling right above (sky brush) and the ground below
+			float up[3], ceil[3], ground[3];
+			up = p; up[2] = wmax[2];
+			TR_TraceRayFilter(p, up, MASK_PLAYERSOLID, RayType_EndPoint, Arena_TraceWorld);
+			TR_GetEndPosition(ceil);
+			down = p; down[2] = wmin[2];
+			TR_TraceRayFilter(p, down, MASK_PLAYERSOLID, RayType_EndPoint, Arena_TraceWorld);
+			TR_GetEndPosition(ground);
+			float floorZ = ceil[2] - ARENA_HEADROOM;
+			float drop = floorZ - ground[2];
+			if (drop < 192.0) continue;                   // has to float well above the ground
+			for (int h = 0; h < sizeof(halves); h++) {
+				if (ArenaFits(p[0], p[1], floorZ, halves[h])) {
+					float score = drop + halves[h] * 2.0;
+					if (score > best) {
+						best = score;
+						bestPos[0] = p[0]; bestPos[1] = p[1]; bestPos[2] = floorZ;
+						bestHalf = halves[h];
+					}
+					break;
+				}
 			}
 		}
 	}
-	delete starts;
 	if (best > 0.0) {
 		g_ArenaFound = true;
 		g_ArenaPos = bestPos;
 		g_ArenaHalf = bestHalf;
-		LogMessage("[KAYTOS] Sky arena: %.0f x %.0f at %.0f %.0f %.0f.", bestHalf * 2.0, bestHalf * 2.0, bestPos[0], bestPos[1], bestPos[2]);
+		LogMessage("[KAYTOS] Sky arena: %.0f x %.0f at %.0f %.0f %.0f (%.0f above the ground).", bestHalf * 2.0, bestHalf * 2.0, bestPos[0], bestPos[1], bestPos[2], best - bestHalf * 2.0);
 	} else {
 		LogMessage("[KAYTOS] Sky arena: no room on this map - knife rounds are played at the spawns.");
 	}
@@ -123,14 +113,17 @@ bool ArenaFits(float x, float y, float z, float half) {
 	return true;
 }
 
-// An invisible solid box (world coordinates).
+// An invisible solid box (world coordinates). A trigger entity takes custom bounds properly
+// (the game updates its collision area), and with the trigger flags cleared it blocks players.
 int ArenaBox(float x0, float y0, float z0, float x1, float y1, float z1) {
-	int ent = CreateEntityByName("prop_dynamic_override");
+	int ent = CreateEntityByName("trigger_multiple");
 	if (ent == -1) return INVALID_ENT_REFERENCE;
-	DispatchKeyValue(ent, "model", "models/error.mdl");
-	DispatchKeyValue(ent, "solid", "2");
+	DispatchKeyValue(ent, "spawnflags", "0");
+	DispatchKeyValue(ent, "StartDisabled", "1");
 	DispatchKeyValue(ent, "targetname", "kaytos_arena");
 	DispatchSpawn(ent);
+	ActivateEntity(ent);
+	SetEntityModel(ent, "models/error.mdl");
 	float c[3], mins[3], maxs[3];
 	c[0] = (x0 + x1) * 0.5; c[1] = (y0 + y1) * 0.5; c[2] = (z0 + z1) * 0.5;
 	mins[0] = x0 - c[0]; mins[1] = y0 - c[1]; mins[2] = z0 - c[2];
@@ -138,10 +131,10 @@ int ArenaBox(float x0, float y0, float z0, float x1, float y1, float z1) {
 	SetEntPropVector(ent, Prop_Send, "m_vecMins", mins);
 	SetEntPropVector(ent, Prop_Send, "m_vecMaxs", maxs);
 	SetEntProp(ent, Prop_Send, "m_nSolidType", 2);           // SOLID_BBOX
-	SetEntProp(ent, Prop_Send, "m_usSolidFlags", 0);
+	SetEntProp(ent, Prop_Send, "m_usSolidFlags", 0);         // not a trigger any more: solid
 	SetEntProp(ent, Prop_Send, "m_CollisionGroup", 0);
 	SetEntProp(ent, Prop_Send, "m_fEffects", GetEntProp(ent, Prop_Send, "m_fEffects") | 32);   // EF_NODRAW
-	TeleportEntity(ent, c, NULL_VECTOR, NULL_VECTOR);
+	TeleportEntity(ent, c, NULL_VECTOR, NULL_VECTOR);        // re-links it with the new bounds
 	return EntIndexToEntRef(ent);
 }
 
