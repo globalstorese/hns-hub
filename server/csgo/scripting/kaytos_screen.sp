@@ -6,7 +6,7 @@
 // are never sent the screens, so they cannot see them.
 //
 // During a match (mix mode) the whole thing in the sky - screen cube, knife arena, knife island - is
-// hidden from the players who are alive as well; only the dead and spectators see it. In the knife
+// hidden from everybody on a team, dead or alive; only spectators see it. In the knife
 // round and in warmup everybody sees it. The map's parts for this are named kaytos_cube,
 // kaytos_knife and kaytos_island.
 //
@@ -28,7 +28,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Screen (CS:GO)",
 	author = "KAYTOS",
 	description = "Stadium screens that show a chosen player's POV to spectators",
-	version = "1.2.0",
+	version = "1.3.0",
 	url = "https://kaytos.xyz"
 };
 
@@ -61,7 +61,7 @@ public void OnPluginStart()
 	HookEvent("round_start", Ev_RoundStart, EventHookMode_PostNoCopy);
 	HookEvent("player_disconnect", Ev_Disconnect);
 	RegConsoleCmd("sm_screen", Cmd_Screen, "Pick the player shown on the stadium screen");
-	g_cvHide = CreateConVar("kt_sky_hide", "1", "Hide the knife arena and screen cube from alive players: 0 never, 1 during a match, 2 always (test)", _, true, 0.0, true, 2.0);
+	g_cvHide = CreateConVar("kt_sky_test", "0", "1 = treat the server as if a match is on, to check what players see. A real match always hides the sky parts and screens.", _, true, 0.0, true, 1.0);
 	RegServerCmd("kt_screeninfo", Cmd_Info, "Show the stadium screens the plugin found");
 }
 
@@ -146,7 +146,7 @@ void FindSky()
 	}
 }
 
-// screen cube and knife arena: hidden from alive players while a match is on
+// screen cube and knife arena: hidden from the teams while a match is on
 public Action Hook_SkyTransmit(int ent, int client)
 {
 	if (!g_InMatch || client < 1 || client > MaxClients || IsViewer(client)) return Plugin_Continue;
@@ -161,9 +161,13 @@ bool MatchOn()
 	return KMix_GetMode() == KMODE_MIX;
 }
 
+// Who may see the screens (and use their menu). In a match only real spectators: a dead player still
+// plays for his team and could call out what an enemy sees. Outside a match the dead may look too.
 bool IsViewer(int client)
 {
-	return IsClientInGame(client) && (!IsPlayerAlive(client) || GetClientTeam(client) <= CS_TEAM_SPECTATOR);
+	if (!IsClientInGame(client)) return false;
+	if (GetClientTeam(client) <= CS_TEAM_SPECTATOR) return true;
+	return !g_InMatch && !IsPlayerAlive(client);
 }
 
 // screens: only for the dead and spectators
@@ -240,7 +244,7 @@ public void OnClientDisconnect(int client) { DropCam(client); }
 // move every viewer's camera to the eyes of the player they watch
 public void OnGameFrame()
 {
-	g_InMatch = g_cvHide.IntValue == 2 || (g_cvHide.IntValue == 1 && MatchOn());
+	g_InMatch = MatchOn() || g_cvHide.BoolValue;
 	int idle = EntRefToEntIndex(g_IdleCam);
 	if (idle != INVALID_ENT_REFERENCE) FixCam(idle);
 	for (int s = 0; s < g_ScreenCount; s++) {
@@ -249,6 +253,7 @@ public void OnGameFrame()
 	}
 	for (int i = 1; i <= MaxClients; i++) {
 		if (g_Watch[i] == 0) continue;
+		if (!IsViewer(i)) { DropCam(i); continue; }
 		int cam = EntRefToEntIndex(g_Cam[i]);
 		if (cam == INVALID_ENT_REFERENCE) continue;
 		FixCam(cam);
@@ -303,7 +308,7 @@ public Action Cmd_Info(int args)
 {
 	if (g_ScreenCount == 0) FindScreens();
 	PrintToServer("[kt_screen] screens %d, overview camera %s", g_ScreenCount, EntRefToEntIndex(g_IdleCam) != INVALID_ENT_REFERENCE ? "found" : "missing");
-	PrintToServer("[kt_screen] sky parts %d, arena floor %.0f, match %s", g_SkyParts, g_ArenaZ, g_InMatch ? "on: hidden from alive players" : "off: visible to all");
+	PrintToServer("[kt_screen] sky parts %d, arena floor %.0f, match %s", g_SkyParts, g_ArenaZ, g_InMatch ? "on: spectators only" : "off: visible to all");
 	for (int i = 1; i <= MaxClients; i++)
 		if (IsClientInGame(i)) PrintToServer("[kt_screen] %N: %s, arena %s, screens %s", i, IsPlayerAlive(i) ? "alive" : "dead/spectator",
 			Hook_SkyTransmit(0, i) == Plugin_Continue ? "visible" : "hidden", IsViewer(i) ? "visible" : "hidden");
@@ -315,7 +320,7 @@ public Action Cmd_Info(int args)
 public Action Cmd_Screen(int client, int args)
 {
 	if (client > 0 && IsViewer(client)) TeamMenu(client);
-	else if (client > 0) PrintToChat(client, " \x04[KAYTOS]\x01 The screen is for spectators and dead players.");
+	else if (client > 0) PrintToChat(client, " \x04[KAYTOS]\x01 The screen is for spectators only during a match.");
 	return Plugin_Handled;
 }
 
@@ -332,7 +337,7 @@ void TeamMenu(int client)
 public int H_Team(Menu m, MenuAction a, int client, int item)
 {
 	if (a == MenuAction_End) delete m;
-	else if (a == MenuAction_Select) {
+	else if (a == MenuAction_Select && IsViewer(client)) {
 		char info[4];
 		m.GetItem(item, info, sizeof(info));
 		int team = StringToInt(info);
@@ -364,7 +369,7 @@ public int H_Player(Menu m, MenuAction a, int client, int item)
 {
 	if (a == MenuAction_End) delete m;
 	else if (a == MenuAction_Cancel && item == MenuCancel_ExitBack) TeamMenu(client);
-	else if (a == MenuAction_Select) {
+	else if (a == MenuAction_Select && IsViewer(client)) {
 		char info[12];
 		m.GetItem(item, info, sizeof(info));
 		int t = GetClientOfUserId(StringToInt(info));

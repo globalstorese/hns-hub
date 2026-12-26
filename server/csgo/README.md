@@ -7,7 +7,7 @@ the same mix rules, and queue mixes from kaytos.xyz.
 |---|---|
 | `kaytos_mix.smx` | Port of HnsMatchSystem: training, knife round, public, deathmatch and mix (timer or MR), pause, surrender, AFK pause, swap, the last T's grenade menu, checkpoints |
 | `kaytos_core.smx` | Port of KaytosCore: link to the site database, admins, bans and whitelist from the site, Live page and kill feed, queue mixes (only picked players, captains `/ready`, 10 minute timer mix), cash and scramble money matches (everyone `/ready`, long jump round, 15 minutes), long jump stats, leave bans, help for a team that is a player short, match history and ranked, kick/slay/ban/map from the admin page |
-| `kaytos_screen.smx` | Stadium screens on the arena editions: dead players and spectators aim at a screen and press E (or `!screen`) to pick a team and player, and see that player's POV; alive players are never sent the screens. During a match alive players do not see the knife arena or the screen cube either (`kt_sky_hide` 0 never / 1 match / 2 always) |
+| `kaytos_screen.smx` | Stadium screens on the arena editions: dead players and spectators aim at a screen and press E (or `!screen`) to pick a team and player, and see that player's POV; alive players are never sent the screens. During a match only spectators see the screens, the knife arena and the cube; players on a team never do, dead or alive (automatic; `kt_sky_test 1` simulates a match) |
 | `kaytos_live.smx` | Port of KaytosLive: the 3D live view and round replays on the site (last 15 mixes) |
 
 ## What you need
