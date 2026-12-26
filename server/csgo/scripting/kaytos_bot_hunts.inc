@@ -69,7 +69,7 @@ void Stabbed(int c, bool hit)
 	g_StAt[c] = 0.0;
 	g_StTry[b]++;
 	if (hit) { g_StOk[b]++; g_Reach[b] += 0.12; } else g_Reach[b] -= 0.9;           // steady at about nine of ten
-	g_Reach[b] = g_Reach[b] > 48.0 ? 48.0 : g_Reach[b] < 38.0 ? 38.0 : g_Reach[b];
+	g_Reach[b] = g_Reach[b] > 48.0 ? 48.0 : g_Reach[b] < 42.0 ? 42.0 : g_Reach[b];
 	g_Dirty = true;
 }
 
@@ -142,7 +142,7 @@ void LoadLessons()
 	if (ExplodeString(line, " ", part, sizeof(part), sizeof(part[])) < 28) return;
 	int n;
 	for (int k = 0; k < 2; k++) for (int b = 0; b < NEAR; b++) { g_TrTry[k][b] = StringToInt(part[n++]); g_TrOk[k][b] = StringToInt(part[n++]); }
-	for (int b = 0; b < 4; b++) { float r = StringToFloat(part[n++]); if (r >= 38.0 && r <= 48.0) g_Reach[b] = r; g_StTry[b] = StringToInt(part[n++]); g_StOk[b] = StringToInt(part[n++]); }
+	for (int b = 0; b < 4; b++) { float r = StringToFloat(part[n++]); if (r >= 43.0 && r <= 48.0) g_Reach[b] = r; g_StTry[b] = StringToInt(part[n++]); g_StOk[b] = StringToInt(part[n++]); }
 }
 
 // ---- !hunt: he is T, three bots are CT, and it stays that way

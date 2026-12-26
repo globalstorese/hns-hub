@@ -382,7 +382,7 @@ void LoadLearned()
 			int l = g_L++;
 			SetWay(l, na, nb, WAY_MOVE, q, view_as<float>(r[11]));
 			g_Time[l] = view_as<float>(r[12]);
-			for (int k = 0; k < VARIANTS; k++) { g_Try[l][k] = r[15 + k]; g_Ok[l][k] = r[15 + VARIANTS + k]; }
+			for (int k = 0; k < VARIANTS; k++) { g_Try[l][k] = r[15 + k]; g_Ok[l][k] = r[15 + VARIANTS + k]; while (g_Try[l][k] > 12) { g_Try[l][k] /= 2; g_Ok[l][k] /= 2; } }
 		}
 	}
 	delete f;
@@ -1063,7 +1063,7 @@ void ResetBot(int c)
 public void Event_Spawn(Event e, const char[] n, bool d)
 {
 	int c = GetClientOfUserId(e.GetInt("userid"));
-	if (IsMine(c)) ResetBot(c);
+	if (IsMine(c)) { ResetBot(c); g_WasV[c][0] = g_WasV[c][1] = 0.0; }
 	if (c) { g_PGround[c] = -1; HuntStart(c); }
 }
 
@@ -1476,7 +1476,6 @@ void MoveBot(int c, int &buttons, float vel[3])
 
 	if (now < g_WaitTill[c]) { g_WayAt[c] = now; g_StateAt[c] = now; g_StuckAt[c] = now; g_Yaw[c] = RadToDeg(ArcTangent2(g_Dir[c][1], g_Dir[c][0])); return; }
 	if (ladder && g_Way[c] < 0) { buttons |= IN_JUMP; return; }          // hanging on a ladder for no reason
-	Bump(c, p, v);
 	int l = g_Way[c];
 	if (l >= 0 && l == g_OnlyWay && GetGameTickCount() % 6 == 0) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "  st %d left %d g%d p %.0f %.0f %.1f v %.0f %.0f %.0f sp %.0f yaw %.0f", g_State[c], g_Left[c], ground, p[0], p[1], p[2], v[0], v[1], v[2], sp, g_Yaw[c]);
 	if (l >= 0) {
@@ -1501,6 +1500,7 @@ void MoveBot(int c, int &buttons, float vel[3])
 			int n = NodeAt(p);
 			bool ok = n >= 0 && (g_Plat[n] == g_Plat[g_WB[l]] && (g_Plat[n] != g_Plat[g_WA[l]] || Flat(p, b) < 90.0));
 			if (!ok && Flat(p, b) < 40.0 && FloatAbs(p[2] - b[2]) < 20.0) ok = true;
+			if (ok && type == WAY_MOVE && Flat(p, b) > 130.0) ok = false;                   // somewhere down there is not where he wanted to go
 			Result(c, ok, n >= 0 ? "landed" : "landed off the map");
 			return;
 		}
@@ -2234,12 +2234,7 @@ void FollowMove(int c, int l, const float p[3], const float v[3], float now, flo
 	TR_TraceHullFilter(p, dn, view_as<float>({ -16.0, -16.0, 0.0 }), view_as<float>({ 16.0, 16.0, 54.0 }), MASK_PLAYERSOLID, Filter_World, c);
 	if (TR_DidHit() && !TR_StartSolid()) {
 		TR_GetPlaneNormal(null, nm);
-		if (nm[2] > 0.05 && nm[2] < 0.7) {
-			float h = SquareRoot(nm[0] * nm[0] + nm[1] * nm[1]);
-			Look(c, RadToDeg(ArcTangent2(v[1], v[0])), 5.0, 600.0);
-			Wish(c, -nm[0] / h, -nm[1] / h, 450.0, vel, buttons);
-			return;
-		}
+		if (nm[2] > 0.05 && nm[2] < 0.7) { Ride(c, p, v, nm, vel, buttons); return; }
 	}
 	{ float go = Flat(p, u) / 0.22; AirMove(c, p, v, u[0], u[1], go * 0.97, go * 1.18 + 12.0, vel, buttons); }
 	if (g_MoveTime[q] - t < 0.2) buttons |= IN_DUCK;
@@ -2502,6 +2497,11 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 		g_LostAt[client] = GetGameTime();
 		return Plugin_Changed;                                 // hide time
 	}
+	if (GetEntityMoveType(client) == MOVETYPE_WALK && GetGameTime() > g_WaitTill[client]) {
+		float bp[3], bv[3];
+		GetClientAbsOrigin(client, bp); GetEntPropVector(client, Prop_Data, "m_vecAbsVelocity", bv);
+		Bump(client, bp, bv);
+	} else g_WasV[client][0] = g_WasV[client][1] = 0.0;
 	if (g_Practice[client]) Practise(client);
 	else if (!Lost(client, buttons, vel)) Think(client, buttons, vel);
 	if (vel[0] == 0.0 && vel[1] == 0.0) MoveBot(client, buttons, vel);
@@ -2555,6 +2555,9 @@ void Stab(int c, int e, int &buttons, float vel[3])
 	// a stab reaches 48 from the eyes. Not at the very first moment if he gets still closer, not too late either
 	float off = FloatAbs(Norm(yaw - g_Yaw[c])) + FloatAbs(pitch - g_Pitch[c]) * 0.7;
 	int bin = (FloatAbs(ev[0] * d[1] - ev[1] * d[0]) / (flat + 1.0) > 120.0 ? 1 : 0) + (GetEntityFlags(e) & FL_ONGROUND ? 0 : 2);
+	// a knife that is not ready yet is no missed stab
+	int knife = GetEntPropEnt(c, Prop_Send, "m_hActiveWeapon");
+	if (knife > 0 && GetEntPropFloat(knife, Prop_Send, "m_flNextSecondaryAttack") > now) return;
 	if (dist < g_Reach[bin] && off < (dist < 25.0 ? 20.0 : 9.0) && (soon > dist - 3.0 || dist < 34.0) && now > g_StabAt[c]) {
 		buttons |= IN_ATTACK2;
 		g_StabAt[c] = now + (g_Skill[c] == 1 ? 1.6 : 1.02);
