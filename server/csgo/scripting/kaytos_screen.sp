@@ -5,6 +5,11 @@
 // player; the screen then shows that player's view, for them alone. Players alive in the round
 // are never sent the screens, so they cannot see them.
 //
+// During a match (mix mode) the whole thing in the sky - screen cube, knife arena, knife island - is
+// hidden from the players who are alive as well; only the dead and spectators see it. In the knife
+// round and in warmup everybody sees it. The map's parts for this are named kaytos_cube,
+// kaytos_knife and kaytos_island.
+//
 // How it is per viewer: every viewer who picked a player gets a point_camera of their own that the
 // plugin moves to that player's eyes every tick, and the server only sends each client their own
 // camera (or the overview camera), so their client renders that one onto the screen.
@@ -13,6 +18,8 @@
 #include <sdktools>
 #include <sdkhooks>
 #include <cstrike>
+#undef REQUIRE_PLUGIN
+#include <kaytos_mix>
 
 #pragma semicolon 1
 #pragma newdecls required
@@ -21,7 +28,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Screen (CS:GO)",
 	author = "KAYTOS",
 	description = "Stadium screens that show a chosen player's POV to spectators",
-	version = "1.1.0",
+	version = "1.2.0",
 	url = "https://kaytos.xyz"
 };
 
@@ -36,13 +43,25 @@ int g_IdleCam = INVALID_ENT_REFERENCE;
 int g_Cam[MAXPLAYERS + 1] = {INVALID_ENT_REFERENCE, ...};   // this viewer's own camera
 int g_Watch[MAXPLAYERS + 1];                                  // userid being watched, 0 = overview
 int g_LastButtons[MAXPLAYERS + 1];
+bool g_InMatch;                                               // a mix is being played right now
+float g_ArenaZ = 99999.0;                                     // floor height of the knife arena
+int g_SkyParts;                                               // how many sky parts were found
+ConVar g_cvHide;
 int g_CamOwner[2049];                                         // camera entity -> viewer client
+
+public APLRes AskPluginLoad2(Handle self, bool late, char[] error, int len)
+{
+	__pl_kaytos_mix_SetNTVOptional();
+	return APLRes_Success;
+}
 
 public void OnPluginStart()
 {
+	CreateTimer(1.0, T_Find, _, TIMER_FLAG_NO_MAPCHANGE);   // loaded in the middle of a map
 	HookEvent("round_start", Ev_RoundStart, EventHookMode_PostNoCopy);
 	HookEvent("player_disconnect", Ev_Disconnect);
 	RegConsoleCmd("sm_screen", Cmd_Screen, "Pick the player shown on the stadium screen");
+	g_cvHide = CreateConVar("kt_sky_hide", "1", "Hide the knife arena and screen cube from alive players: 0 never, 1 during a match, 2 always (test)", _, true, 0.0, true, 2.0);
 	RegServerCmd("kt_screeninfo", Cmd_Info, "Show the stadium screens the plugin found");
 }
 
@@ -85,6 +104,7 @@ void FindScreens()
 		SDKUnhook(ent, SDKHook_SetTransmit, Hook_ScreenTransmit);
 		SDKHook(ent, SDKHook_SetTransmit, Hook_ScreenTransmit);
 	}
+	FindSky();
 	ent = -1;
 	while ((ent = FindEntityByClassname(ent, "point_camera")) != -1) {
 		GetEntPropString(ent, Prop_Data, "m_iName", tn, sizeof(tn));
@@ -98,6 +118,47 @@ void FindScreens()
 		SDKUnhook(ent, SDKHook_SetTransmit, Hook_CamTransmit);
 		SDKHook(ent, SDKHook_SetTransmit, Hook_CamTransmit);
 	}
+}
+
+void FindSky()
+{
+	char tn[64];
+	g_SkyParts = 0;
+	g_ArenaZ = 99999.0;
+	int ent = -1;
+	while ((ent = FindEntityByClassname(ent, "info_target")) != -1) {
+		GetEntPropString(ent, Prop_Data, "m_iName", tn, sizeof(tn));
+		if (!StrEqual(tn, "kaytos_knife_arena")) continue;
+		float o[3];
+		GetEntPropVector(ent, Prop_Data, "m_vecOrigin", o);
+		g_ArenaZ = o[2];
+	}
+	static const char classes[][] = { "func_brush", "func_illusionary" };
+	for (int c = 0; c < sizeof(classes); c++) {
+		ent = -1;
+		while ((ent = FindEntityByClassname(ent, classes[c])) != -1) {
+			GetEntPropString(ent, Prop_Data, "m_iName", tn, sizeof(tn));
+			if (!StrEqual(tn, "kaytos_cube") && !StrEqual(tn, "kaytos_knife") && !StrEqual(tn, "kaytos_island")) continue;
+			SDKUnhook(ent, SDKHook_SetTransmit, Hook_SkyTransmit);
+			SDKHook(ent, SDKHook_SetTransmit, Hook_SkyTransmit);
+			g_SkyParts++;
+		}
+	}
+}
+
+// screen cube and knife arena: hidden from alive players while a match is on
+public Action Hook_SkyTransmit(int ent, int client)
+{
+	if (!g_InMatch || client < 1 || client > MaxClients || IsViewer(client)) return Plugin_Continue;
+	float o[3];
+	GetClientAbsOrigin(client, o);
+	return o[2] > g_ArenaZ - 128.0 ? Plugin_Continue : Plugin_Handled;      // still standing up there: keep the floor under him
+}
+
+bool MatchOn()
+{
+	if (GetFeatureStatus(FeatureType_Native, "KMix_GetMode") != FeatureStatus_Available) return false;
+	return KMix_GetMode() == KMODE_MIX;
 }
 
 bool IsViewer(int client)
@@ -179,6 +240,7 @@ public void OnClientDisconnect(int client) { DropCam(client); }
 // move every viewer's camera to the eyes of the player they watch
 public void OnGameFrame()
 {
+	g_InMatch = g_cvHide.IntValue == 2 || (g_cvHide.IntValue == 1 && MatchOn());
 	int idle = EntRefToEntIndex(g_IdleCam);
 	if (idle != INVALID_ENT_REFERENCE) FixCam(idle);
 	for (int s = 0; s < g_ScreenCount; s++) {
@@ -241,6 +303,10 @@ public Action Cmd_Info(int args)
 {
 	if (g_ScreenCount == 0) FindScreens();
 	PrintToServer("[kt_screen] screens %d, overview camera %s", g_ScreenCount, EntRefToEntIndex(g_IdleCam) != INVALID_ENT_REFERENCE ? "found" : "missing");
+	PrintToServer("[kt_screen] sky parts %d, arena floor %.0f, match %s", g_SkyParts, g_ArenaZ, g_InMatch ? "on: hidden from alive players" : "off: visible to all");
+	for (int i = 1; i <= MaxClients; i++)
+		if (IsClientInGame(i)) PrintToServer("[kt_screen] %N: %s, arena %s, screens %s", i, IsPlayerAlive(i) ? "alive" : "dead/spectator",
+			Hook_SkyTransmit(0, i) == Plugin_Continue ? "visible" : "hidden", IsViewer(i) ? "visible" : "hidden");
 	for (int s = 0; s < g_ScreenCount; s++)
 		PrintToServer("[kt_screen] screen %d box %.0f %.0f %.0f .. %.0f %.0f %.0f", s, g_ScrMin[s][0], g_ScrMin[s][1], g_ScrMin[s][2], g_ScrMax[s][0], g_ScrMax[s][1], g_ScrMax[s][2]);
 	return Plugin_Handled;

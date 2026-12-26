@@ -133,6 +133,18 @@ def main(src, dst, scene_out):
             if e['origin', ''] and not e.solids:
                 o = Vec.from_str(e['origin'])
                 if o.z >= 1100: o.z += LIFT; e['origin'] = str(o)
+        # the island as named entities, so the plugin can hide it from players in a match
+        K = E['knife']
+        for e in list(vmf.entities):
+            if e['classname'] == 'func_detail':
+                for q in [q for q in e.solids if bbox(q)[0][2] >= 1100 + LIFT]:
+                    e.solids.remove(q); K.solids.append(q)
+            elif e['classname'] == 'func_illusionary' and e.solids:
+                up = [q for q in e.solids if bbox(q)[0][2] >= 1100 + LIFT]
+                if up:
+                    n = vmf.create_ent('func_illusionary', targetname='kaytos_island', disableshadows='1')
+                    for q in up: e.solids.remove(q); n.solids.append(q)
+                    if not e.solids: e.remove()
         cz1 = 1400 + LIFT
         cz1, hc = cube(0.0, 0.0, cz1 - 784.0)
         vmf.create_ent('point_camera', targetname='kaytos_cam_idle', FOV='90', UseScreenAspectRatio='1', spawnflags='0', origin='0 -1080 1010', angles='36 90 0')
