@@ -263,7 +263,26 @@ public void KMix_OnKnifeRoundEnd(bool ctWin) {
 }
 
 // Admin/console: build or remove the arena by hand to look at it (sm_arena).
+// "sm_arena put" puts everyone alive (bots too) on it, "sm_arena where" prints where they are.
 public Action Cmd_Arena(int client, int args) {
+	char sub[16];
+	GetCmdArg(1, sub, sizeof(sub));
+	if (StrEqual(sub, "put")) {
+		if (!g_ArenaUp) ArenaBuild();
+		Timer_ArenaTeleport(null);
+		ReplyToCommand(client, "[KAYTOS] Everyone alive is on the sky arena.");
+		return Plugin_Handled;
+	}
+	if (StrEqual(sub, "where")) {
+		float o[3];
+		for (int i = 1; i <= MaxClients; i++) {
+			if (!IsClientInGame(i) || !IsPlayerAlive(i)) continue;
+			GetClientAbsOrigin(i, o);
+			ReplyToCommand(client, "[KAYTOS] %N: %.0f %.0f %.0f (arena floor %.0f, %s)", i, o[0], o[1], o[2], g_ArenaPos[2],
+				FloatAbs(o[2] - g_ArenaPos[2]) < 4.0 ? "standing on it" : o[2] < g_ArenaPos[2] - 4.0 ? "BELOW the floor" : "in the air");
+		}
+		return Plugin_Handled;
+	}
 	if (!g_ArenaFound) {
 		ReplyToCommand(client, "[KAYTOS] No room for the sky arena on this map.");
 		return Plugin_Handled;
