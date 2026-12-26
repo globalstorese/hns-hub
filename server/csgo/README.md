@@ -10,6 +10,7 @@ the same mix rules, and queue mixes from kaytos.xyz.
 | `kaytos_screen.smx` | Stadium screens on the arena editions: dead players and spectators aim at a screen and press E (or `!screen`) to pick a team and player, and see that player's POV; alive players are never sent the screens. During a match only spectators see the screens, the knife arena and the cube; players on a team never do, dead or alive (automatic; `kt_sky_test 1` simulates a match) |
 | `kaytos_stab.smx` | No more ghost stabs: when the game says a stab hit nobody, looks again with only enemies counting. Hits if the crosshair is on the body within `kt_stab_reach` (48) units, or the game's own stab box would have reached him without the wall or team mate in between; never through walls. `kt_stab_fix 0` turns it off, `kt_stabinfo` shows how many were saved. Records every stab near an enemy with result, cause and positions in `logs/kt_stabs_YYYYMM.csv` (`kt_stab_log`); `sm_stabs` / `kt_stabreport` sum it up, players mark a wrong miss with `!ghost` |
 | `kaytos_gstrafe.smx` | CS 1.6 ground strafe and SGS, off by default. `sm_gs` (admins) or `kt_gstrafe 1` turns it on for everyone; built from the 1.6 duck code and tuned against it (see `tests/gstrafe`) |
+| `kaytos_moves.smx` | Records how real players move (position, view, keys, every command) for the learning bot, in `addons/sourcemod/data/kt_moves/*.ktm`, about 1.7 MB per player per hour. Always on (`kt_rec`), pauses at `kt_rec_maxmb` (1500) and never deletes anything; `sm_moves` shows how much there is. Reader and format: `tools/ktmoves.js` |
 | `kaytos_live.smx` | Port of KaytosLive: the 3D live view and round replays on the site (last 15 mixes) |
 
 ## What you need
@@ -21,7 +22,7 @@ the same mix rules, and queue mixes from kaytos.xyz.
 
 ## Install
 
-1. Upload `compiled/kaytos_mix.smx`, `compiled/kaytos_core.smx` and `compiled/kaytos_live.smx` (and `compiled/kaytos_screen.smx` for the arena screens, `compiled/kaytos_stab.smx` for the stab fix, `compiled/kaytos_gstrafe.smx` for 1.6 gstrafe) to `csgo/addons/sourcemod/plugins/`.
+1. Upload `compiled/kaytos_mix.smx`, `compiled/kaytos_core.smx` and `compiled/kaytos_live.smx` (and `compiled/kaytos_screen.smx` for the arena screens, `compiled/kaytos_stab.smx` for the stab fix, `compiled/kaytos_gstrafe.smx` for 1.6 gstrafe, `compiled/kaytos_moves.smx` for the movement recorder) to `csgo/addons/sourcemod/plugins/`.
 2. Upload the `cfg` folder into `csgo/` (it adds `cfg/sourcemod/kaytos/...`).
 3. Upload `addons/sourcemod/configs/kaytos/maps.ini` to `csgo/addons/sourcemod/configs/kaytos/`.
 4. Open `csgo/addons/sourcemod/configs/databases.cfg` and add the `"kaytos"` entry from
