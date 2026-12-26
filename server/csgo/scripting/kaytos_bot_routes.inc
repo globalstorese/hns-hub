@@ -196,7 +196,7 @@ bool TakeRoute(int bot)
 		float mine = me + (g_RAt[r][e] - g_RAt[r][i]) * 1.15, he = g_D[1][g_RNode[r][e]], lead;
 		if (he >= FAR) he = 30.0;
 		lead = he - mine;
-		float s = (he > 9.0 ? 9.0 : he) + (lead > 3.0 ? 3.0 : lead) * 1.2 - mine * 0.2 + 1.0 + (ways > 6 ? 6 : ways) * 0.2;
+		float s = (he > 9.0 ? 9.0 : he) + (lead > 3.0 ? 3.0 : lead) * 1.2 - mine * 0.2 + 1.0 - (1.0 - g_Head[g_RNode[r][i]]) * 2.0 + (ways > 6 ? 6 : ways) * 0.2;
 		s += (g_ROk[r] + 1.0) / (g_RTry[r] + 1.4) * 2.0 - 1.4 + GetURandomFloat() * 1.2;
 		if (s > bs) { bs = s; best = r; from = i; till = e; }
 	}

@@ -28,7 +28,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Bot (CS:GO)",
 	author = "KAYTOS",
 	description = "Learning Hide'n'Seek bot",
-	version = "0.3.0",
+	version = "0.4.0",
 	url = "https://kaytos.xyz"
 };
 
@@ -83,6 +83,7 @@ int g_Heap[MAXN * 4], g_HeapN;
 float g_HeapK[MAXN * 4];
 int g_JobBot, g_JobSet, g_JobGoal;
 bool g_JobRun;
+float g_Head[MAXN], g_JobAt[2];   // does the way there start in the direction he moves (1) or against it (-1)
 float g_JobFar = FAR, g_AirAcc = 100.0;
 
 // ---- the bots
@@ -131,8 +132,8 @@ int g_HopTo[MAXPLAYERS + 1] = { -1, ... };
 bool g_HopDuck[MAXPLAYERS + 1], g_FlyDuck;
 float g_FlyHit[3], g_LeapTo[3], g_Far0[MAXPLAYERS + 1];
 int g_CutTo[MAXPLAYERS + 1] = { -1, ... }, g_ChaseTo[MAXPLAYERS + 1];
-int g_RoutesRun, g_Cuts, g_Jukes, g_FreeHops, g_Fakes, g_StabN, g_StabHit;
-float g_JukeAt[MAXPLAYERS + 1], g_FakeTill[MAXPLAYERS + 1], g_FakeDir[MAXPLAYERS + 1][3];
+int g_RoutesRun, g_Cuts, g_Jukes, g_FreeHops, g_Drifts, g_StabN, g_StabHit;
+float g_PathAt[MAXPLAYERS + 1], g_PathHead[MAXPLAYERS + 1], g_JukeAt[MAXPLAYERS + 1];
 int g_Free[MAXN];                      // steps to the nearest wall or edge, up to 5
 int g_Bumps;
 float g_HopPos[MAXPLAYERS + 1][3], g_HopFrom[MAXPLAYERS + 1][3], g_HopV[MAXPLAYERS + 1][3], g_JobV[2];
@@ -143,7 +144,7 @@ float g_WasV[MAXPLAYERS + 1][3], g_BumpAt[MAXPLAYERS + 1];
 int g_GsLeft[MAXPLAYERS + 1], g_GsHops, g_Why2[6];
 ConVar g_cvKeep;
 int g_DeadFor[MAXPLAYERS + 1];
-float g_RestTill[MAXPLAYERS + 1], g_LostAt[MAXPLAYERS + 1], g_LostPos[MAXPLAYERS + 1][3];
+float g_LostAt[MAXPLAYERS + 1], g_LostPos[MAXPLAYERS + 1][3];
 
 #include "kaytos_bot_routes.inc"
 
@@ -655,7 +656,7 @@ void StartSearch(int set, int src, int goal)
 	for (int n = 0; n < g_N; n++) { g_D[set][n] = FAR; g_Done[n] = false; }
 	g_HeapN = 0;
 	g_D[set][src] = 0.0;
-	if (!set) g_From[src] = -1;
+	if (!set) { float at[3]; NodePos(src, at); g_JobAt[0] = at[0]; g_JobAt[1] = at[1]; g_From[src] = -1; g_Head[src] = 1.0; }
 	Push(src, 0.0);
 	g_JobRun = true;
 }
@@ -737,6 +738,33 @@ public void OnGameFrame()
 	if (work > g_WorkMax) g_WorkMax = work;
 }
 
+float HeadOf(int n)
+{
+	float sp = SquareRoot(g_JobV[0] * g_JobV[0] + g_JobV[1] * g_JobV[1]), p[3];
+	if (sp < 0.45) return 1.0;                          // hardly moving: any direction will do
+	NodePos(n, p);
+	float x = p[0] - g_JobAt[0], y = p[1] - g_JobAt[1], l = SquareRoot(x * x + y * y);
+	return l < 1.0 ? 1.0 : (x * g_JobV[0] + y * g_JobV[1]) / (l * sp);
+}
+
+// Is the path he is on still good? Nobody can cut him off in the next seconds, and it does not end yet.
+bool PathGood(int bot)
+{
+	int n = g_PathN[bot];
+	if (n <= 0 || g_Goal[bot] < 0 || g_D[1][g_Goal[bot]] < 2.2) return false;
+	float a[3], b[3], t;
+	GetClientAbsOrigin(bot, a);
+	for (int k = g_At[bot] + 1; k < n; k++) {
+		NodePos(g_Path[bot][k], b);
+		t += Flat(a, b) / 265.0;
+		if (g_PathWay[bot][k] >= 0) t += 0.35;
+		a = b;
+		if (t > 3.2) return true;
+		if (t > 0.35 && g_D[1][g_Path[bot][k]] < t + 0.3) return false;
+	}
+	return t > 1.3;                                      // nearly there: time for the next place, before he stops
+}
+
 void Frame()
 {
 	FeedSample();
@@ -760,21 +788,22 @@ void Frame()
 			else if (g_Free[m] < 4) c *= g_Free[m] == 0 ? 2.0 : g_Free[m] == 1 ? 1.55 : g_Free[m] == 2 ? 1.25 : 1.1;    // not along walls and edges
 			if (g_Info[m] & (1 << 22)) c *= 2.0;         // wading is slow
 			{ int fl = g_Flow[n * 8 + k]; if (fl) c *= fl > 7 ? 0.62 : fl > 2 ? 0.72 : 0.85; else if (g_Heat[m] > 40) c *= 0.85; }               // where players run
-			if (!set && d < 0.9) {                       // turning round costs all his speed
+			if (!set && d < 1.1) {                       // turning round costs all his speed
 				static float ux[8] = { 1.0, 0.707, 0.0, -0.707, -1.0, -0.707, 0.0, 0.707 }, uy[8] = { 0.0, 0.707, 1.0, 0.707, 0.0, -0.707, -1.0, -0.707 };
 				float dot = ux[k] * g_JobV[0] + uy[k] * g_JobV[1];
-				if (dot < 0.6) c *= 1.0 + (0.6 - dot) * 1.0 * (FloatAbs(g_JobV[0]) + FloatAbs(g_JobV[1]) > 0.5 ? 1.0 : 0.0);
+				if (dot < 0.6) c *= 1.0 + (0.6 - dot) * 1.7 * (FloatAbs(g_JobV[0]) + FloatAbs(g_JobV[1]) > 0.5 ? 1.0 : 0.0);
 			}
 			if (g_Bad[m]) c += (g_Bad[m] > 20 ? 20 : g_Bad[m]) * 0.08;
 			c += d;
-			if (c < g_D[set][m]) { g_D[set][m] = c; if (!set) { g_From[m] = n; g_FromWay[m] = -1; } Push(m, c); }
+			if (c < g_D[set][m]) { g_D[set][m] = c; if (!set) { g_From[m] = n; g_FromWay[m] = -1; g_Head[m] = d < 0.45 ? HeadOf(m) : g_Head[n]; } Push(m, c); }
 		}
 		for (int l = g_FirstWay[n]; l != -1; l = g_WNext[l]) {
 			int m = g_WB[l];
 			if (g_Done[m]) continue;
 			float c = d + WayCost(l);
+			if (!set && (g_WT[l] == WAY_MOVE || g_WT[l] == WAY_JUMP) && g_WV[l] > 190.0) c += 0.45;      // may need a run-up: that is a turn
 			if (set && (g_WT[l] == WAY_MOVE || g_WV[l] > 250.0)) c += 1.0;          // few seekers dare that jump
-			if (c < g_D[set][m]) { g_D[set][m] = c; if (!set) { g_From[m] = n; g_FromWay[m] = l; } Push(m, c); }
+			if (c < g_D[set][m]) { g_D[set][m] = c; if (!set) { g_From[m] = n; g_FromWay[m] = l; g_Head[m] = d < 0.45 ? HeadOf(m) : g_Head[n]; } Push(m, c); }
 		}
 	}
 	if (!found && g_HeapN > 0) return;
@@ -783,12 +812,11 @@ void Frame()
 	if (!IsMine(bot) || !IsPlayerAlive(bot)) return;
 	if (GetClientTeam(bot) == CS_TEAM_CT && ChaseDone(bot, set)) return;
 	if (set == 1) {
-		int self = SelfNode(bot);
-		float he = g_D[1][self], now = GetGameTime();
-		if (g_PathN[bot] <= 0 && he > (now - g_SeenAt[bot] > 1.5 ? 2.6 : 4.0) && now < g_RestTill[bot]) { g_NextPlan[bot] = now + 0.3; return; }
-		// under way to a place that is still good: keep going
-		if (g_PathN[bot] > 0 && g_Goal[bot] >= 0 && g_D[1][g_Goal[bot]] > 4.0 && he > 1.2) { g_NextPlan[bot] = now + 0.4; return; }
-		g_RestTill[bot] = now + GetRandomFloat(0.3, 2.2);
+		float now = GetGameTime();
+		// he never stands still: on this path as long as it is good, then straight on to the next place
+		if (PathGood(bot)) { g_NextPlan[bot] = now + 0.25; return; }
+		int self = g_HopTo[bot] >= 0 ? NodeAt(g_HopPos[bot], 20.0, 40.0) : -1;       // in the air: from where he lands
+		if (self < 0) self = SelfNode(bot);
 		StartSearch(0, self, -1);
 		return;
 	}
@@ -852,6 +880,7 @@ bool ChaseDone(int bot, int set)
 	if (mate && sp < 150.0) { dx = ep[0] - mp[0]; dy = ep[1] - mp[1]; dl = SquareRoot(dx * dx + dy * dy); }
 	int best = -1;
 	float bs = sp > 150.0 || mate ? -T0 * 1.3 : -T0 * 0.45;
+	if (best < 0) bs -= (1.0 - g_Head[en]) * 0.8;
 	if (dl > 1.0) { dx /= dl; dy /= dl; } else dx = dy = 0.0;
 	if (bs < -0.6) for (int n = GetRandomInt(0, 2); n < g_N; n += 3) {
 		float t1 = g_D[1][n], t0 = g_D[0][n];
@@ -860,7 +889,7 @@ bool ChaseDone(int bot, int set)
 		float x = q[0] - ep[0], y = q[1] - ep[1], l = SquareRoot(x * x + y * y);
 		float ahead = l > 1.0 ? (x * dx + y * dy) / l : 0.0;
 		if (ahead < 0.25) continue;
-		float s = -t1 * 0.75 + ahead * 0.9 - 0.55 + (g_Heat[n] > 40 ? 0.25 : g_Heat[n] > 5 ? 0.12 : 0.0);
+		float s = -t1 * 0.75 + ahead * 0.9 - 0.55 + - (1.0 - g_Head[n]) * 0.8 + (g_Heat[n] > 40 ? 0.25 : g_Heat[n] > 5 ? 0.12 : 0.0);
 		if (g_CutTo[bot] >= 0) { float o[3]; NodePos(g_CutTo[bot], o); if (Flat(o, q) < 160.0) s += 0.45; }
 		if (mate && IsMine(mate) && g_CutTo[mate] >= 0) { float o[3]; NodePos(g_CutTo[mate], o); if (Flat(o, q) < 350.0) s -= 0.8; }
 		if (s > bs) { bs = s; best = n; }
@@ -883,18 +912,20 @@ int PickHide(int bot)
 		if (me >= FAR) continue;
 		if (he >= FAR) he = 30.0;
 		float lead = he - me;
-		if (he - me * 0.8 > afar && me > 0.8) { afar = he - me * 0.8; any = n; }      // nowhere is safe: at least run
+		if (he - me * 0.8 - (1.0 - g_Head[n]) * 0.4 > afar && me > 0.8) { afar = he - me * 0.8 - (1.0 - g_Head[n]) * 0.4; any = n; }      // nowhere is safe: at least run
 		if (lead < 0.35 && me > 0.6) continue;
 		float s = (he > 9.0 ? 9.0 : he) + (lead > 3.0 ? 3.0 : lead) * 1.2 - me * 0.35;
 		if (g_Info[n] & (1 << 21)) s -= 4.0;
-		if (n == g_Goal[bot]) s += 1.5;
+		if (n == g_Goal[bot] && me > 1.5) s += 1.0;
+		s -= (1.0 - g_Head[n]) * (g_D[1][n] > 4.0 ? 2.4 : 1.3);                     // not back the way he comes from
+		if (me < 1.6) s -= (1.6 - me) * 2.2;               // somewhere else, not here
 		{ float at[3]; NodePos(n, at); s += HideScore(BoxOf(at)); for (int k = 0; k < mates; k++) { float dd = GetVectorDistance(at, mate[k]); if (dd < 500.0) s -= (500.0 - dd) * 0.006; } }
 		if (g_Free[n] < 2) s -= 0.8;
 		s += GetURandomFloat() * 0.8;
 		if (s > bs) { bs = s; best = n; }
 	}
 	g_PickS = bs;
-	if (best < 0 || g_D[0][best] < 0.3 && g_D[1][best] < 2.5) best = any;
+	if (best < 0 || g_D[0][best] < 0.3) best = any;
 	return best;
 }
 
@@ -908,20 +939,10 @@ void TakePath(int bot, int goal)
 	g_PathN[bot] = n;
 	g_At[bot] = 0;
 	if (g_RouteOf[bot] >= 0) g_RouteOf[bot] = -1;
-	// from a standstill with the seeker watching and time to spare: sometimes a step the wrong way first
-	int e = g_Enemy[bot];
-	if (g_Skill[bot] >= 3 && n > 14 && e && GetClientTeam(bot) == CS_TEAM_T && GetGameTime() > g_FakeTill[bot] + 6.0 && GetURandomFloat() < 0.5 && g_D[1][g_Path[bot][0]] > 1.4 && g_D[1][g_Path[bot][0]] < 5.0 && IsClientInGame(e) && Sees(bot, e)) {
-		float v[3], a[3], b[3];
-		GetEntPropVector(bot, Prop_Data, "m_vecAbsVelocity", v);
-		if (v[0] * v[0] + v[1] * v[1] < 14400.0 && GetEntityFlags(bot) & FL_ONGROUND) {
-			NodePos(g_Path[bot][0], a); NodePos(g_Path[bot][8], b);
-			SubtractVectors(a, b, a);
-			a[2] = 0.0;
-			if (NormalizeVector(a, a) > 20.0) { g_FakeDir[bot] = a; g_FakeTill[bot] = GetGameTime() + GetRandomFloat(0.28, 0.45); g_Fakes++; }
-		}
-	}
 	if (g_HopTo[bot] >= 0) g_HopTo[bot] = 0;            // still in the air: this path starts where he lands
 	g_Goal[bot] = goal;
+	g_PathAt[bot] = GetGameTime();
+	g_PathHead[bot] = g_Head[goal];
 	if (g_State[bot] == ST_RUNUP) g_State[bot] = ST_WALK;
 }
 
@@ -1083,7 +1104,7 @@ public Action Cmd_Bot(int client, int args)
 
 void Stats(int client)
 {
-	if (!client) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "checked %d of %d, blocked %d, bumps %d, gs hops %d, no hop: end %d, reach %d, wall %d, hops %d | routes %d run %d, cuts %d, jukes %d, fakes %d, free hops %d, stabs %d hit %d | tick %.2f ms, longest %.1f, late %.2f%%, search %.2f ms, longest %.1f", g_CheckAt, g_N, g_Blocked, g_Bumps, g_GsHops, g_Why2[0], g_Why2[1], g_Why2[3], g_Why2[2], g_RN, g_RoutesRun, g_Cuts, g_Jukes, g_Fakes, g_FreeHops, g_StabN, g_StabHit, g_FrameSum / (g_FrameN + 1) * 1000.0, g_FrameMax * 1000.0, 100.0 * g_FrameLate / (g_FrameN + 1), g_WorkSum / (g_FrameN + 1) * 1000.0, g_WorkMax * 1000.0);
+	if (!client) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "checked %d of %d, blocked %d, bumps %d, gs hops %d, no hop: end %d, reach %d, wall %d, hops %d | routes %d run %d, cuts %d, jukes %d, drifts %d, free hops %d, stabs %d hit %d | tick %.2f ms, longest %.1f, late %.2f%%, search %.2f ms, longest %.1f", g_CheckAt, g_N, g_Blocked, g_Bumps, g_GsHops, g_Why2[0], g_Why2[1], g_Why2[3], g_Why2[2], g_RN, g_RoutesRun, g_Cuts, g_Jukes, g_Drifts, g_FreeHops, g_StabN, g_StabHit, g_FrameSum / (g_FrameN + 1) * 1000.0, g_FrameMax * 1000.0, 100.0 * g_FrameLate / (g_FrameN + 1), g_WorkSum / (g_FrameN + 1) * 1000.0, g_WorkMax * 1000.0);
 	if (!client) { g_FrameSum = g_FrameMax = g_WorkSum = g_WorkMax = 0.0; g_FrameN = g_FrameLate = 0; }
 	int tried, mastered, never;
 	for (int l = 0; l < g_L; l++) if (WayTries(l)) { tried++; float r = WayRate(l); if (r > 0.75) mastered++; if (!WayOks(l) && WayTries(l) > 5) never++; }
@@ -1349,7 +1370,7 @@ void StartWay(int c, int l)
 		float side = FloatAbs((p[0] - a[0]) * d[1] - (p[1] - a[1]) * d[0]);
 		// fast enough already and roughly that way: straight on, no stopping for a run-up
 		float have = SquareRoot(vv[0] * vv[0] + vv[1] * vv[1]), need = g_WV[l];
-		bool flow = have > 170.0 && have > need * 0.84 && along > have * 0.55 && back > -10.0;
+		bool flow = have > 170.0 && have > need * 0.8 && along > have * 0.35 && back > -12.0;
 		if (flow) { float to[3]; SubtractVectors(b, a, to); to[2] = 0.0; if (NormalizeVector(to, to) > 0.1) { g_Dir[c] = to; } }
 		if (room >= 24.0 && !flow && !(along > 200.0 && back > -8.0 && side < 24.0) && !(back > room - 30.0 && side < 20.0)) { SetState(c, ST_RUNUP); return; }
 	}
@@ -1481,7 +1502,7 @@ void MoveBot(int c, int &buttons, float vel[3])
 		AirMove(c, p, v, q[0], q[1], (left * Bend(v, x, y) - 14.0) / air, high, vel, buttons);
 		return;
 	}
-	if (g_PathN[c] <= 0) { g_HopTo[c] = -1; return; }
+	if (g_PathN[c] <= 0) { g_HopTo[c] = -1; if (ground && !ladder && sp > 90.0) Drift(c, p, v, vel, buttons); return; }
 	int at = g_At[c];
 	// in the air the way is measured from the floor below him, not from his feet
 	feet = p;
@@ -1754,6 +1775,37 @@ bool Juke(int c, int e, const float p[3], const float v[3], float vel[3], int &b
 	return true;
 }
 
+// He has no path for a moment (thinking, lost sight, plan failed): on with the speed he has, where there is room.
+void Drift(int c, const float p[3], const float v[3], float vel[3], int &buttons)
+{
+	static float turn[9] = { 0.0, 20.0, -20.0, 42.0, -42.0, 65.0, -65.0, 88.0, -88.0 };
+	float at = RadToDeg(ArcTangent2(v[1], v[0])), sp = SquareRoot(v[0] * v[0] + v[1] * v[1]), land[3], bl[3], bs = -FAR, q[3];
+	int e = GetClientTeam(c) == CS_TEAM_T ? g_Enemy[c] : 0;
+	if (e && IsClientInGame(e)) GetClientAbsOrigin(e, q); else e = 0;
+	bool hop = sp > 200.0 && g_Skill[c] >= 2, duck;
+	float go = hop ? (sp > MAXPRE ? MAXPRE : sp) * 0.76 : 90.0;
+	for (int i = 0; i < 9; i++) {
+		float a = DegToRad(at + turn[i]);
+		land = p;
+		land[0] += Cosine(a) * go; land[1] += Sine(a) * go;
+		int n = NodeAt(land, 48.0, 100.0);
+		if (n < 0 || g_Info[n] & (3 << 21)) continue;
+		NodePos(n, land);
+		float s = g_Free[n] * 14.0 - FloatAbs(turn[i]) * 0.8 + (e ? Flat(land, q) * 0.35 : 0.0);
+		if (s < bs || (hop ? !Fly(c, p, v, land, 0.0) : !WalkLine(p, land))) continue;
+		bs = s; bl = land; duck = g_FlyDuck;
+	}
+	if (bs <= -FAR) return;
+	if (!hop) { WalkTo(c, p, v, bl, vel, buttons); return; }
+	g_Drifts++;
+	g_HopTo[c] = 0;
+	g_HopPos[c] = bl; g_HopFrom[c] = p; g_HopV[c] = v;
+	g_HopDuck[c] = duck;
+	g_AirAt[c] = GetGameTime();
+	buttons |= IN_JUMP;
+	AirMove(c, p, v, bl[0], bl[1], 0.0, 9999.0, vel, buttons);
+}
+
 // How many more hops the path has room for, coming down at spot k in this direction. Only looks at the map.
 float Hops(int c, int k, const float p[3], float dx, float dy, int depth)
 {
@@ -2006,6 +2058,7 @@ int FindEnemy(int c)
 		if (t == team || t < 2) continue;
 		GetClientAbsOrigin(i, q);
 		float d = GetVectorDistance(p, q);
+		if (i == g_Enemy[c]) d = d * 0.62 - 40.0;               // no jumping from one to the other
 		if (d < bd) { bd = d; best = i; }
 	}
 	return best;
@@ -2068,21 +2121,7 @@ void Think(int c, int &buttons, float vel[3])
 	if (!chase && e && !busy && g_Skill[c] >= 3) {
 		float v[3];
 		GetEntPropVector(c, Prop_Data, "m_vecAbsVelocity", v);
-		if (now < g_FakeTill[c]) {
-			// one way first, then the other
-			float t[3];
-			t = p; t[0] += g_FakeDir[c][0] * 60.0; t[1] += g_FakeDir[c][1] * 60.0;
-			if (WalkLine(p, t)) { WalkTo(c, p, v, t, vel, buttons); return; }
-			g_FakeTill[c] = 0.0;
-		}
 		if (g_GsLeft[c] <= 0 && !g_GsDown[c] && Juke(c, e, p, v, vel, buttons)) return;
-	}
-	// resting: eyes on the one who seeks him
-	if (!chase && e && g_PathN[c] <= 0 && !busy) {
-		float a[3], b[3];
-		GetClientEyePosition(c, a); GetClientEyePosition(e, b);
-		SubtractVectors(b, a, a);
-		Look(c, RadToDeg(ArcTangent2(a[1], a[0])), -RadToDeg(ArcTangent2(a[2], SquareRoot(a[0] * a[0] + a[1] * a[1]))), 260.0);
 	}
 	if (g_JobRun || now < g_NextPlan[c] || g_Way[c] >= 0 || GetEntityMoveType(c) == MOVETYPE_LADDER) return;
 	int src;
@@ -2108,10 +2147,15 @@ void Think(int c, int &buttons, float vel[3])
 		StartSearch(0, src, goal);
 		g_NextPlan[c] = now + (e ? 0.3 : 1.0);
 	} else if (e && g_EnemyNode[c] >= 0) {
-		// T: run when he comes, rest when he is far
 		StartSearch(1, g_EnemyNode[c], -1);
-		g_NextPlan[c] = now + 0.45;
-	} else if (g_PathN[c] == 0) {
+		// all seekers count, not only the nearest
+		for (int i = 1; i <= MaxClients; i++) if (i != e && IsClientInGame(i) && IsPlayerAlive(i) && GetClientTeam(i) == CS_TEAM_CT) {
+			GetClientAbsOrigin(i, q);
+			int m = NodeAt(q, 20.0, 700.0);
+			if (m >= 0) { g_D[1][m] = 0.0; Push(m, 0.0); }
+		}
+		g_NextPlan[c] = now + 0.3;
+	} else if (g_PathN[c] - g_At[c] < 20) {
 		StartSearch(0, src, GetRandomInt(0, g_N - 1));
 		g_NextPlan[c] = now + 1.0;
 	}
@@ -2155,12 +2199,24 @@ void Practise(int c)
 }
 
 // Somewhere the map file does not know, or no way out: shake loose, and after a while back to the nearest spot.
+float EnemyDist(int c, const float p[3]) { float q[3]; if (!IsClientInGame(g_Enemy[c])) return -1.0; GetClientAbsOrigin(g_Enemy[c], q); return GetVectorDistance(p, q); }
+
 bool Lost(int c, int &buttons, float vel[3])
 {
 	float p[3], now = GetGameTime(), q[3];
 	GetClientAbsOrigin(c, p);
 	int here = NodeAt(p, 20.0, 60.0);
 	if (g_cvDebug.IntValue) {
+		// tests: where he stops or turns round all of a sudden, and what he was doing
+		static float ta[MAXPLAYERS + 1], tv[MAXPLAYERS + 1][2];
+		if (now - ta[c] > 0.36) {
+			float v[3];
+			GetEntPropVector(c, Prop_Data, "m_vecAbsVelocity", v);
+			float s0 = SquareRoot(tv[c][0] * tv[c][0] + tv[c][1] * tv[c][1]), s1 = SquareRoot(v[0] * v[0] + v[1] * v[1]);
+			if (now - ta[c] < 0.5 && s0 > 200.0 && GetEntityMoveType(c) != MOVETYPE_LADDER && (s1 < 70.0 || (v[0] * tv[c][0] + v[1] * tv[c][1]) / (s0 * s1) < -0.35))
+				LogToFileEx("addons/sourcemod/logs/kt_bot.log", "%s team %d at %.0f %.0f %.0f way %d type %d st %d hop %d path %d/%d head %.2f planned %.2f ago enemy %.0f ground %d", s1 < 70.0 ? "STOP" : "BACK", GetClientTeam(c), p[0], p[1], p[2], g_Way[c], g_Way[c] >= 0 ? g_WT[g_Way[c]] : -1, g_State[c], g_HopTo[c], g_At[c], g_PathN[c], g_PathHead[c], now - g_PathAt[c], g_Enemy[c] ? EnemyDist(c, p) : -1.0, !!(GetEntityFlags(c) & FL_ONGROUND));
+			ta[c] = now; tv[c][0] = v[0]; tv[c][1] = v[1];
+		}
 		static float at[MAXPLAYERS + 1], was[MAXPLAYERS + 1][3];
 		if (now - at[c] > 1.2) {
 			if (now - at[c] < 2.0 && GetVectorDistance(p, was[c]) < 60.0) {
