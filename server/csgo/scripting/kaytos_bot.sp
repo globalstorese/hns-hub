@@ -28,7 +28,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Bot (CS:GO)",
 	author = "KAYTOS",
 	description = "Learning Hide'n'Seek bot",
-	version = "0.2.1",
+	version = "0.3.0",
 	url = "https://kaytos.xyz"
 };
 
@@ -83,6 +83,7 @@ int g_Heap[MAXN * 4], g_HeapN;
 float g_HeapK[MAXN * 4];
 int g_JobBot, g_JobSet, g_JobGoal;
 bool g_JobRun;
+float g_JobFar = FAR, g_AirAcc = 100.0;
 
 // ---- the bots
 bool g_Bot[MAXPLAYERS + 1];
@@ -99,6 +100,7 @@ float g_SideAt[MAXPLAYERS + 1], g_Turn[MAXPLAYERS + 1], g_Pace[MAXPLAYERS + 1] =
 bool g_WasAir[MAXPLAYERS + 1], g_JumpHeld[MAXPLAYERS + 1], g_Left[MAXPLAYERS + 1];
 float g_StuckAt[MAXPLAYERS + 1], g_StuckPos[MAXPLAYERS + 1][3];
 int g_StuckN[MAXPLAYERS + 1];
+float g_Climb[MAXPLAYERS + 1];            // how he holds the view on this ladder
 int g_Enemy[MAXPLAYERS + 1], g_EnemyNode[MAXPLAYERS + 1];
 float g_SeenAt[MAXPLAYERS + 1], g_StabAt[MAXPLAYERS + 1];
 bool g_Practice[MAXPLAYERS + 1];
@@ -106,12 +108,12 @@ int g_PracticeWay = -1, g_OnlyWay = -1;
 char g_Why[MAXPLAYERS + 1][32];
 float g_Take[MAXPLAYERS + 1][3], g_TakeSp[MAXPLAYERS + 1];
 
-// ---- watching players
-int g_PGround[MAXPLAYERS + 1] = { -1, ... }, g_PN[MAXPLAYERS + 1], g_PSkip[MAXPLAYERS + 1], g_PCount[MAXPLAYERS + 1];
-float g_PTake[MAXPLAYERS + 1][3], g_PVel[MAXPLAYERS + 1][3], g_PAt[MAXPLAYERS + 1], g_PPts[MAXPLAYERS + 1][MOVE_PTS * 3], g_PLast[MAXPLAYERS + 1][3];
+// ---- watching players (slots after 65: the players of a recording)
+int g_PGround[132] = { -1, ... }, g_PN[132], g_PSkip[132], g_PCount[132];
+float g_PTake[132][3], g_PVel[132][3], g_PAt[132], g_PPts[132][MOVE_PTS * 3], g_PLast[132][3];
 float g_PMoved[MAXPLAYERS + 1];
-bool g_POff[MAXPLAYERS + 1];
-bool g_PAir[MAXPLAYERS + 1], g_PBad[MAXPLAYERS + 1];
+bool g_POff[132];
+bool g_PAir[132], g_PBad[132];
 
 ConVar g_cvOn, g_cvPractice, g_cvMax, g_cvLearn, g_cvDebug, g_cvBudget, g_cvTurn, g_cvQuota, g_cvSelf;
 int g_Want;                    // bots asked for by players
@@ -127,7 +129,10 @@ bool g_Self, g_Gs;
 bool g_GsDown[MAXPLAYERS + 1];
 int g_HopTo[MAXPLAYERS + 1] = { -1, ... };
 bool g_HopDuck[MAXPLAYERS + 1], g_FlyDuck;
-float g_FlyHit[3], g_LeapTo[3];
+float g_FlyHit[3], g_LeapTo[3], g_Far0[MAXPLAYERS + 1];
+int g_CutTo[MAXPLAYERS + 1] = { -1, ... }, g_ChaseTo[MAXPLAYERS + 1];
+int g_RoutesRun, g_Cuts, g_Jukes, g_FreeHops, g_Fakes, g_StabN, g_StabHit;
+float g_JukeAt[MAXPLAYERS + 1], g_FakeTill[MAXPLAYERS + 1], g_FakeDir[MAXPLAYERS + 1][3];
 int g_Free[MAXN];                      // steps to the nearest wall or edge, up to 5
 int g_Bumps;
 float g_HopPos[MAXPLAYERS + 1][3], g_HopFrom[MAXPLAYERS + 1][3], g_HopV[MAXPLAYERS + 1][3], g_JobV[2];
@@ -139,6 +144,8 @@ int g_GsLeft[MAXPLAYERS + 1], g_GsHops, g_Why2[6];
 ConVar g_cvKeep;
 int g_DeadFor[MAXPLAYERS + 1];
 float g_RestTill[MAXPLAYERS + 1], g_LostAt[MAXPLAYERS + 1], g_LostPos[MAXPLAYERS + 1][3];
+
+#include "kaytos_bot_routes.inc"
 
 // ---------------------------------------------------------------------------
 // start / files
@@ -161,7 +168,7 @@ public void OnPluginStart()
 	g_cvMax = CreateConVar("kt_bot_max", "3", "Most bots at the same time", _, true, 0.0, true, 8.0);
 	g_cvLearn = CreateConVar("kt_bot_learn", "1", "1 = learn ways and tricks from players", _, true, 0.0, true, 1.0);
 	g_cvDebug = CreateConVar("kt_bot_debug", "0", "1 = tell what the bot does in the server console", _, true, 0.0, true, 2.0);
-	g_cvBudget = CreateConVar("kt_bot_budget", "2500", "Spots the route search looks at per tick", _, true, 200.0, true, 20000.0);
+	g_cvBudget = CreateConVar("kt_bot_budget", "5000", "Spots the route search looks at per tick", _, true, 200.0, true, 20000.0);
 	g_cvTurn = CreateConVar("kt_bot_turn", "330", "How fast the bot turns in air strafes, degrees per second", _, true, 60.0, true, 1000.0);
 	g_cvPractice.SetBounds(ConVarBound_Upper, true, 10.0);      // an older version left 1 here
 	g_cvKeep = CreateConVar("kt_bot_keep", "0", "Bots to bring back after a reload of the plugin", FCVAR_DONTRECORD);
@@ -172,6 +179,7 @@ public void OnPluginStart()
 	RegServerCmd("kt_botinfo", Cmd_Info, "What the bot knows and does");
 	RegServerCmd("kt_bottest", Cmd_Test, "Practise one way: kt_bottest <way|-1>");
 	RegServerCmd("kt_botways", Cmd_Ways, "Ways with tries: kt_botways [from]");
+	RegServerCmd("kt_botstudy", Cmd_Study, "Learn from a recording: kt_botstudy <file in data/kt_moves>");
 	HookEvent("player_death", Event_Death);
 	HookEvent("player_spawn", Event_Spawn);
 	CreateTimer(1.0, Timer_Manage, _, TIMER_REPEAT);
@@ -261,6 +269,7 @@ void LoadMap()
 	g_BaseL = g_L;
 	LoadLearned();
 	LoadHide();
+	LoadRoutes();
 	WriteNav();
 	g_CheckAt = g_Blocked = 0;
 	g_Ready = true;
@@ -365,6 +374,7 @@ void Save()
 	if (!g_Ready || !g_Dirty) return;
 	g_Dirty = false;
 	SaveHide();
+	SaveRoutes();
 	char path[PLATFORM_MAX_PATH], tmp[PLATFORM_MAX_PATH];
 	BuildPath(Path_SM, path, sizeof(path), "data/kt_bots");
 	if (!DirExists(path)) CreateDirectory(path, 511);
@@ -583,7 +593,7 @@ float WayRate(int l)
 	// a guess before he has tried: what he works out himself 0.7, what a player has shown 0.6
 	float best = 0.0;
 	int any = WayTries(l);
-	if (!any) return g_WT[l] == WAY_DOWN ? 0.4 : g_WT[l] == WAY_MOVE ? 0.6 : g_WT[l] == WAY_JUMP && g_WV[l] > 277.0 ? 0.5 : 0.8;
+	if (!any) return g_WT[l] == WAY_DOWN ? 0.4 : g_WT[l] == WAY_MOVE ? g_WV[l] > 305.0 ? 0.2 : 0.6 : g_WT[l] == WAY_JUMP && g_WV[l] > 277.0 ? 0.5 : 0.8;
 	for (int k = 0; k < VARIANTS; k++) if (g_Try[l][k]) {
 		float r = (g_Ok[l][k] + 1.0) / (g_Try[l][k] + 1.6);
 		if (r > best) best = r;
@@ -641,11 +651,11 @@ int Pop()
 
 void StartSearch(int set, int src, int goal)
 {
-	g_JobSet = set; g_JobGoal = goal;
+	g_JobSet = set; g_JobGoal = goal; g_JobFar = FAR;
 	for (int n = 0; n < g_N; n++) { g_D[set][n] = FAR; g_Done[n] = false; }
 	g_HeapN = 0;
 	g_D[set][src] = 0.0;
-	g_From[src] = -1;
+	if (!set) g_From[src] = -1;
 	Push(src, 0.0);
 	g_JobRun = true;
 }
@@ -712,9 +722,25 @@ void CheckMap()
 	if (g_CheckAt >= g_N) PrintToServer("[kt_bot] map checked: %d steps are blocked", g_Blocked);
 }
 
+// how long the server takes for a tick, and how much of it is the route search
+float g_FrameAt, g_FrameSum, g_FrameMax, g_WorkSum, g_WorkMax;
+int g_FrameN, g_FrameLate;
+
 public void OnGameFrame()
 {
+	float t0 = GetEngineTime(), gap = t0 - g_FrameAt;
+	g_FrameAt = t0;
+	if (gap < 1.0) { g_FrameSum += gap; g_FrameN++; if (gap > g_FrameMax) g_FrameMax = gap; if (gap > g_Dt * 1.6) g_FrameLate++; }
+	Frame();
+	float work = GetEngineTime() - t0;
+	g_WorkSum += work;
+	if (work > g_WorkMax) g_WorkMax = work;
+}
+
+void Frame()
+{
 	FeedSample();
+	if (g_Ready) StudyFrame();
 	if (g_Ready && g_CheckAt < g_N) CheckMap();
 	if (!g_Ready || !g_JobRun) return;
 	int budget = g_cvBudget.IntValue, set = g_JobSet;
@@ -724,8 +750,8 @@ public void OnGameFrame()
 		int n = Pop();
 		if (g_Done[n]) continue;
 		g_Done[n] = true;
-		if (n == g_JobGoal) { found = true; break; }
 		float d = g_D[set][n];
+		if (n == g_JobGoal || d > g_JobFar) { found = true; break; }
 		for (int k = 0; k < 8; k++) {
 			int m = g_Nb[n * 8 + k];
 			if (m < 0 || g_Done[m]) continue;
@@ -733,11 +759,11 @@ public void OnGameFrame()
 			if (g_Info[m] & (1 << 21)) c *= 2.5;         // crouching is slow
 			else if (g_Free[m] < 4) c *= g_Free[m] == 0 ? 2.0 : g_Free[m] == 1 ? 1.55 : g_Free[m] == 2 ? 1.25 : 1.1;    // not along walls and edges
 			if (g_Info[m] & (1 << 22)) c *= 2.0;         // wading is slow
-			if (g_Heat[m] > 40) c *= 0.75;               // where players run
+			{ int fl = g_Flow[n * 8 + k]; if (fl) c *= fl > 7 ? 0.62 : fl > 2 ? 0.72 : 0.85; else if (g_Heat[m] > 40) c *= 0.85; }               // where players run
 			if (!set && d < 0.9) {                       // turning round costs all his speed
 				static float ux[8] = { 1.0, 0.707, 0.0, -0.707, -1.0, -0.707, 0.0, 0.707 }, uy[8] = { 0.0, 0.707, 1.0, 0.707, 0.0, -0.707, -1.0, -0.707 };
 				float dot = ux[k] * g_JobV[0] + uy[k] * g_JobV[1];
-				if (dot < 0.6) c *= 1.0 + (0.6 - dot) * 0.7 * (FloatAbs(g_JobV[0]) + FloatAbs(g_JobV[1]) > 0.5 ? 1.0 : 0.0);
+				if (dot < 0.6) c *= 1.0 + (0.6 - dot) * 1.0 * (FloatAbs(g_JobV[0]) + FloatAbs(g_JobV[1]) > 0.5 ? 1.0 : 0.0);
 			}
 			if (g_Bad[m]) c += (g_Bad[m] > 20 ? 20 : g_Bad[m]) * 0.08;
 			c += d;
@@ -747,6 +773,7 @@ public void OnGameFrame()
 			int m = g_WB[l];
 			if (g_Done[m]) continue;
 			float c = d + WayCost(l);
+			if (set && (g_WT[l] == WAY_MOVE || g_WV[l] > 250.0)) c += 1.0;          // few seekers dare that jump
 			if (c < g_D[set][m]) { g_D[set][m] = c; if (!set) { g_From[m] = n; g_FromWay[m] = l; } Push(m, c); }
 		}
 	}
@@ -754,10 +781,11 @@ public void OnGameFrame()
 	g_JobRun = false;
 	int bot = g_JobBot;
 	if (!IsMine(bot) || !IsPlayerAlive(bot)) return;
+	if (GetClientTeam(bot) == CS_TEAM_CT && ChaseDone(bot, set)) return;
 	if (set == 1) {
 		int self = SelfNode(bot);
 		float he = g_D[1][self], now = GetGameTime();
-		if (g_PathN[bot] <= 0 && he > 4.0 && now < g_RestTill[bot]) { g_NextPlan[bot] = now + 0.3; return; }
+		if (g_PathN[bot] <= 0 && he > (now - g_SeenAt[bot] > 1.5 ? 2.6 : 4.0) && now < g_RestTill[bot]) { g_NextPlan[bot] = now + 0.3; return; }
 		// under way to a place that is still good: keep going
 		if (g_PathN[bot] > 0 && g_Goal[bot] >= 0 && g_D[1][g_Goal[bot]] > 4.0 && he > 1.2) { g_NextPlan[bot] = now + 0.4; return; }
 		g_RestTill[bot] = now + GetRandomFloat(0.3, 2.2);
@@ -765,7 +793,7 @@ public void OnGameFrame()
 		return;
 	}
 	int goal = g_JobGoal;
-	if (goal < 0) goal = PickHide(bot);
+	if (goal < 0) { goal = PickHide(bot); if (TakeRoute(bot)) return; }
 	if (goal >= 0 && g_D[0][goal] < FAR) TakePath(bot, goal);
 	else if (goal >= 0 && (goal = Nearest(goal, SelfNode(bot))) >= 0) TakePath(bot, goal);
 	else { strcopy(g_Why[bot], sizeof(g_Why[]), "no way there"); g_NextPlan[bot] = GetGameTime() + 0.5; }
@@ -796,6 +824,53 @@ int Nearest(int goal, int self)
 	return best;
 }
 
+// A seeker's search is done. First how long he needs to the hider; if that is long, where the hider can be in the
+// next seconds, and from that a place to cut him off. With two seekers one hunts and the other closes the way out.
+bool ChaseDone(int bot, int set)
+{
+	int e = g_Enemy[bot], en = set ? g_ChaseTo[bot] : g_JobGoal;             // he runs on while this is worked out
+	if (!e || en < 0 || !IsClientInGame(e) || !IsPlayerAlive(e)) return false;
+	if (set == 0) {
+		g_Far0[bot] = g_D[0][en];
+		g_CutTo[bot] = g_D[0][en] < 0.9 ? -1 : g_CutTo[bot];
+		g_ChaseTo[bot] = en;
+		if (g_D[0][en] < 0.9 || g_D[0][en] >= FAR || g_Skill[bot] < 3) return false;
+		StartSearch(1, en, -1);
+		g_JobFar = 3.4;
+		return true;
+	}
+	float ev[3], ep[3], bp[3], q[3], sp, T0 = g_Far0[bot];
+	GetEntPropVector(e, Prop_Data, "m_vecAbsVelocity", ev);
+	GetClientAbsOrigin(e, ep);
+	GetClientAbsOrigin(bot, bp);
+	sp = SquareRoot(ev[0] * ev[0] + ev[1] * ev[1]);
+	// does a mate hunt him already, from nearer?
+	int mate;
+	float md = Flat(bp, ep), mp[3];
+	for (int i = 1; i <= MaxClients; i++) if (i != bot && IsClientInGame(i) && IsPlayerAlive(i) && GetClientTeam(i) == CS_TEAM_CT) { GetClientAbsOrigin(i, q); if (Flat(q, ep) < md - 40.0 && Flat(q, ep) < 900.0) { md = Flat(q, ep); mate = i; mp = q; } }
+	float dx = ev[0], dy = ev[1], dl = sp;
+	if (mate && sp < 150.0) { dx = ep[0] - mp[0]; dy = ep[1] - mp[1]; dl = SquareRoot(dx * dx + dy * dy); }
+	int best = -1;
+	float bs = sp > 150.0 || mate ? -T0 * 1.3 : -T0 * 0.45;
+	if (dl > 1.0) { dx /= dl; dy /= dl; } else dx = dy = 0.0;
+	if (bs < -0.6) for (int n = GetRandomInt(0, 2); n < g_N; n += 3) {
+		float t1 = g_D[1][n], t0 = g_D[0][n];
+		if (t1 < 0.45 || t1 > 3.3 || t0 > t1 - 0.05 || g_Info[n] & (3 << 21)) continue;
+		NodePos(n, q);
+		float x = q[0] - ep[0], y = q[1] - ep[1], l = SquareRoot(x * x + y * y);
+		float ahead = l > 1.0 ? (x * dx + y * dy) / l : 0.0;
+		if (ahead < 0.25) continue;
+		float s = -t1 * 0.75 + ahead * 0.9 - 0.55 + (g_Heat[n] > 40 ? 0.25 : g_Heat[n] > 5 ? 0.12 : 0.0);
+		if (g_CutTo[bot] >= 0) { float o[3]; NodePos(g_CutTo[bot], o); if (Flat(o, q) < 160.0) s += 0.45; }
+		if (mate && IsMine(mate) && g_CutTo[mate] >= 0) { float o[3]; NodePos(g_CutTo[mate], o); if (Flat(o, q) < 350.0) s -= 0.8; }
+		if (s > bs) { bs = s; best = n; }
+	}
+	g_CutTo[bot] = best;
+	if (best >= 0) g_Cuts++;
+	TakePath(bot, best >= 0 ? best : en);
+	return true;
+}
+
 int PickHide(int bot)
 {
 	int best = -1, any = -1, mates;
@@ -818,6 +893,7 @@ int PickHide(int bot)
 		s += GetURandomFloat() * 0.8;
 		if (s > bs) { bs = s; best = n; }
 	}
+	g_PickS = bs;
 	if (best < 0 || g_D[0][best] < 0.3 && g_D[1][best] < 2.5) best = any;
 	return best;
 }
@@ -831,6 +907,19 @@ void TakePath(int bot, int goal)
 	for (int k = 0; k < n; k++) { g_Path[bot][k] = tmp[n - 1 - k]; g_PathWay[bot][k] = way[n - 1 - k]; }
 	g_PathN[bot] = n;
 	g_At[bot] = 0;
+	if (g_RouteOf[bot] >= 0) g_RouteOf[bot] = -1;
+	// from a standstill with the seeker watching and time to spare: sometimes a step the wrong way first
+	int e = g_Enemy[bot];
+	if (g_Skill[bot] >= 3 && n > 14 && e && GetClientTeam(bot) == CS_TEAM_T && GetGameTime() > g_FakeTill[bot] + 6.0 && GetURandomFloat() < 0.5 && g_D[1][g_Path[bot][0]] > 1.4 && g_D[1][g_Path[bot][0]] < 5.0 && IsClientInGame(e) && Sees(bot, e)) {
+		float v[3], a[3], b[3];
+		GetEntPropVector(bot, Prop_Data, "m_vecAbsVelocity", v);
+		if (v[0] * v[0] + v[1] * v[1] < 14400.0 && GetEntityFlags(bot) & FL_ONGROUND) {
+			NodePos(g_Path[bot][0], a); NodePos(g_Path[bot][8], b);
+			SubtractVectors(a, b, a);
+			a[2] = 0.0;
+			if (NormalizeVector(a, a) > 20.0) { g_FakeDir[bot] = a; g_FakeTill[bot] = GetGameTime() + GetRandomFloat(0.28, 0.45); g_Fakes++; }
+		}
+	}
 	if (g_HopTo[bot] >= 0) g_HopTo[bot] = 0;            // still in the air: this path starts where he lands
 	g_Goal[bot] = goal;
 	if (g_State[bot] == ST_RUNUP) g_State[bot] = ST_WALK;
@@ -889,6 +978,7 @@ void ResetBot(int c)
 	g_SeenAt[c] = 0.0;
 	g_EnemyNode[c] = -1;
 	g_Side[c] = 1;
+	g_CutTo[c] = g_RouteOf[c] = g_HopTo[c] = -1;
 	g_LostAt[c] = GetGameTime();
 }
 
@@ -903,7 +993,7 @@ public void Event_Death(Event e, const char[] n, bool d)
 {
 	int c = GetClientOfUserId(e.GetInt("userid")), by = GetClientOfUserId(e.GetInt("attacker"));
 	if (c && by && by != c && IsClientInGame(c) && g_Ready) { float at[3]; GetClientAbsOrigin(c, at); g_HideCaught[BoxOf(at)]++; g_Dirty = true; }
-	if (IsMine(by) && by != c) { g_Caught++; if (g_cvDebug.IntValue) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "caught %N", c); }
+	if (IsMine(by) && by != c) { g_Caught++; g_StabHit++; if (g_cvDebug.IntValue) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "caught %N", c); }
 	else if (IsMine(c) && g_cvDebug.IntValue) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "bot died by %d", by);
 	if (IsMine(c)) { if (g_Way[c] >= 0 && g_State[c] == ST_AIR && !GetClientOfUserId(e.GetInt("attacker"))) Result(c, false, "died"); ResetBot(c); }
 }
@@ -931,6 +1021,9 @@ void NoteHiders()
 
 public Action Timer_Manage(Handle t)
 {
+	static ConVar aa;
+	if (aa == null) aa = FindConVar("sv_airaccelerate");
+	if (aa != null && aa.FloatValue > 1.0) g_AirAcc = aa.FloatValue;
 	NoteHiders();
 	int have, humans = Humans();
 	for (int i = 1; i <= MaxClients; i++) if (IsMine(i)) have++;
@@ -990,7 +1083,8 @@ public Action Cmd_Bot(int client, int args)
 
 void Stats(int client)
 {
-	if (!client) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "checked %d of %d, blocked %d, bumps %d, gs hops %d, no hop: end %d, reach %d, wall %d, hops %d", g_CheckAt, g_N, g_Blocked, g_Bumps, g_GsHops, g_Why2[0], g_Why2[1], g_Why2[3], g_Why2[2]);
+	if (!client) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "checked %d of %d, blocked %d, bumps %d, gs hops %d, no hop: end %d, reach %d, wall %d, hops %d | routes %d run %d, cuts %d, jukes %d, fakes %d, free hops %d, stabs %d hit %d | tick %.2f ms, longest %.1f, late %.2f%%, search %.2f ms, longest %.1f", g_CheckAt, g_N, g_Blocked, g_Bumps, g_GsHops, g_Why2[0], g_Why2[1], g_Why2[3], g_Why2[2], g_RN, g_RoutesRun, g_Cuts, g_Jukes, g_Fakes, g_FreeHops, g_StabN, g_StabHit, g_FrameSum / (g_FrameN + 1) * 1000.0, g_FrameMax * 1000.0, 100.0 * g_FrameLate / (g_FrameN + 1), g_WorkSum / (g_FrameN + 1) * 1000.0, g_WorkMax * 1000.0);
+	if (!client) { g_FrameSum = g_FrameMax = g_WorkSum = g_WorkMax = 0.0; g_FrameN = g_FrameLate = 0; }
 	int tried, mastered, never;
 	for (int l = 0; l < g_L; l++) if (WayTries(l)) { tried++; float r = WayRate(l); if (r > 0.75) mastered++; if (!WayOks(l) && WayTries(l) > 5) never++; }
 	ReplyToCommand(client, " \x04[KAYTOS]\x01 %d ways tried, %d mastered, %d it cannot do. %d moves learned from players (%d seen), %d hiding places known.", tried, mastered, never, g_MoveN, g_Seen, g_PlaceCount);
@@ -1092,7 +1186,8 @@ void AirMove(int c, const float p[3], const float v[3], float tx, float ty, floa
 		float goal = high < low ? low : high, ex = dx * goal - v[0], ey = dy * goal - v[1], el = SquareRoot(ex * ex + ey * ey);
 		g_Turn[c] *= 0.85;
 		Look(c, to, 8.0, 300.0);
-		if (el > 1.0) Wish(c, ex / el, ey / el, el * 3.0 > 450.0 ? 450.0 : el * 3.0 < 40.0 ? 40.0 : el * 3.0, vel, buttons);
+		// a full key against him stops him dead in one tick: only as much as it takes
+		if (el > 1.0) Wish(c, ex / el, ey / el, (el > 11.0 ? 11.0 : el) / (g_AirAcc * g_Dt), vel, buttons);
 		return;
 	}
 	// how fast the mouse goes in this strafe, and how far past the target before he turns back
@@ -1101,7 +1196,7 @@ void AirMove(int c, const float p[3], const float v[3], float tx, float ty, floa
 	float swing = rate * 0.065;
 	if (len < 170.0) swing *= len / 170.0;
 	if (swing < 2.5) swing = 2.5;
-	if (FloatAbs(diff) > 30.0) rate *= 1.5;                                       // round a corner
+	if (FloatAbs(diff) > 30.0) rate *= FloatAbs(diff) > 50.0 ? 1.8 : 1.5;                                       // round a corner
 	if (sp * 1.02 > high) { rate *= 0.4; swing *= 0.5; }
 	int side = g_Side[c];
 	if (diff > swing) side = 1; else if (diff < -swing) side = -1;
@@ -1117,14 +1212,14 @@ void AirMove(int c, const float p[3], const float v[3], float tx, float ty, floa
 	if (off * g_Side[c] < -20.0 || off * g_Side[c] > 60.0) { Look(c, at, 6.0, 420.0, true); Wish(c, Cosine(DegToRad(at + g_Side[c] * 86.0)), Sine(DegToRad(at + g_Side[c] * 86.0)), 450.0, vel, buttons); return; }
 	if (off * g_Side[c] > 8.0) {
 		// the eyes are already round the corner: bring him after them, a little a tick - all at once costs his speed
-		float w = DegToRad(at + g_Side[c] * 96.0);
-		Wish(c, Cosine(w), Sine(w), 450.0, vel, buttons);
+		float w = DegToRad(at + g_Side[c] * 91.0);
+		Wish(c, Cosine(w), Sine(w), sp * 0.075 / (g_AirAcc * g_Dt), vel, buttons);
 		return;
 	}
 	g_Yaw[c] = Norm(g_Yaw[c] + g_Turn[c] * g_Dt);
 	g_Pitch[c] += (6.0 - g_Pitch[c]) * 5.0 * g_Dt;
-	int key = g_Turn[c] > 0.0 ? 1 : -1;
-	if (FloatAbs(g_Turn[c]) < 25.0) return;                                       // between two strafes: no key
+	int key = g_Side[c];
+	if (g_Turn[c] * key < 25.0) return;                                       // between two strafes: no key
 	vel[1] = key > 0 ? -450.0 : 450.0;
 	buttons |= key > 0 ? IN_MOVELEFT : IN_MOVERIGHT;
 }
@@ -1142,6 +1237,16 @@ void Burst(int c, const float v[3], float x, float y, float most, float vel[3], 
 }
 
 bool CanGs() { return g_Gs && KGs_On(); }
+
+// How much longer the curve is than the straight line, flying in direction v to a point at (x, y)
+float Bend(const float v[3], float x, float y)
+{
+	float a = FloatAbs(Norm(RadToDeg(ArcTangent2(y, x) - ArcTangent2(v[1], v[0]))));
+	if (a < 5.0) return 1.0;
+	if (a > 100.0) a = 100.0;
+	a = DegToRad(a);
+	return a / Sine(a);
+}
 
 // how far he can run on behind a landing spot: that much too fast is no problem
 float RunOut(int n, float x, float y, float most)
@@ -1199,13 +1304,15 @@ void StartWay(int c, int l)
 	g_WayAt[c] = GetGameTime();
 	// the run-up that worked best, now and then another one
 	int v = 0;
-	if (g_WT[l] == WAY_JUMP) {
+	if (g_WT[l] == WAY_JUMP || g_WT[l] == WAY_MOVE) {
 		float best = -1.0;
 		for (int k = 0; k < VARIANTS; k++) { float r = (g_Ok[l][k] + 1.0) / (g_Try[l][k] + 1.5) - k * 0.001; if (r > best) { best = r; v = k; } }
 		if (g_Practice[c] && GetURandomFloat() < 0.2) v = GetRandomInt(0, VARIANTS - 1);
 	}
 	g_Var[c] = v;
 	g_Run[c] = a;
+	if (g_WT[l] == WAY_UP) g_Climb[c] = GetRandomFloat(-1.0, 12.0);
+	if (g_WT[l] == WAY_UP) g_Room[c] = RunOut(g_WB[l], -g_LadBox[g_WX[l]][6], -g_LadBox[g_WX[l]][7], 100.0);
 	if (g_WT[l] == WAY_UP || g_WT[l] == WAY_DOWN || g_WT[l] == WAY_SWIM) { SetState(c, ST_GO); return; }
 	Aim(g_WB[l], b);
 	float d[3];
@@ -1221,7 +1328,7 @@ void StartWay(int c, int l)
 		// the longest run-up, straight behind the jump or at an angle (he turns in the air)
 		static float turn[9] = { 0.0, 15.0, -15.0, 30.0, -30.0, 45.0, -45.0, 60.0, -60.0 };
 		float most = v == 2 ? 260.0 : 150.0, top = -FAR, room, base = RadToDeg(ArcTangent2(d[1], d[0]));
-		for (int q = 0; q < (g_WT[l] == WAY_MOVE ? 3 : 9); q++) {
+		for (int q = 0; q < (g_WT[l] == WAY_MOVE ? v == 1 ? 7 : 3 : 9); q++) {
 			float x[3], r[3], got = 0.0, at[3];
 			x[0] = Cosine(DegToRad(base + turn[q])); x[1] = Sine(DegToRad(base + turn[q]));
 			at = a;
@@ -1369,9 +1476,9 @@ void MoveBot(int c, int &buttons, float vel[3])
 		if (g_HopDuck[c] && now - g_AirAt[c] > 0.08 && air > 0.09) buttons |= IN_DUCK;
 		if (x * v[0] + y * v[1] < 0.0) { g_Turn[c] *= 0.9; return; }
 		if (room > 150.0) room = 150.0;
-		float top = g_Skill[c] == 3 ? 420.0 : g_Skill[c] == 2 ? 330.0 : 280.0, high = (left + room + 12.0) / air;
+		float top = g_Skill[c] == 3 ? 420.0 : g_Skill[c] == 2 ? 330.0 : 280.0, high = (left * Bend(v, x, y) + room + 12.0) / air;
 		if (high > top) high = top > sp ? top : sp;
-		AirMove(c, p, v, q[0], q[1], (left - 14.0) / air, high, vel, buttons);
+		AirMove(c, p, v, q[0], q[1], (left * Bend(v, x, y) - 14.0) / air, high, vel, buttons);
 		return;
 	}
 	if (g_PathN[c] <= 0) { g_HopTo[c] = -1; return; }
@@ -1409,6 +1516,14 @@ void MoveBot(int c, int &buttons, float vel[3])
 			AirMove(c, p, v, q[0], q[1], 0.0, 9999.0, vel, buttons);
 			return;
 		}
+		if (landed && sp > 225.0 && FreeHop(c, p, v, at)) {
+			g_HopFrom[c] = p; g_HopV[c] = v;
+			buttons |= IN_JUMP;
+			g_AirAt[c] = now;
+			g_FreeHops++;
+			AirMove(c, p, v, g_HopPos[c][0], g_HopPos[c][1], 0.0, 9999.0, vel, buttons);
+			return;
+		}
 		if (landed) {
 			g_Why2[-k]++;
 			if (g_cvDebug.IntValue) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "NOHOP %d at %.0f %.0f %.0f v %.0f %.0f to %.0f %.0f %.0f hit %.0f %.0f %.0f path %d/%d", k, p[0], p[1], p[2], v[0], v[1], g_LeapTo[0], g_LeapTo[1], g_LeapTo[2], g_FlyHit[0], g_FlyHit[1], g_FlyHit[2], at, g_PathN[c]);
@@ -1436,6 +1551,7 @@ void MoveBot(int c, int &buttons, float vel[3])
 	NodePos(g_Path[c][to], t);
 	bool way = to + 1 < g_PathN[c] && g_PathWay[c][to + 1] >= 0;
 	float left = Flat(p, t), most = g_Skill[c] == 3 ? 420.0 : g_Skill[c] == 2 ? 330.0 : 280.0;
+	if (g_RouteOf[c] >= 0 && at > g_PathN[c] * 3 / 4) { g_ROk[g_RouteOf[c]]++; g_RouteOf[c] = -1; }
 	if (to >= g_PathN[c] - 1 && left < 20.0 && ground) { g_PathN[c] = 0; return; }
 	if (duck && ground) buttons |= IN_DUCK;
 	if (!ground) {
@@ -1529,19 +1645,145 @@ int Leap(int c, const float p[3], const float v[3], int at)
 		if (dz > 48.0 || dz < -190.0) continue;
 		any = 1;
 		float t = AirLeft(p[2], JUMP_V, b[2]), d = Flat(p, b);
-		if (d < sp * t * 0.72 || d > sp * t * 1.1 + 10.0) continue;
-		if (((b[0] - p[0]) * v[0] + (b[1] - p[1]) * v[1]) / (d * (SquareRoot(v[0] * v[0] + v[1] * v[1]) + 1.0)) < 0.35) continue;
+		if (d < 1.0 || d > sp * t * 1.1 + 10.0) continue;
+		float dot = ((b[0] - p[0]) * v[0] + (b[1] - p[1]) * v[1]) / (d * (SquareRoot(v[0] * v[0] + v[1] * v[1]) + 1.0));
+		// round a bend he comes less far
+		if (dot < 0.05 || d < sp * t * (0.72 - (1.0 - dot) * 0.24)) continue;
 		can[n++] = k;
 	}
 	if (!n) return any ? -1 : 0;
-	for (int i = 0; i < 5; i++) {
-		int k = can[n - 1 - (n - 1) * i / 4];
-		NodePos(g_Path[c][k], b);
+	// of the places he can come down on, the one with the most good hops after it
+	float val[40];
+	for (int i = 0; i < n; i++) {
+		NodePos(g_Path[c][can[i]], b);
+		val[i] = Hops(c, can[i], b, b[0] - p[0], b[1] - p[1], 3) + float(can[i] - at) * 0.012;
+		if (g_Free[g_Path[c][can[i]]] < 2) val[i] -= 0.25;
+	}
+	for (int i = 0; i < 6 && i < n; i++) {
+		int m = 0;
+		for (int k = 1; k < n; k++) if (val[k] > val[m]) m = k;
+		if (val[m] < -50.0) break;
+		val[m] = -99.0;
+		// its neighbours are nearly the same: not twice the same trace
+		if (m > 0) val[m - 1] -= 0.4;
+		if (m < n - 1) val[m + 1] -= 0.4;
+		NodePos(g_Path[c][can[m]], b);
 		g_LeapTo = b;
-		if (Fly(c, p, v, b, 0.0)) return k;
-		if (n < 5 && i >= n - 1) break;
+		if (Fly(c, p, v, b, 0.0)) return can[m];
 	}
 	return -3;
+}
+
+// No spot of the path fits a hop with the speed he has: one beside it, from where he gets back on it further on.
+// Keeps the speed round corners.
+bool FreeHop(int c, const float p[3], const float v[3], int at)
+{
+	static float turn[7] = { 0.0, 20.0, -20.0, 45.0, -45.0, 70.0, -70.0 };
+	float at0 = RadToDeg(ArcTangent2(v[1], v[0])), sp = SquareRoot(v[0] * v[0] + v[1] * v[1]), q[3], land[3], bs = -70.0, bl[3];
+	if (sp > MAXPRE) sp = MAXPRE;
+	int bn = -1, bk;
+	for (int i = 0; i < 7; i++) {
+		float a = DegToRad(at0 + turn[i]);
+		land = p;
+		land[0] += Cosine(a) * sp * 0.76; land[1] += Sine(a) * sp * 0.76;
+		int n = NodeAt(land, 48.0, 100.0);
+		if (n < 0 || g_Free[n] < 2 || g_Info[n] & (3 << 21)) continue;
+		NodePos(n, land);
+		float sum, z[3];
+		z = p;
+		for (int k = at + 1; k < g_PathN[c] && k < at + 60; k++) {
+			if (g_PathWay[c][k] >= 0) break;
+			NodePos(g_Path[c][k], q);
+			sum += Flat(z, q);
+			z = q;
+			if ((k - at) % 3) continue;
+			float s = sum - Flat(land, q) * 1.05 - FloatAbs(turn[i]) * 0.5;
+			if (s > bs && k > at + 1 && WalkLine(land, q)) { bs = s; bn = n; bk = k; bl = land; }
+		}
+	}
+	if (bn < 0 || !Fly(c, p, v, bl, 0.0)) return false;
+	g_Path[c][bk - 1] = bn;
+	g_PathWay[c][bk - 1] = g_PathWay[c][bk] = -1;
+	g_At[c] = bk - 1;
+	g_HopTo[c] = bk - 1;
+	g_HopPos[c] = bl;
+	g_HopDuck[c] = g_FlyDuck;
+	return true;
+}
+
+// The seeker is on him: one hop to the side he is not going to, as late as it can be.
+bool Juke(int c, int e, const float p[3], const float v[3], float vel[3], int &buttons)
+{
+	float q[3], ev[3], now = GetGameTime(), sp = SquareRoot(v[0] * v[0] + v[1] * v[1]);
+	if (now < g_JukeAt[c] || sp < 170.0) return false;
+	GetClientAbsOrigin(e, q);
+	float x = p[0] - q[0], y = p[1] - q[1], d = SquareRoot(x * x + y * y);
+	if (d > 210.0 || d < 1.0 || FloatAbs(p[2] - q[2]) > 70.0) return false;
+	GetEntPropVector(e, Prop_Data, "m_vecAbsVelocity", ev);
+	if (((ev[0] - v[0]) * x + (ev[1] - v[1]) * y) / d < 60.0) return false;      // he does not come nearer
+	static float turn[8] = { 25.0, -25.0, 45.0, -45.0, 65.0, -65.0, 0.0, 85.0 };
+	float at = RadToDeg(ArcTangent2(v[1], v[0])), land[3], bl[3], bs = -FAR, go = sp > MAXPRE ? MAXPRE : sp;
+	int bn = -1;
+	bool bd;
+	for (int i = 0; i < 8; i++) {
+		float a = DegToRad(at + turn[i]);
+		land = p;
+		land[0] += Cosine(a) * go * 0.76; land[1] += Sine(a) * go * 0.76;
+		int n = NodeAt(land, 48.0, 190.0);
+		if (n < 0 || g_Free[n] < 1 || g_Info[n] & (3 << 21)) continue;
+		NodePos(n, land);
+		// where the seeker is then, and which way he flies: far away and across his line
+		float fx = q[0] + ev[0] * 0.65, fy = q[1] + ev[1] * 0.65, gx = land[0] - fx, gy = land[1] - fy;
+		float s = SquareRoot(gx * gx + gy * gy) + g_Free[n] * 12.0 + FloatAbs(land[2] - p[2]) * 0.4 + GetRandomFloat(0.0, 25.0);
+		if (s < bs) continue;
+		if (!Fly(c, p, v, land, 0.0)) continue;
+		bs = s; bl = land; bn = n; bd = g_FlyDuck;
+	}
+	if (bn < 0) return false;
+	g_JukeAt[c] = now + 1.1;
+	g_Jukes++;
+	g_PathN[c] = 0;
+	g_RouteOf[c] = -1;
+	g_HopTo[c] = 0;
+	g_HopPos[c] = bl; g_HopFrom[c] = p; g_HopV[c] = v;
+	g_HopDuck[c] = bd;
+	g_AirAt[c] = now;
+	g_NextPlan[c] = now;
+	buttons |= IN_JUMP;
+	AirMove(c, p, v, bl[0], bl[1], 0.0, 9999.0, vel, buttons);
+	return true;
+}
+
+// How many more hops the path has room for, coming down at spot k in this direction. Only looks at the map.
+float Hops(int c, int k, const float p[3], float dx, float dy, int depth)
+{
+	float a[3], b[3], sum, best, len = SquareRoot(dx * dx + dy * dy);
+	if (len < 1.0) return 0.0;
+	dx /= len; dy /= len;
+	a = p;
+	bool end = true;
+	int skip;
+	for (int j = k + 1; j < g_PathN[c]; j++) {
+		int w = g_PathWay[c][j];
+		if (w >= 0 && (g_WT[w] == WAY_UP || g_WT[w] == WAY_DOWN || g_WT[w] == WAY_SWIM)) break;       // a ladder ends every row
+		NodePos(g_Path[c][j], b);
+		sum += Flat(a, b);
+		a = b;
+		if (sum > 520.0) { end = false; break; }
+		if (g_Info[g_Path[c][j]] & (3 << 21)) continue;
+		float dz = b[2] - p[2];
+		if (dz > 48.0 || dz < -190.0) continue;
+		float t = AirLeft(p[2], JUMP_V, b[2]), d = Flat(p, b);
+		if (d < 280.0 * t * 0.55 || d > 280.0 * t * 1.08) continue;
+		if (++skip % 2 == 0) continue;
+		float x = (b[0] - p[0]) / d, y = (b[1] - p[1]) / d, dot = x * dx + y * dy;
+		if (dot < 0.2 || d < 280.0 * t * (0.74 - (1.0 - dot) * 0.24)) continue;
+		// clear enough in between: spots there with room, or a gap; a wall has neither
+		float s = 1.0 - (1.0 - dot) * 0.7 + (depth > 1 ? Hops(c, j, b, b[0] - p[0], b[1] - p[1], depth - 1) : 0.0);
+		if (s > best) best = s;
+	}
+	if (best <= 0.0 && end) best = float(depth) * 0.6;           // the path is over there anyway
+	return best;
 }
 
 // one whole jump in his head, height and all
@@ -1563,7 +1805,7 @@ bool Flight(int c, const float p[3], const float v[3], const float to[3], float 
 		float s = T - t < 0.1 ? T - t : 0.1, dx = to[0] - a[0], dy = to[1] - a[1], d = SquareRoot(dx * dx + dy * dy);
 		t += s;
 		if (d > 24.0) {
-			float diff = Norm(RadToDeg(ArcTangent2(dy, dx)) - at), most = 130.0 * s;
+			float diff = Norm(RadToDeg(ArcTangent2(dy, dx)) - at), most = 215.0 * s;
 			at += diff > most ? most : diff < -most ? -most : diff;
 		}
 		float go = d / (T - t + s);                       // he can take out some speed, not all of it
@@ -1650,23 +1892,31 @@ void Ladder(int c, int l, const float p[3], const float v[3], bool ground, bool 
 	if (g_WT[l] == WAY_UP) {
 		if (ladder) {
 			g_Left[c] = true;
-			// 1.6 style fast climb: up with W and into the ladder with the side key at the same time.
-			// Yaw along the ladder, so "right" points into it.
-			if (p[2] < g_LadBox[n][5] - 30.0 && g_Skill[c] >= 2) {
-				g_Yaw[c] = Norm(into + 90.0); g_Pitch[c] = -85.0;
-				vel[0] = 450.0; vel[1] = 450.0; buttons |= IN_FORWARD | IN_MOVERIGHT;
-			} else if (p[2] > g_LadBox[n][5] - 22.0) {
-				g_Yaw[c] = into; g_Pitch[c] = 8.0;                   // level: a short lift over the edge, no big pop
-				vel[0] = 450.0; buttons |= IN_FORWARD;
+			// Fast climb like players do it (measured: 230 - 290 up, coming off 30 - 50 units high and landing 100 - 125
+			// further): W and the side key together, the view half turned and about level. He keeps that until he is
+			// over the edge; turning to the front before it would take the speed out.
+			if (g_Skill[c] >= 2) {
+				// at these angles the two keys cancel out sideways; a little more or less brings him back to the middle
+				float err = ((p[0] - mx) * fy - (p[1] - my) * fx) * 0.6, th = 45.4;
+				err = err > 9.0 ? 9.0 : err < -9.0 ? -9.0 : err;
+				Look(c, Norm(into + th - err), g_Climb[c], 600.0, true);
+				float turned = Norm(g_Yaw[c] - into);
+				if (turned > 33.0 && turned < 60.0) { vel[0] = 450.0; vel[1] = 450.0; buttons |= IN_FORWARD | IN_MOVERIGHT; }
+				else Wish(c, -fx, -fy, 450.0, vel, buttons);        // still turning: just into the ladder
 			} else {
-				g_Yaw[c] = into; g_Pitch[c] = -60.0;
+				Look(c, into, -60.0, 400.0, true);
 				vel[0] = 450.0; buttons |= IN_FORWARD;
 			}
 			return;
 		}
 		if (g_Left[c]) {                      // off at the top, or fell
 			if (ground && now - g_WayAt[c] > 0.5 && p[2] < b[2] - 60.0 && now - g_AirAt[c] > 0.3) { Result(c, false, "fell off"); return; }
-			if (!ground) Burst(c, v, -fx, -fy, 230.0, vel, buttons); else WalkTo(c, p, v, b, vel, buttons);
+			// he comes out with all that speed upwards: as much of it forward as there is floor to land on
+			if (!ground) {
+				float air = AirLeft(p[2], v[2], b[2]), most = air > 0.1 ? (g_Room[c] - inward + 16.0) / air : 230.0;
+				if (inward < 20.0 && most < 120.0) most = 120.0;
+				Burst(c, v, -fx, -fy, most > 275.0 ? 275.0 : most < 60.0 ? 60.0 : most, vel, buttons);
+			} else WalkTo(c, p, v, b, vel, buttons);
 			return;
 		}
 		// to the middle of the ladder, then into it
@@ -1794,6 +2044,8 @@ void Think(int c, int &buttons, float vel[3])
 		if (Flat(p, q) < 260.0 && FloatAbs(p[2] - q[2]) < 60.0) {
 			float t = Flat(p, q) / 260.0, v[3];
 			if (t > 0.4) t = 0.4;
+			// in the air he cannot change much: go for where he comes down
+			if (!(GetEntityFlags(e) & FL_ONGROUND)) { int fl = NodeAt(q, 20.0, 200.0); if (fl >= 0) { float down = AirLeft(q[2], ev[2], g_Z[fl]); if (down < 0.7 && down > t) t = down; } }
 			q[0] += ev[0] * t; q[1] += ev[1] * t; q[2] = p[2];
 			GetEntPropVector(c, Prop_Data, "m_vecAbsVelocity", v);
 			if (busy) {
@@ -1812,6 +2064,18 @@ void Think(int c, int &buttons, float vel[3])
 			}
 			if (WalkLine(p, q)) { g_PathN[c] = 0; WalkTo(c, p, v, q, vel, buttons); g_NextPlan[c] = now + 0.1; return; }
 		}
+	}
+	if (!chase && e && !busy && g_Skill[c] >= 3) {
+		float v[3];
+		GetEntPropVector(c, Prop_Data, "m_vecAbsVelocity", v);
+		if (now < g_FakeTill[c]) {
+			// one way first, then the other
+			float t[3];
+			t = p; t[0] += g_FakeDir[c][0] * 60.0; t[1] += g_FakeDir[c][1] * 60.0;
+			if (WalkLine(p, t)) { WalkTo(c, p, v, t, vel, buttons); return; }
+			g_FakeTill[c] = 0.0;
+		}
+		if (g_GsLeft[c] <= 0 && !g_GsDown[c] && Juke(c, e, p, v, vel, buttons)) return;
 	}
 	// resting: eyes on the one who seeks him
 	if (!chase && e && g_PathN[c] <= 0 && !busy) {
@@ -1859,12 +2123,14 @@ void Practise(int c)
 	if (g_Way[c] >= 0 || !(GetEntityFlags(c) & FL_ONGROUND) && GetEntityMoveType(c) != MOVETYPE_LADDER && g_PracticeWay >= 0 && GetGameTime() - g_StateAt[c] < 1.0) return;
 	int best = g_OnlyWay;
 	if (best < 0 || best >= g_L) {
-		float bs = FAR;
-		for (int k = 0; k < 60; k++) {
+		float bs = -FAR;
+		for (int k = 0; k < 90; k++) {
 			int l = GetRandomInt(0, g_L - 1), n = WayTries(l);
-			float r = WayRate(l), s = float(n) * (r > 0.8 ? 4.0 : r < 0.1 && n > 12 ? 8.0 : 1.0);
+			// what there is to win: often used by players, long, and he still misses it - but not the hopeless ones
+			float r = WayRate(l), use = g_WT[l] == WAY_MOVE ? (g_MoveUsed[g_WX[l]] > 6 ? 6.0 : float(g_MoveUsed[g_WX[l]])) : 1.0;
+			float s = (1.05 - r) * (1.0 + use * 0.35 + (g_WV[l] > 250.0 ? 0.6 : 0.0)) * (r < 0.12 && n > 15 ? 0.12 : 1.0) * (g_WV[l] > 305.0 ? 0.3 : 1.0) + 1.6 / SquareRoot(n + 1.0) + GetURandomFloat() * 0.3;
 			if (g_Z[g_WB[l]] - g_Z[g_WA[l]] < -430.0 || g_Info[g_WA[l]] & (1 << 21)) continue;     // deadly, or no room to stand at the start
-			if (s < bs) { bs = s; best = l; }
+			if (s > bs) { bs = s; best = l; }
 		}
 	}
 	if (best < 0) return;
@@ -1969,26 +2235,45 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 	return Plugin_Changed;
 }
 
+// the point of a body (feet at o) nearest to an eye, a little inside; returns how far it is
+float BodyPoint(const float eye[3], const float o[3], float tall, float out[3])
+{
+	for (int i = 0; i < 3; i++) {
+		float lo = i < 2 ? o[i] - 13.0 : o[2] + 4.0, hi = i < 2 ? o[i] + 13.0 : o[2] + tall - 6.0;
+		out[i] = eye[i] < lo ? lo : eye[i] > hi ? hi : eye[i];
+	}
+	return GetVectorDistance(eye, out);
+}
+
 void Stab(int c, int e, int &buttons, float vel[3])
 {
 	float a[3], b[3], d[3], now = GetGameTime();
 	GetClientEyePosition(c, a);
-	GetClientAbsOrigin(e, b);
-	b[2] += GetClientButtons(e) & IN_DUCK ? 30.0 : 45.0;
-	SubtractVectors(b, a, d);
-	float dist = GetVectorLength(d), flat = SquareRoot(d[0] * d[0] + d[1] * d[1]);
+	// the nearest point of his body, now and a moment later
+	float v[3], ev[3], o[3], tall = GetClientButtons(e) & IN_DUCK || GetEntityFlags(e) & FL_DUCKING ? 54.0 : 72.0;
+	GetClientAbsOrigin(e, o);
+	GetEntPropVector(c, Prop_Data, "m_vecAbsVelocity", v);
+	GetEntPropVector(e, Prop_Data, "m_vecAbsVelocity", ev);
+	float dist = BodyPoint(a, o, tall, b), a2[3], o2[3], b2[3];
 	if (dist > 130.0 || !Sees(c, e)) return;
+	for (int i = 0; i < 3; i++) { a2[i] = a[i] + v[i] * 0.047; o2[i] = o[i] + ev[i] * 0.047; }
+	float soon = BodyPoint(a2, o2, tall, b2);
+	SubtractVectors(b, a, d);
+	float flat = SquareRoot(d[0] * d[0] + d[1] * d[1]);
 	// aim at him without changing where he goes
 	float ang = DegToRad(g_Yaw[c]), wx = vel[0] * Cosine(ang) + vel[1] * Sine(ang), wy = vel[0] * Sine(ang) - vel[1] * Cosine(ang), len = SquareRoot(wx * wx + wy * wy);
-	Look(c, RadToDeg(ArcTangent2(d[1], d[0])), -RadToDeg(ArcTangent2(d[2], flat)), g_Skill[c] == 1 ? 300.0 : g_Skill[c] == 2 ? 600.0 : 1000.0, true);
+	float yaw = RadToDeg(ArcTangent2(d[1], d[0])), pitch = -RadToDeg(ArcTangent2(d[2], flat));
+	Look(c, yaw, pitch, g_Skill[c] == 1 ? 300.0 : g_Skill[c] == 2 ? 600.0 : dist < 80.0 ? 1600.0 : 1000.0, true);
 	if (len > 1.0) {
 		buttons &= ~(IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT);
 		Wish(c, wx / len, wy / len, len, vel, buttons);
 	}
-	float reach = g_Skill[c] == 1 ? 52.0 : 60.0;
-	if (dist < reach + 8.0 && FloatAbs(Norm(RadToDeg(ArcTangent2(d[1], d[0])) - g_Yaw[c])) < 12.0 && now > g_StabAt[c]) {
+	// a stab reaches 48 from the eyes. Not at the very first moment if he gets still closer, not too late either
+	float off = FloatAbs(Norm(yaw - g_Yaw[c])) + FloatAbs(pitch - g_Pitch[c]) * 0.7;
+	if (dist < 45.5 && off < (dist < 25.0 ? 20.0 : 9.0) && (soon > dist - 3.0 || dist < 34.0) && now > g_StabAt[c]) {
 		buttons |= IN_ATTACK2;
-		g_StabAt[c] = now + (g_Skill[c] == 1 ? 1.6 : 1.15);
+		g_StabAt[c] = now + (g_Skill[c] == 1 ? 1.6 : 1.02);
+		g_StabN++;
 	}
 }
 
@@ -1999,22 +2284,31 @@ void Stab(int c, int e, int &buttons, float vel[3])
 public void OnPlayerRunCmdPost(int client, int buttons, int impulse, const float vel[3], const float angles[3], int weapon, int subtype, int cmdnum, int tickcount, int seed, const int mouse[2])
 {
 	if (!g_Ready || g_Bot[client] || !g_cvLearn.BoolValue || IsFakeClient(client)) return;
-	if (!IsPlayerAlive(client) || GetEntityMoveType(client) != MOVETYPE_WALK) { g_PGround[client] = -1; g_PAir[client] = false; g_POff[client] = true; return; }
+	MoveType mt = GetEntityMoveType(client);
+	if (!IsPlayerAlive(client) || (mt != MOVETYPE_WALK && mt != MOVETYPE_LADDER)) { g_PGround[client] = -1; g_PAir[client] = false; g_POff[client] = true; g_TN[client] = 0; g_TLadder[client] = false; return; }
 	float p[3], v[3];
 	GetClientAbsOrigin(client, p);
 	GetEntPropVector(client, Prop_Data, "m_vecAbsVelocity", v);
-	bool ground = !!(GetEntityFlags(client) & FL_ONGROUND);
 	if (buttons || mouse[0] || mouse[1]) g_PMoved[client] = GetGameTime();
+	Watch(client, p, v, !!(GetEntityFlags(client) & FL_ONGROUND), mt == MOVETYPE_LADDER, GetGameTime(), false);
+}
+
+// One command of a player: live, or out of a recording ("study": what was learned live already is not counted twice)
+void Watch(int client, const float p[3], const float v[3], bool ground, bool ladder, float now, bool study)
+{
 	// teleports and checkpoints are no moves
-	if (GetVectorDistance(p, g_PLast[client]) > 60.0) { g_PGround[client] = -1; g_PAir[client] = false; }
+	if (GetVectorDistance(p, g_PLast[client]) > 60.0) { g_PGround[client] = -1; g_PAir[client] = false; g_TN[client] = 0; g_TLadder[client] = false; }
 	g_PLast[client] = p;
+	if (ladder) { g_PGround[client] = -1; g_PAir[client] = false; g_POff[client] = true; Trail(client, p, v, false, true, now, -1); return; }
 	if (ground) g_POff[client] = false;
 	else if (g_POff[client]) return;                      // came off a ladder: that is not a jump from the floor
 	if (ground) {
-		if (g_PAir[client]) { g_PAir[client] = false; Landed(client, p); }
+		int landed = -1;
+		if (g_PAir[client]) { g_PAir[client] = false; landed = Landed(client, p, now, study); }
+		Trail(client, p, v, true, false, now, landed);
 		if (++g_PCount[client] % 8 == 0) {
 			int n = NodeAt(p);
-			if (n >= 0 && (GetVectorLength(v) > 100.0) && g_Heat[n] < 100000) { g_Heat[n]++; g_Dirty = true; }
+			if (n >= 0 && (GetVectorLength(v) > 100.0) && g_Heat[n] < 100000 && !study) { g_Heat[n]++; g_Dirty = true; }
 			g_PGround[client] = n;
 		}
 		g_PTake[client] = p; g_PVel[client] = v;
@@ -2022,7 +2316,7 @@ public void OnPlayerRunCmdPost(int client, int buttons, int impulse, const float
 	}
 	if (!g_PAir[client]) {
 		g_PAir[client] = true;
-		g_PAt[client] = GetGameTime();
+		g_PAt[client] = now;
 		g_PN[client] = 1; g_PSkip[client] = 0; g_PBad[client] = false;
 		for (int k = 0; k < 3; k++) g_PPts[client][k] = g_PTake[client][k];
 		float z = v[2];
@@ -2042,18 +2336,19 @@ public void OnPlayerRunCmdPost(int client, int buttons, int impulse, const float
 	g_PN[client] = n + 1;
 }
 
-void Landed(int c, const float p[3])
+// the way it was; -1 = no jump worth a way
+int Landed(int c, const float p[3], float now, bool study)
 {
-	float t = GetGameTime() - g_PAt[c];
-	if (t < 0.3 || g_PBad[c]) return;
+	float t = now - g_PAt[c];
+	if (t < 0.3 || g_PBad[c]) return -1;
 	int a = NodeAt(g_PTake[c]), b = NodeAt(p);
-	if (a < 0 || b < 0 || a == b || g_PN[c] < 4) return;
+	if (a < 0 || b < 0 || a == b || g_PN[c] < 4) return -1;
 	float dz = g_Z[b] - g_Z[a];
-	if (dz < -430.0 || dz > 66.0) return;
+	if (dz < -430.0 || dz > 66.0) return -1;
 	bool same = g_Plat[a] == g_Plat[b];
 	float dist = Flat(g_PTake[c], p);
 	// hopping around on one floor is no way of its own
-	if (same) { float x[3], y[3]; NodePos(a, x); NodePos(b, y); if (WalkLine(x, y) || dist < 100.0) return; }
+	if (same) { float x[3], y[3]; NodePos(a, x); NodePos(b, y); if (WalkLine(x, y) || dist < 100.0) return -1; }
 	g_Seen++;
 	g_Dirty = true;
 	float sp = SquareRoot(g_PVel[c][0] * g_PVel[c][0] + g_PVel[c][1] * g_PVel[c][1]);
@@ -2067,10 +2362,10 @@ void Landed(int c, const float p[3])
 		NodePos(g_WB[l], qb);
 		if (FloatAbs(qb[0] - pb[0]) > 56.0 || FloatAbs(qb[1] - pb[1]) > 56.0 || FloatAbs(qb[2] - pb[2]) > 20.0) continue;
 		int q = g_WX[l];
-		g_MoveUsed[q]++;
+		if (!study) g_MoveUsed[q]++;
 		// a slower run-up to the same place is easier to copy
 		if (sp < g_WV[l] - 15.0 && !WayOks(l)) { StoreMove(q, c, t); g_WV[l] = sp; }
-		return;
+		return l;
 	}
 	int l, q;
 	if (g_L >= MAXL || g_MoveN >= MAXMOVES) {
@@ -2081,14 +2376,14 @@ void Landed(int c, const float p[3])
 			float w = g_MoveUsed[g_WX[k]] + WayOks(k) * 3.0 - WayTries(k) * 1.0;
 			if (w < worst && !InUse(k)) { worst = w; l = k; }
 		}
-		if (l < 0) return;
+		if (l < 0) return -1;
 		q = g_WX[l];
 		Unlink(l);
 	} else { l = g_L++; q = g_MoveN++; }
 	g_MoveUsed[q] = 1;
 	StoreMove(q, c, t);
 	SetWay(l, a, b, WAY_MOVE, q, sp);
-	if (g_cvDebug.IntValue) PrintToServer("[kt_bot] learned from %N: %.0f units, %.0f high, %.2f s, speed %.0f", c, dist, dz, t, sp);
+	return l;
 }
 
 bool InUse(int l)
