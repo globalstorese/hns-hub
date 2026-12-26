@@ -935,8 +935,17 @@ void Wish(int c, float x, float y, float power, float vel[3], int &buttons)
 	if (vel[1] > 20.0) buttons |= IN_MOVERIGHT; else if (vel[1] < -20.0) buttons |= IN_MOVELEFT;
 }
 
-void Look(int c, float yaw, float pitch, float rate)
+// The view follows like a hand on a mouse: slower the closer it gets, never a snap. Which keys he presses is
+// worked out from the view he has at that moment (Wish), so a calm view costs him nothing.
+void Look(int c, float yaw, float pitch, float rate, bool fast = false)
 {
+	if (!fast) {
+		if (rate > 300.0) rate = 300.0;
+		float ease = 9.0 * g_Dt, dy = Norm(yaw - g_Yaw[c]) * ease, dp = (pitch - g_Pitch[c]) * ease, top = rate * g_Dt;
+		g_Yaw[c] = Norm(g_Yaw[c] + (dy > top ? top : dy < -top ? -top : dy));
+		g_Pitch[c] += dp > top ? top : dp < -top ? -top : dp;
+		return;
+	}
 	float d = Norm(yaw - g_Yaw[c]), m = rate * g_Dt;
 	g_Yaw[c] = Norm(g_Yaw[c] + (d > m ? m : d < -m ? -m : d));
 	d = pitch - g_Pitch[c];
@@ -959,12 +968,15 @@ void AirMove(int c, const float p[3], const float v[3], float tx, float ty, floa
 		if (el > 1.0) Wish(c, ex / el, ey / el, el * 4.0 > 450.0 ? 450.0 : el * 4.0 < 40.0 ? 40.0 : el * 4.0, vel, buttons);
 		return;
 	}
-	// one strafe lasts a moment, like a player's: 5 to 8 in a jump, not 30
+	// one strafe lasts a moment, like a player's: 3 to 5 in a jump, a few more when he needs every bit of speed
+	bool hard = want > sp * 1.12;
 	float now = GetGameTime();
 	int side = diff > loose ? 1 : diff < -loose ? -1 : g_Side[c];
-	if (side != g_Side[c] && (now - g_SideAt[c] > 0.1 || now < g_SideAt[c] || FloatAbs(diff) > loose * 2.5)) { g_Side[c] = side; g_SideAt[c] = now; }
+	if (side != g_Side[c] && (now - g_SideAt[c] > (hard ? 0.13 : 0.22) || now < g_SideAt[c] || FloatAbs(diff) > loose * 2.5)) { g_Side[c] = side; g_SideAt[c] = now; }
 	float rate = g_cvTurn.FloatValue * (g_Skill[c] == 1 ? 0.5 : g_Skill[c] == 2 ? 0.75 : 1.0);
-	if (want < sp * 1.12 && rate > 150.0 && FloatAbs(diff) < 20.0) rate = 150.0;        // hard strafes only when he needs the speed
+	if (rate > 280.0) rate = 280.0;
+	if (!hard && rate > 85.0 && FloatAbs(diff) < 20.0) rate = 85.0;                      // hard strafes only when he needs the speed
+	if (sp >= want - 4.0 && FloatAbs(diff) < 3.5) { Look(c, at, 5.0, 300.0); return; }   // fast enough and on course: let it fly
 	float turn = rate * g_Dt;
 	if (sp >= want && FloatAbs(diff) < turn) { Look(c, at, 5.0, 720.0); return; }        // fast enough and straight
 	if (sp >= want && FloatAbs(diff) < loose) g_Side[c] = diff > 0.0 ? 1 : -1;
@@ -1543,7 +1555,7 @@ void Stab(int c, int e, int &buttons, float vel[3])
 	if (dist > 130.0 || !Sees(c, e)) return;
 	// aim at him without changing where he goes
 	float ang = DegToRad(g_Yaw[c]), wx = vel[0] * Cosine(ang) + vel[1] * Sine(ang), wy = vel[0] * Sine(ang) - vel[1] * Cosine(ang), len = SquareRoot(wx * wx + wy * wy);
-	Look(c, RadToDeg(ArcTangent2(d[1], d[0])), -RadToDeg(ArcTangent2(d[2], flat)), g_Skill[c] == 1 ? 300.0 : g_Skill[c] == 2 ? 600.0 : 1000.0);
+	Look(c, RadToDeg(ArcTangent2(d[1], d[0])), -RadToDeg(ArcTangent2(d[2], flat)), g_Skill[c] == 1 ? 300.0 : g_Skill[c] == 2 ? 600.0 : 1000.0, true);
 	if (len > 1.0) {
 		buttons &= ~(IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT);
 		Wish(c, wx / len, wy / len, len, vel, buttons);

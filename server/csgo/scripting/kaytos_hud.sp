@@ -6,7 +6,9 @@
 //
 // Two ways to draw, because CS:GO has two:
 //   panel - the game's own text panel in the lower middle: five sizes, any colour, up to three rows
-//   free  - plain text anywhere on the screen: any colour, one size (up to five of them)
+//   free  - plain text anywhere on the screen: any colour, one size. The game has six slots for it, but a slot
+//           takes several lines: parts at exactly the same x and y are one stack (one slot, one colour, one line
+//           each). Their order in it is (row - 1) * 5 + size - 1, which free parts do not need for anything else.
 // During a mix the panel belongs to the match clock, so the panel part becomes free text then.
 // A spectator sees the numbers of the player he watches, in his own design.
 //
@@ -28,7 +30,7 @@ public Plugin myinfo = {
 	name = "KAYTOS HUD (CS:GO)",
 	author = "KAYTOS",
 	description = "Speed, pre, keys and jump stats in your own design",
-	version = "1.0.0",
+	version = "1.2.0",
 	url = "https://kaytos.xyz"
 };
 
@@ -40,7 +42,7 @@ char g_SizeName[6][] = { "", "fontSize-sm", "fontSize-m", "fontSize-l", "fontSiz
 #define CODE_LEN 1000
 char g_Preset[6][] = {
 	"2;L1;M1;K0;D0;S1;sp,p,1,5,ffffff,500,700,;pr,p,2,3,ffc94d,500,750,;ky,o,3,2,ffffff,500,800,;di,o,2,3,d6ff3d,30,480,;st,o,2,2,ffffff,30,525,;sy,o,2,2,ffffff,30,570,;mx,o,2,2,ffffff,30,615,;gs,o,2,3,5ac8ff,500,640,;bj,o,2,2,ffffff,30,660,;hg,o,3,2,ffffff,20,665,;gn,o,2,2,7cf5b0,560,750,;bh,o,3,2,5ac8ff,500,660,;br,o,3,2,ffffff,500,810,;tp,o,2,2,ffc94d,20,710,;cl,o,3,2,ffffff,900,60,;pg,o,3,2,ffffff,900,100,",
-	"2;L1;M1;K0;D0;S1;sp,p,1,5,ffffff,500,700,;pr,p,2,3,ffc94d,500,750,;ky,p,3,3,ffffff,500,800,;di,f,2,3,d6ff3d,20,440,;st,f,2,2,ffffff,20,485,;sy,f,2,2,ffffff,20,530,;mx,f,2,2,ffffff,20,575,;gs,p,2,3,5ac8ff,500,640,;bj,o,2,2,ffc94d,20,620,;hg,p,3,2,ffffff,20,620,;gn,p,2,3,7cf5b0,560,750,;bh,o,3,2,5ac8ff,500,660,;br,o,3,2,ffffff,500,810,;tp,o,2,2,ffc94d,20,710,;cl,o,3,2,ffffff,900,60,;pg,o,3,2,ffffff,900,100,",
+	"2;L1;M1;K0;D0;S1;sp,p,1,5,ffffff,500,700,;pr,p,2,3,ffc94d,500,750,;ky,p,3,3,ffffff,500,800,;di,f,1,1,d6ff3d,20,440,;st,f,1,1,ffffff,20,490,;sy,f,1,2,ffffff,20,490,;mx,f,1,3,ffffff,20,490,;gs,p,2,3,5ac8ff,500,640,;bj,f,1,5,ffffff,20,490,;hg,f,1,4,ffffff,20,490,;gn,p,2,3,7cf5b0,560,750,;bh,o,3,2,5ac8ff,500,660,;br,o,3,2,ffffff,500,810,;tp,o,2,2,ffc94d,20,710,;cl,o,3,2,ffffff,900,60,;pg,o,3,2,ffffff,900,100,",
 	"2;L1;M1;K0;D0;S1;sp,f,1,5,ffffff,500,600,;pr,f,2,3,ffc94d,500,645,;ky,o,3,3,ffffff,500,800,;di,f,2,3,d6ff3d,500,690,;st,o,2,2,ffffff,20,485,;sy,o,2,2,ffffff,20,530,;mx,o,2,2,ffffff,20,575,;gs,o,2,3,5ac8ff,500,640,;bj,o,2,2,ffc94d,20,620,;hg,o,3,2,ffffff,20,665,;gn,o,2,2,7cf5b0,560,750,;bh,o,3,2,5ac8ff,500,660,;br,o,3,2,ffffff,500,810,;tp,o,2,2,ffc94d,20,710,;cl,o,3,2,ffffff,900,60,;pg,o,3,2,ffffff,900,100,",
 	"2;L0;M0;K0;D0;S1;sp,p,2,4,ffffff,500,700,;pr,o,2,3,ffc94d,500,750,;ky,p,1,4,d6ff3d,500,800,;di,o,2,3,d6ff3d,20,440,;st,o,2,2,ffffff,20,485,;sy,o,2,2,ffffff,20,530,;mx,o,2,2,ffffff,20,575,;gs,o,2,3,5ac8ff,500,640,;bj,o,2,2,ffc94d,20,620,;hg,o,3,2,ffffff,20,665,;gn,o,2,2,7cf5b0,560,750,;bh,o,3,2,5ac8ff,500,660,;br,o,3,2,ffffff,500,810,;tp,o,2,2,ffc94d,20,710,;cl,o,3,2,ffffff,900,60,;pg,o,3,2,ffffff,900,100,",
 	"2;L1;M1;K0;D1;S1;sp,p,1,4,ffffff,500,700,;pr,p,1,3,ffc94d,500,750,;ky,o,3,2,ffffff,500,800,;di,p,2,5,d6ff3d,500,480,;st,p,3,2,ffffff,30,525,;sy,p,3,2,ffffff,30,570,;mx,p,3,2,ffffff,30,615,;gs,o,2,3,5ac8ff,500,640,;bj,f,2,2,ffc94d,20,480,;hg,p,3,2,ffffff,20,665,;gn,o,2,2,7cf5b0,560,750,;bh,o,3,2,5ac8ff,500,660,;br,o,3,2,ffffff,500,810,;tp,o,2,2,ffc94d,20,710,;cl,o,3,2,ffffff,900,60,;pg,o,3,2,ffffff,900,100,",
@@ -452,6 +454,33 @@ void Clear(int c)
 	ShowPanel(c, " ");
 }
 
+// free text: every place on the screen is one slot, with a line for each part that is there
+void Stacks(int c, int s, int channel)
+{
+	static char all[256], text[96];
+	bool done[PARTS];
+	for (int k = 0; k < PARTS && channel < 6; k++) {
+		if (done[k] || g_Place[c][k] != 'f') continue;
+		int ids[PARTS], n;
+		for (int q = k; q < PARTS; q++) if (g_Place[c][q] == 'f' && g_X[c][q] == g_X[c][k] && g_Y[c][q] == g_Y[c][k]) {
+			done[q] = true;
+			int at = n++;
+			while (at > 0 && Order(c, ids[at - 1]) > Order(c, q)) { ids[at] = ids[at - 1]; at--; }
+			ids[at] = q;
+		}
+		all[0] = 0;
+		for (int q = 0; q < n; q++) {
+			Text(c, s, ids[q], false, text, sizeof(text));
+			if (strlen(all) + strlen(text) > 235) break;
+			Format(all, sizeof(all), "%s%s%s", all, q ? "\n" : "", text);
+		}
+		Free(c, channel++, g_X[c][k], g_Y[c][k], ColorOf(c, ids[0], s), all);
+	}
+	// a slot he stopped using: its last text goes away by itself after a third of a second
+}
+
+int Order(int c, int k) { return (g_Row[c][k] - 1) * 5 + g_Size[c][k]; }
+
 public Action Timer_Draw(Handle t)
 {
 	static int beat;
@@ -475,14 +504,16 @@ public Action Timer_Draw(Handle t)
 			Text(c, s, k, !free && !mix, text, sizeof(text));
 			if (!text[0]) continue;
 			int rgb = ColorOf(c, k, s);
-			if (free) { if (channel < 6) Free(c, channel++, g_X[c][k], g_Y[c][k], rgb, text); }
-			else if (mix) { if (k != P_KEYS) Format(plain, sizeof(plain), "%s%s%s", plain, plain[0] ? "   " : "", text); }
+			if (free) continue;                    // below
+			if (mix) { if (k != P_KEYS) Format(plain, sizeof(plain), "%s%s%s", plain, plain[0] ? "   " : "", text); }
 			else {
 				int r = g_Row[c][k] - 1;
 				Format(row[r], sizeof(row[]), "%s%s<font class='%s' color='#%06x'>%s</font>", row[r], row[r][0] ? "  " : "", g_SizeName[g_Size[c][k]], rgb, text);
 			}
 		}
 		if (plain[0]) Free(c, 0, 500, 720, g_Color[c][P_SPEED], plain);
+		else channel = 0;
+		Stacks(c, s, channel);
 		if (mix) continue;
 		panel[0] = 0;
 		for (int r = 0; r < 3; r++) if (row[r][0]) Format(panel, sizeof(panel), "%s%s%s", panel, panel[0] ? "<br>" : "", row[r]);

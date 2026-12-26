@@ -3,22 +3,22 @@
 import { HttpError } from './db.js';
 
 const IDS = ['sp', 'pr', 'ky', 'di', 'st', 'sy', 'mx', 'gs', 'bj', 'hg', 'gn', 'bh', 'br', 'tp', 'cl', 'pg'];
-const FREE_MAX = 5;
+const PLACES = 6;             // free text slots in the game; parts at the same x and y share one
 const PART = /^([a-z]{2}),([opf]),([1-3]),([1-5]),([0-9a-f]{6}),(\d{1,4}),(\d{1,4}),([A-Za-z0-9 .:+-]{0,10})$/;
 const HEAD = [/^2$/, /^L[01]$/, /^M[012]$/, /^K[012]$/, /^D[01]$/, /^S[01]$/];
 
 export function checkCode(code) {
   const parts = String(code || '').trim().split(';');
   if (parts.length !== HEAD.length + IDS.length || !HEAD.every((h, i) => h.test(parts[i]))) throw new HttpError(400, 'This is not a HUD code. Reload the page.');
-  let free = 0;
+  const places = new Set();
   const seen = new Set();
   for (const p of parts.slice(HEAD.length)) {
     const m = PART.exec(p);
     if (!m || !IDS.includes(m[1]) || seen.has(m[1]) || Number(m[6]) > 1000 || Number(m[7]) > 1000) throw new HttpError(400, 'This is not a HUD code.');
     seen.add(m[1]);
-    if (m[2] === 'f') free++;
+    if (m[2] === 'f') places.add(m[6] + ',' + m[7]);
   }
-  if (free > FREE_MAX) throw new HttpError(400, `The game can show ${FREE_MAX} free parts at most. Put the others in the panel.`);
+  if (places.size > PLACES) throw new HttpError(400, `The game has ${PLACES} places for free text. Stack some parts under each other.`);
   return parts.join(';');
 }
 

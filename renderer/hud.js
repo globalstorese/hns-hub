@@ -24,14 +24,37 @@ const HUD_PARTS = [
 const HUD_WORD = { pr: 'Pre', di: 'Jump', st: 'Strafes', sy: 'Sync', mx: 'Max', gs: 'GS', bj: 'Best', hg: 'Height', gn: 'Gain', bh: 'Bhop', tp: 'Top', pg: 'Ping' };
 const HUD_LOOKS = {
   Clean: '2;L1;M1;K0;D0;S1;sp,p,1,5,ffffff,500,700,;pr,p,2,3,ffc94d,500,750,;ky,o,3,2,ffffff,500,800,;di,o,2,3,d6ff3d,30,480,;st,o,2,2,ffffff,30,525,;sy,o,2,2,ffffff,30,570,;mx,o,2,2,ffffff,30,615,;gs,o,2,3,5ac8ff,500,640,;bj,o,2,2,ffffff,30,660,;hg,o,3,2,ffffff,20,665,;gn,o,2,2,7cf5b0,560,750,;bh,o,3,2,5ac8ff,500,660,;br,o,3,2,ffffff,500,810,;tp,o,2,2,ffc94d,20,710,;cl,o,3,2,ffffff,900,60,;pg,o,3,2,ffffff,900,100,',
-  Everything: '2;L1;M1;K0;D0;S1;sp,p,1,5,ffffff,500,700,;pr,p,2,3,ffc94d,500,750,;ky,p,3,3,ffffff,500,800,;di,f,2,3,d6ff3d,20,440,;st,f,2,2,ffffff,20,485,;sy,f,2,2,ffffff,20,530,;mx,f,2,2,ffffff,20,575,;gs,p,2,3,5ac8ff,500,640,;bj,o,2,2,ffc94d,20,620,;hg,p,3,2,ffffff,20,620,;gn,p,2,3,7cf5b0,560,750,;bh,o,3,2,5ac8ff,500,660,;br,o,3,2,ffffff,500,810,;tp,o,2,2,ffc94d,20,710,;cl,o,3,2,ffffff,900,60,;pg,o,3,2,ffffff,900,100,',
+  Everything: '2;L1;M1;K0;D0;S1;sp,p,1,5,ffffff,500,700,;pr,p,2,3,ffc94d,500,750,;ky,p,3,3,ffffff,500,800,;di,f,1,1,d6ff3d,20,440,;st,f,1,1,ffffff,20,490,;sy,f,1,2,ffffff,20,490,;mx,f,1,3,ffffff,20,490,;gs,p,2,3,5ac8ff,500,640,;bj,f,1,5,ffffff,20,490,;hg,f,1,4,ffffff,20,490,;gn,p,2,3,7cf5b0,560,750,;bh,o,3,2,5ac8ff,500,660,;br,o,3,2,ffffff,500,810,;tp,o,2,2,ffc94d,20,710,;cl,o,3,2,ffffff,900,60,;pg,o,3,2,ffffff,900,100,',
   Floating: '2;L1;M1;K0;D0;S1;sp,f,1,5,ffffff,500,600,;pr,f,2,3,ffc94d,500,645,;ky,o,3,3,ffffff,500,800,;di,f,2,3,d6ff3d,500,690,;st,o,2,2,ffffff,20,485,;sy,o,2,2,ffffff,20,530,;mx,o,2,2,ffffff,20,575,;gs,o,2,3,5ac8ff,500,640,;bj,o,2,2,ffc94d,20,620,;hg,o,3,2,ffffff,20,665,;gn,o,2,2,7cf5b0,560,750,;bh,o,3,2,5ac8ff,500,660,;br,o,3,2,ffffff,500,810,;tp,o,2,2,ffc94d,20,710,;cl,o,3,2,ffffff,900,60,;pg,o,3,2,ffffff,900,100,',
   Keys: '2;L0;M0;K0;D0;S1;sp,p,2,4,ffffff,500,700,;pr,o,2,3,ffc94d,500,750,;ky,p,1,4,d6ff3d,500,800,;di,o,2,3,d6ff3d,20,440,;st,o,2,2,ffffff,20,485,;sy,o,2,2,ffffff,20,530,;mx,o,2,2,ffffff,20,575,;gs,o,2,3,5ac8ff,500,640,;bj,o,2,2,ffc94d,20,620,;hg,o,3,2,ffffff,20,665,;gn,o,2,2,7cf5b0,560,750,;bh,o,3,2,5ac8ff,500,660,;br,o,3,2,ffffff,500,810,;tp,o,2,2,ffc94d,20,710,;cl,o,3,2,ffffff,900,60,;pg,o,3,2,ffffff,900,100,',
   Jumper: '2;L1;M1;K0;D1;S1;sp,p,1,4,ffffff,500,700,;pr,p,1,3,ffc94d,500,750,;ky,o,3,2,ffffff,500,800,;di,p,2,5,d6ff3d,500,480,;st,p,3,2,ffffff,30,525,;sy,p,3,2,ffffff,30,570,;mx,p,3,2,ffffff,30,615,;gs,o,2,3,5ac8ff,500,640,;bj,f,2,2,ffc94d,20,480,;hg,p,3,2,ffffff,20,665,;gn,o,2,2,7cf5b0,560,750,;bh,o,3,2,5ac8ff,500,660,;br,o,3,2,ffffff,500,810,;tp,o,2,2,ffc94d,20,710,;cl,o,3,2,ffffff,900,60,;pg,o,3,2,ffffff,900,100,',
   Speedo: '2;L1;M2;K0;D0;S1;sp,p,1,5,ffffff,500,700,;pr,p,3,2,ffc94d,500,750,;ky,o,3,2,ffffff,500,800,;di,o,2,3,d6ff3d,30,480,;st,o,2,2,ffffff,30,525,;sy,o,2,2,ffffff,30,570,;mx,o,2,2,ffffff,30,615,;gs,o,2,3,5ac8ff,500,640,;bj,o,2,2,ffffff,30,660,;hg,o,3,2,ffffff,20,665,;gn,o,2,2,7cf5b0,560,750,;bh,o,3,2,5ac8ff,500,660,;br,p,2,3,ffffff,500,810,;tp,p,3,2,b48cff,20,710,;cl,o,3,2,ffffff,900,60,;pg,o,3,2,ffffff,900,100,'
 };
 const HUD_COLORS = ['ffffff', 'd6ff3d', '2ae4f8', 'ffc94d', 'ff6a88', '7cf5b0', 'b48cff', 'ff8a3d'];
-const HUD_FREE = 5;
+const HUD_PLACES = 6;                       // free text slots in the game; one slot takes many lines (a stack)
+// stacks: parts at exactly the same place. The order in a stack is kept in row and size, which free parts do not use.
+const hudOrder = (p) => (p.row - 1) * 5 + p.size;
+function hudStacks(d, skip) {
+  const m = new Map();
+  for (const [id] of HUD_PARTS) {
+    const p = d.parts[id];
+    if (p.place !== 'f' || id === skip) continue;
+    const k = p.x + ',' + p.y;
+    if (!m.has(k)) m.set(k, { x: p.x, y: p.y, ids: [] });
+    m.get(k).ids.push(id);
+  }
+  for (const g of m.values()) g.ids.sort((a, b) => hudOrder(d.parts[a]) - hudOrder(d.parts[b]));
+  return [...m.values()];
+}
+const hudStackOf = (d, id) => hudStacks(d).find((g) => g.ids.includes(id));
+function hudNumber(d, ids) { ids.forEach((id, i) => { d.parts[id].row = Math.min(3, Math.floor(i / 5) + 1); d.parts[id].size = (i % 5) + 1; }); }
+// put a part into a stack at line n: it takes over the place and the colour
+function hudJoin(d, id, g, n) {
+  const p = d.parts[id], ids = g.ids.filter((x) => x !== id);
+  ids.splice(n, 0, id);
+  Object.assign(p, { place: 'f', x: g.x, y: g.y, color: d.parts[g.ids[0]].color });
+  hudNumber(d, ids);
+}
 const hd = { on: false, d: null, sel: 'sp', raf: 0, timer: 0, saved: '' };
 
 const HUD_WORD_OK = /[^A-Za-z0-9 .:+-]/g;
@@ -119,16 +142,13 @@ function hudStage() {
     const ids = HUD_PARTS.map((q) => q[0]).filter((id) => d.parts[id].place === 'p' && d.parts[id].row === r);
     return ids.length ? `<div>${ids.map((id) => `<button type="button" class="hd-t s${d.parts[id].size}" data-part="${id}"></button>`).join('')}</div>` : '';
   }).join('');
-  st.querySelector('.hd-free').innerHTML = HUD_PARTS.map(([id]) => {
-    const p = d.parts[id];
-    return p.place === 'f' ? `<button type="button" class="hd-t free${p.x === 500 ? ' mid' : ''}" data-part="${id}" style="left:${p.x / 10}%;top:${p.y / 10}%"></button>` : '';
-  }).join('');
+  st.querySelector('.hd-free').innerHTML = hudStacks(d).map((g) => `<div class="hd-stack${g.x === 500 ? ' mid' : ''}${g.ids.length > 1 ? ' many' : ''}" style="left:${g.x / 10}%;top:${g.y / 10}%">${g.ids.map((id) => `<button type="button" class="hd-t free" data-part="${id}"></button>`).join('')}</div>`).join('');
 }
 
 function hudSide() {
   const box = document.getElementById('hd-parts');
   if (!box) return;
-  const d = hd.d, free = HUD_PARTS.filter((q) => d.parts[q[0]].place === 'f').length;
+  const d = hd.d, places = hudStacks(d).length;
   box.innerHTML = HUD_PARTS.map(([id, name, what]) => {
     const p = d.parts[id], open = hd.sel === id && p.place !== 'o';
     return `<div class="hd-part${open ? ' open' : ''}${p.place === 'o' ? ' off' : ''}">
@@ -137,10 +157,10 @@ function hudSide() {
         <button type="button" class="hd-sw${p.place !== 'o' ? ' on' : ''}" role="switch" aria-checked="${p.place !== 'o'}" aria-label="Show ${name}" data-toggle="${id}"><i></i></button>
       </div>
       ${open ? `<div class="hd-edit">
-        <div class="hd-seg" role="group" aria-label="Where"><button type="button" data-place="p" class="${p.place === 'p' ? 'on' : ''}">In the panel</button><button type="button" data-place="f" class="${p.place === 'f' ? 'on' : ''}"${p.place !== 'f' && free >= HUD_FREE ? ' disabled' : ''}>Anywhere</button></div>
+        <div class="hd-seg" role="group" aria-label="Where"><button type="button" data-place="p" class="${p.place === 'p' ? 'on' : ''}">In the panel</button><button type="button" data-place="f" class="${p.place === 'f' ? 'on' : ''}">Anywhere</button></div>
         ${p.place === 'p' ? `<label class="hd-line"><span>Size</span><input type="range" min="1" max="5" value="${p.size}" data-size></label>
           <div class="hd-line"><span>Row</span><div class="hd-seg small">${[1, 2, 3].map((r) => `<button type="button" data-row="${r}" class="${p.row === r ? 'on' : ''}">${r}</button>`).join('')}</div></div>`
-          : `<p class="hd-tip">Drag it on the picture. ${free} of ${HUD_FREE} used.</p>`}
+          : `<p class="hd-tip">${hudStackOf(d, id).ids.length > 1 ? 'In a stack: one colour for all of it. Drag the top line to move the whole stack, or another line to take it out.' : 'Drag it on the picture. Drop it on another one to stack them.'} ${places} of ${HUD_PLACES} places used.</p>`}
         ${id === 'ky' ? '' : `<label class="hd-line"><span>Word</span><input type="text" maxlength="10" value="${esc(p.word)}" placeholder="${esc(HUD_WORD[id] || 'None')}" data-word></label>`}
         <div class="hd-line"><span>Colour</span><div class="hd-cols">${HUD_COLORS.map((c) => `<button type="button" style="background:#${c}" class="${p.color === c ? 'on' : ''}" data-color="${c}" aria-label="#${c}"></button>`).join('')}<label class="hd-any" title="Any colour" style="--c:#${p.color}"><input type="color" value="#${p.color}" data-anycolor aria-label="Any colour"></label></div></div>
       </div>` : ''}
@@ -158,9 +178,9 @@ function hudTick() {
   const w = hudDemo(performance.now() / 1000);
   for (const b of st.querySelectorAll('[data-part]')) {
     const id = b.dataset.part, p = hd.d.parts[id];
-    const t = hudText(id, w, p.place === 'p') || (hd.sel === id ? (id === 'gs' ? 'GS x1' : '–') : '');
+    const t = hudText(id, w, p.place === 'p') || (hd.sel === id ? (id === 'gs' ? 'GS x1' : '–') : p.place === 'f' ? ' ' : '');
     if (b.textContent !== t) b.textContent = t;
-    b.style.color = '#' + hudColor(id, w);
+    b.style.color = '#' + hudColor(p.place === 'f' ? b.parentNode.firstElementChild.dataset.part : id, w);
     b.classList.toggle('sel', hd.sel === id);
   }
   hd.raf = requestAnimationFrame(hudTick);
@@ -200,10 +220,19 @@ async function screenHud() {
   const root = view.querySelector('.hd'), stage = document.getElementById('hd-stage'), guide = stage.querySelector('.hd-guide');
   const redo = (now) => { hudStage(); hudSide(); hudChanged(now); };
   const place = (id, to) => {
-    const p = hd.d.parts[id];
-    if (to === 'f' && p.place !== 'f' && HUD_PARTS.filter((q) => hd.d.parts[q[0]].place === 'f').length >= HUD_FREE) to = 'p';
+    const d = hd.d, p = d.parts[id], was = p.place === 'f' ? hudStackOf(d, id) : null;
+    if (to === p.place) return;
     p.place = to;
+    if (was) hudNumber(d, was.ids.filter((x) => x !== id));
+    if (to === 'p') { p.size = 3; p.row = 2; }
+    if (to === 'f') {
+      const gs = hudStacks(d, id), same = gs.find((g) => Math.abs(g.x - p.x) < 40 && Math.abs(g.y - p.y) < 40);
+      if (same) hudJoin(d, id, same, same.ids.length);
+      else if (gs.length >= HUD_PLACES) { const last = gs[gs.length - 1]; hudJoin(d, id, last, last.ids.length); toast('All places are used, so it went into a stack.'); }
+      else hudNumber(d, [id]);
+    }
   };
+  const paint = (c) => { const g = hd.d.parts[hd.sel].place === 'f' ? hudStackOf(hd.d, hd.sel) : null; for (const id of g ? g.ids : [hd.sel]) hd.d.parts[id].color = c; };
   root.addEventListener('click', async (e) => {
     const q = (s) => e.target.closest(s), p = hd.d.parts[hd.sel];
     let b;
@@ -211,7 +240,7 @@ async function screenHud() {
     else if ((b = q('[data-sel]'))) { const id = b.dataset.sel; if (hd.d.parts[id].place === 'o') { place(id, 'p'); hd.sel = id; redo(); } else { hd.sel = hd.sel === id ? '' : id; hudSide(); } }
     else if ((b = q('[data-place]'))) { place(hd.sel, b.dataset.place); redo(); }
     else if ((b = q('[data-row]'))) { p.row = +b.dataset.row; redo(); }
-    else if ((b = q('[data-color]'))) { p.color = b.dataset.color; redo(); }
+    else if ((b = q('[data-color]'))) { paint(b.dataset.color); redo(); }
     else if ((b = q('[data-opt]'))) { hd.d[b.dataset.opt] = !hd.d[b.dataset.opt]; redo(); }
     else if ((b = q('[data-pick]'))) { const [k, v] = b.dataset.pick.split(':'); hd.d[k] = +v; redo(); }
     else if (q('#hd-on')) { hd.on = !hd.on; redo(true); }
@@ -229,9 +258,10 @@ async function screenHud() {
     const p = hd.d.parts[hd.sel];
     if (e.target.matches('[data-size]')) { p.size = +e.target.value; hudStage(); hudChanged(); }
     if (e.target.matches('[data-word]')) { const w = e.target.value.replace(HUD_WORD_OK, '').slice(0, 10); if (w !== e.target.value) e.target.value = w; p.word = w; hudChanged(); }
-    if (e.target.matches('[data-anycolor]')) { p.color = e.target.value.slice(1).toLowerCase(); e.target.parentNode.style.setProperty('--c', '#' + p.color); hudChanged(); }
+    if (e.target.matches('[data-anycolor]')) { paint(e.target.value.slice(1).toLowerCase()); e.target.parentNode.style.setProperty('--c', '#' + p.color); hudChanged(); }
   });
-  // drag a part anywhere; close to the middle it snaps, and stays in the middle when its numbers get longer
+  // Drag a part anywhere. Dropped on another one it becomes a line of that stack. The top line of a stack moves
+  // all of it. Close to the middle it snaps, and stays in the middle when its numbers get longer.
   let drag = null;
   stage.addEventListener('pointerdown', (e) => {
     const b = e.target.closest('[data-part]');
@@ -239,25 +269,51 @@ async function screenHud() {
     e.preventDefault();
     const id = b.dataset.part, r = b.getBoundingClientRect(), s = stage.getBoundingClientRect();
     hd.sel = id; hudSide();
-    drag = { id, px: e.clientX, py: e.clientY, dx: e.clientX - r.left, dy: e.clientY - r.top, w: r.width, h: r.height, s, moved: false };
+    const g = hd.d.parts[id].place === 'f' ? hudStackOf(hd.d, id) : null;
+    drag = { ids: g && g.ids[0] === id ? g.ids.slice() : [id], from: g, px: e.clientX, py: e.clientY, dx: e.clientX - r.left, dy: e.clientY - r.top, w: r.width, h: r.height, s, moved: false, keep: JSON.stringify(hd.d) };
     stage.setPointerCapture(e.pointerId);
   });
   stage.addEventListener('pointermove', (e) => {
-    if (!drag) return;
-    if (!drag.moved && Math.hypot(e.clientX - drag.px, e.clientY - drag.py) < 5) return;
-    const p = hd.d.parts[drag.id];
+    if (!drag || (!drag.moved && Math.hypot(e.clientX - drag.px, e.clientY - drag.py) < 5)) return;
+    const d = hd.d, s = drag.s, ids = drag.ids;
     if (!drag.moved) {
-      if (p.place === 'p') { place(drag.id, 'f'); if (p.place !== 'f') { toast(`The game can show ${HUD_FREE} free parts at most.`); drag = null; return; } hudSide(); }
       drag.moved = true;
+      if (drag.from && ids.length < drag.from.ids.length) hudNumber(d, drag.from.ids.filter((x) => !ids.includes(x)));
+      for (const id of ids) d.parts[id].place = 'f';
+      if (!drag.from) hudNumber(d, ids);
     }
-    const s = drag.s, mid = (e.clientX - drag.dx + drag.w / 2 - s.left) / s.width;
-    const center = Math.abs(mid - 0.5) < 0.02;
-    p.x = center ? 500 : Math.round(Math.max(0, Math.min(0.96, (e.clientX - drag.dx - s.left) / s.width)) * 1000);
-    if (!center && p.x === 500) p.x = 501;
-    p.y = Math.round(Math.max(0, Math.min(0.95, (e.clientY - drag.dy - s.top) / s.height)) * 1000);
-    guide.hidden = !center;
+    const mid = (e.clientX - drag.dx + drag.w / 2 - s.left) / s.width, center = Math.abs(mid - 0.5) < 0.02;
+    let x = center ? 500 : Math.round(Math.max(0, Math.min(0.96, (e.clientX - drag.dx - s.left) / s.width)) * 1000);
+    if (!center && x === 500) x = 501;
+    const y = Math.round(Math.max(0, Math.min(0.95, (e.clientY - drag.dy - s.top) / s.height)) * 1000);
+    for (const id of ids) { d.parts[id].x = x; d.parts[id].y = y; }
+    // which stack is under the pointer
+    drag.onto = null;
+    const el = [...stage.querySelectorAll('.hd-stack')].find((q) => { if (ids.includes(q.firstElementChild.dataset.part)) return false; const t = q.getBoundingClientRect(); return e.clientX > t.left - 14 && e.clientX < t.right + 14 && e.clientY > t.top - 8 && e.clientY < t.bottom + 16; });
+    const first = el && el.firstElementChild.dataset.part;
     hudStage();
+    if (first) {
+      const now = [...stage.querySelectorAll('.hd-stack')].find((q) => q.firstElementChild.dataset.part === first), t = now.getBoundingClientRect();
+      const g = hudStackOf(d, first), lines = g.ids.filter((q) => !ids.includes(q));
+      drag.onto = { first, n: Math.max(0, Math.min(lines.length, Math.round((e.clientY - t.top) / (t.height / lines.length)))) };
+      now.classList.add('drop');
+    }
+    guide.hidden = !center || !!first;
   });
-  const drop = () => { if (drag && drag.moved) { hudSide(); hudChanged(); } drag = null; guide.hidden = true; };
+  const drop = () => {
+    if (drag && drag.moved) {
+      const d = hd.d;
+      if (drag.onto) {
+        const g = hudStackOf(d, drag.onto.first);
+        g.ids = g.ids.filter((q) => !drag.ids.includes(q));
+        drag.ids.forEach((id, i) => { hudJoin(d, id, g, drag.onto.n + i); g.ids = hudStackOf(d, id).ids; });
+      } else if (hudStacks(d).length > HUD_PLACES) {
+        hd.d = JSON.parse(drag.keep);
+        toast(`The game has ${HUD_PLACES} places. Drop it on another number to stack them.`);
+      }
+      hudStage(); hudSide(); hudChanged();
+    }
+    drag = null; guide.hidden = true;
+  };
   stage.addEventListener('pointerup', drop); stage.addEventListener('pointercancel', drop);
 }
