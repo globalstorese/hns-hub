@@ -22,10 +22,18 @@ export async function ensureData() {
   return ensureMap('kaytos_tj');
 }
 // Each map is its own file: maps/<map>/map.js sets window.KT_MAPS[map] = { groups, ladders, sky }
-export const mapData = (name) => (window.KT_MAPS || {})[name] || null;
+// CS:GO maps with the same map inside: shown with the newest version's 3D map
+const SAME_MAP = {
+  mixk_brickworld: 'queue_brick-world2', mixk_brickworld_kaytos: 'queue_brick-world2', 'queue_brick-world': 'queue_brick-world2',
+  cpflag_brickyard: 'queue_brickyard2', queue_brickyard: 'queue_brickyard2', brick_virtual: 'brick_virtual_kaytos',
+  'hns_ruins_sway-2': 'hns_ruins_sway-2_kaytos', 'hns_sunset_sway-2': 'hns_sunset_sway-2_kaytos'
+};
+const real = (name) => SAME_MAP[name] || name;
+export const mapData = (name) => (window.KT_MAPS || {})[real(name)] || null;
 const mapLoads = new Map();
 export async function ensureMap(name) {
   if (!window.KT_GHOST) await loadScript('maps/ghost.js');
+  name = real(name);
   if (mapData(name)) return mapData(name);
   if (!/^[a-z0-9_.-]+$/i.test(String(name))) throw new Error('There is no 3D map for this map.');
   if (!mapLoads.has(name)) mapLoads.set(name, loadScript(`maps/${name}/map.js`).catch(() => { mapLoads.delete(name); throw new Error(`There is no 3D map for ${name} yet.`); }));
@@ -53,6 +61,7 @@ export function lerpAngle(a, b, f) {
 }
 
 export function buildMap(scene, renderer, name = 'kaytos_tj') {
+  name = real(name);
   const map = mapData(name);
   if (!map) throw new Error(`There is no 3D map for ${name}.`);
   const loader = new THREE.TextureLoader();

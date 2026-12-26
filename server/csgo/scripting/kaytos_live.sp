@@ -160,6 +160,11 @@ bool IsReal(int client) {
 	return client > 0 && client <= MaxClients && IsClientInGame(client) && !IsFakeClient(client) && !IsClientSourceTV(client);
 }
 
+// Live view: bots show too, but never in a mix.
+bool IsShown(int client) {
+	return IsReal(client) || (client > 0 && client <= MaxClients && IsClientInGame(client) && !IsClientSourceTV(client) && !MixRunning());
+}
+
 bool MixRunning() {
 	return KMix_GetMode() == KMODE_MIX && KMix_GetStatus() == KSTATUS_STARTED;
 }
@@ -216,7 +221,7 @@ int WeaponCode(int client) {
 public void OnGameFrame() {
 	float now = GetGameTime();
 	for (int id = 1; id <= MaxClients; id++) {
-		if (!IsReal(id) || !IsPlayerAlive(id)) continue;
+		if (!IsShown(id) || !IsPlayerAlive(id)) continue;
 		bool live = now - g_lvLast[id] >= FEED_RATE - 0.004;
 		bool rec = g_Phase != PH_NONE && g_slotRs[id] >= 0 && now - g_recLast[id] >= REC_RATE - 0.004;
 		if (!live && !rec) continue;
@@ -299,13 +304,14 @@ public Action Timer_Feed(Handle t) {
 	char name[MAX_NAME_LENGTH], ename[160], steam[35];
 	static char piece[6000];
 	for (int id = 1; id <= MaxClients && g_Row <= FEED_ROWS; id++) {
-		if (!IsReal(id)) continue;
+		if (!IsShown(id)) continue;
 		int side;
 		int team = TeamOf(id, side);
 		if (!side) continue;
 		GetClientName(id, name, sizeof(name));
 		FeedText(name, ename, sizeof(ename));
-		GetSteam(id, steam, sizeof(steam));
+		if (IsFakeClient(id)) steam[0] = 0;
+		else GetSteam(id, steam, sizeof(steam));
 		bool alive = IsPlayerAlive(id);
 		int pl = Format(piece, sizeof(piece), "\nP|%d|%s|%s|%d|%d|%d|", GetClientUserId(id), steam, ename, side, team, alive ? 1 : 0);
 		if (alive && now - g_lvLast[id] < 1.0) {

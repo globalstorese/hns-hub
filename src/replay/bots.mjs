@@ -5,8 +5,6 @@ import { toThree } from './common.mjs';
 import { makeWorld, makeView, toFrame } from './mix.mjs';
 
 const POLL_MS = 600, MARGIN = 0.6, KEEP = 8;
-// CS:GO maps that are the same, unit for unit, as one we have in 3D
-const MAP_3D = { 'queue_brick-world2': 'rayish_brick-world', 'queue_brick-world': 'rayish_brick-world', mixk_brickworld: 'rayish_brick-world' };
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = (n) => Number(n || 0).toLocaleString('en-US');
 
@@ -57,9 +55,10 @@ export async function mountBots(root, opts) {
   async function take(feed) {
     state = feed;
     if (!feed.online) { tried++; reset(); return; }
-    const map = MAP_3D[feed.map];
-    if (!map) { state = { ...feed, mapError: 'The bot is on a map we do not have in 3D yet.' }; reset(); return; }
-    if (world.map !== map) { await world.setMap(map, view.renderer); world.scene.add(mark); reset(); }
+    if (world.map !== feed.map) {
+      try { await world.setMap(feed.map, view.renderer); } catch (err) { state = { ...feed, mapError: err.message }; reset(); return; }
+      world.scene.add(mark); reset();
+    }
     const st = feed.serverMs / 1000;
     if (st + 2 < lastServer) reset();
     lastServer = st;
