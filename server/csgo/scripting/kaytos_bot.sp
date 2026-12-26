@@ -110,6 +110,7 @@ Database g_Db;
 int g_Watched, g_FeedN[MAXPLAYERS + 1], g_FeedHead[MAXPLAYERS + 1];
 float g_FeedS[MAXPLAYERS + 1][FEED_MAX][7], g_FeedLast;
 bool g_Self;
+int g_DeadFor[MAXPLAYERS + 1];
 
 // ---------------------------------------------------------------------------
 // start / files
@@ -711,7 +712,9 @@ public Action Timer_Manage(Handle t)
 		if (g_Practice[i] != practise) { g_Practice[i] = practise; ResetBot(i); g_PracticeWay = -1; }
 		int team = GetClientTeam(i);
 		if (team != CS_TEAM_T && team != CS_TEAM_CT) CS_SwitchTeam(i, CS_TEAM_CT);
-		if (!IsPlayerAlive(i) && (practise || (self && !g_Mix) || (g_Mix && KMix_GetMode() == KMODE_TRAINING))) CS_RespawnPlayer(i);
+		// a bot that joins a running game has to be put in; rounds (public) let him wait for the next one
+		if (IsPlayerAlive(i)) g_DeadFor[i] = 0;
+		else if (++g_DeadFor[i] >= 2 && (practise || !g_Mix || KMix_GetMode() == KMODE_TRAINING || KMix_GetMode() == KMODE_DM)) CS_RespawnPlayer(i);
 	}
 	return Plugin_Continue;
 }
