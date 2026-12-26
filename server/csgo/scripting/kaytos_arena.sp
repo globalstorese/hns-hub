@@ -1,18 +1,23 @@
-// KAYTOS sky arena (CS:GO): an Aztec-temple colosseum floating high up inside every map, built
-// while the server runs from CS:GO's own models (no map edits). Team knife rounds are fought up
-// there: the queue's 5v5 knife battle that decides who starts as T, and any /kf knife round.
-// Carved stone floor, a ring of stone arches, Phoenix banners on the T side, stepped stands with
-// benches and a crowd, red light over the T half and blue over the CT half, floodlights. The
-// decoration is not solid (players collide with a few invisible walls), and everything only
-// exists during the knife round, so it costs nothing during the mix.
+// KAYTOS sky arena (CS:GO): our own stone colosseum, floating high up on its own inside every map
+// (well clear of the map's buildings), put together while the server runs from CS:GO's stock
+// building pieces - no map edits, nothing for players to download. Team knife rounds are fought
+// up there: the queue's 5v5 knife battle that decides who starts as T, and any /kf knife round.
+// Solid stone floor, four rows of stone stands all round with T fans on the T side and CT fans
+// on the CT side, temple statues on the corners, Phoenix banners over the T stands, red light
+// over the T half and blue over the CT half, floodlights. The decoration is not solid (players
+// collide with a few invisible walls), and it only exists during the knife round.
 //
 // Included by kaytos_core.sp.
 
 #define ARENA_HALF      320.0     // half the floor width (640 x 640 units)
 #define ARENA_WALL      192.0     // wall height
-#define ARENA_HEADROOM  300.0     // floor this far under the ceiling / sky (the arches are 260 tall)
-#define ARENA_OUTER     320.0     // the arches and stands reach this far past the floor edge
-#define TILE            128.0
+#define ARENA_HEADROOM  380.0     // floor this far under the ceiling / sky (stands 256 high + the crowd)
+#define ARENA_OUTER     300.0     // the stands and statues reach this far past the floor edge
+#define ARENA_CLEAR     160.0     // empty air kept under the whole arena (keeps it clear of the map)
+#define TIERS           4         // rows of stands
+#define BLOCK_W         256.0     // a stone stair block: 256 wide, 62 deep, rises 64 (4 small steps)
+#define BLOCK_D         62.0
+#define BLOCK_H         64.0
 
 bool g_ArenaFound;                // a place for the arena was found on this map
 float g_ArenaPos[3];              // floor centre (top of the floor)
@@ -21,19 +26,13 @@ bool g_ArenaUp;                   // built right now
 ArrayList g_ArenaCrowd;           // audience figures in the stands (entity refs)
 ConVar g_cvCrowd, g_cvCrowdAnim;
 
-// The audience: CS:GO's civilian models, which have real idle animations
-char g_CrowdModels[][] = {
-	"models/hostage/hostage.mdl",
-	"models/hostage/hostage_varianta.mdl",
-	"models/hostage/hostage_variantb.mdl",
-	"models/hostage/hostage_variantc.mdl"
-};
-char g_CrowdAnims[][] = { "Idle", "Waiting" };
+// The audience: CS:GO player models standing with their knives out (animation found on the server)
+char g_FansT[][] = { "models/player/custom_player/legacy/tm_phoenix.mdl", "models/player/custom_player/legacy/tm_leet_varianta.mdl" };
+char g_FansCT[][] = { "models/player/custom_player/legacy/ctm_sas.mdl", "models/player/custom_player/legacy/ctm_fbi.mdl" };
+#define FAN_ANIM "move_knife"
 
-#define MDL_TILE    "models/props/de_aztec/hr_aztec/aztec_sculpture/aztec_sculpture_floor_relief_edge_128x128_01.mdl"
-#define MDL_RELIEF  "models/props/de_aztec/hr_aztec/aztec_sculpture/aztec_sculpture_floor_relief_siteb_01.mdl"
-#define MDL_ARCH    "models/props/de_dust/hr_dust/dust_arches/hotel_arch001.mdl"
-#define MDL_BENCH   "models/props/de_mirage/bench_a.mdl"
+#define MDL_BLOCK   "models/props/de_aztec/hr_aztec/aztec_stairs/aztec_stairs_02_64x256_01.mdl"
+#define MDL_STATUE  "models/props/de_aztec/statue01.mdl"
 #define MDL_FLAG    "models/props/coop_cementplant/phoenix/phoenix_flag.mdl"
 #define MDL_FLOOD   "models/props/cs_assault/floodlight01_on.mdl"
 int g_ArenaEnts[5] = { INVALID_ENT_REFERENCE, ... };
@@ -42,13 +41,13 @@ Handle g_hArenaDraw;
 void ArenaInit() {
 	g_ArenaCrowd = new ArrayList();
 	g_cvCrowd = CreateConVar("kt_arena_crowd", "1", "Audience in the stands around the sky arena (0 = stands only)", _, true, 0.0, true, 1.0);
-	g_cvCrowdAnim = CreateConVar("kt_arena_crowd_anim", "", "Animation the whole audience plays (empty = a mix of Idle and Waiting)");
+	g_cvCrowdAnim = CreateConVar("kt_arena_crowd_anim", FAN_ANIM, "Animation the audience plays");
 }
 
 void ArenaMapStart() {
-	for (int i = 0; i < sizeof(g_CrowdModels); i++) PrecacheModel(g_CrowdModels[i]);
-	PrecacheModel(MDL_TILE); PrecacheModel(MDL_RELIEF); PrecacheModel(MDL_ARCH);
-	PrecacheModel(MDL_BENCH); PrecacheModel(MDL_FLAG); PrecacheModel(MDL_FLOOD);
+	for (int i = 0; i < sizeof(g_FansT); i++) PrecacheModel(g_FansT[i]);
+	for (int i = 0; i < sizeof(g_FansCT); i++) PrecacheModel(g_FansCT[i]);
+	PrecacheModel(MDL_BLOCK); PrecacheModel(MDL_STATUE); PrecacheModel(MDL_FLAG); PrecacheModel(MDL_FLOOD);
 	PrecacheModel("materials/sprites/light_glow03.vmt");
 	g_ArenaCrowd.Clear();
 	PrecacheModel("models/error.mdl");
@@ -72,10 +71,10 @@ public Action Timer_ArenaFind(Handle t) {
 	GetEntPropVector(0, Prop_Data, "m_WorldMaxs", wmax);
 	float best = 0.0, bestPos[3], bestHalf;
 	float halves[3] = { ARENA_HALF, 256.0, 192.0 };
-	for (int gx = 1; gx < 12; gx++) {
-		for (int gy = 1; gy < 12; gy++) {
-			p[0] = wmin[0] + (wmax[0] - wmin[0]) * float(gx) / 12.0;
-			p[1] = wmin[1] + (wmax[1] - wmin[1]) * float(gy) / 12.0;
+	for (int gx = 1; gx < 16; gx++) {
+		for (int gy = 1; gy < 16; gy++) {
+			p[0] = wmin[0] + (wmax[0] - wmin[0]) * float(gx) / 16.0;
+			p[1] = wmin[1] + (wmax[1] - wmin[1]) * float(gy) / 16.0;
 			// highest point inside the map at this x/y
 			bool inside = false;
 			for (p[2] = wmax[2] - 8.0; p[2] > wmin[2]; p[2] -= 32.0) {
@@ -96,7 +95,7 @@ public Action Timer_ArenaFind(Handle t) {
 			TR_GetEndPosition(ground);
 			float floorZ = ceil[2] - ARENA_HEADROOM;
 			float drop = floorZ - ground[2];
-			if (drop < 192.0) continue;                   // has to float well above the ground
+			if (drop < 192.0 + ARENA_CLEAR) continue;                   // has to float well above the ground
 			for (int h = 0; h < sizeof(halves); h++) {
 				if (ArenaFits(p[0], p[1], floorZ, halves[h])) {
 					float score = drop + halves[h] * 2.0;
@@ -124,8 +123,8 @@ public Action Timer_ArenaFind(Handle t) {
 bool ArenaFits(float x, float y, float z, float half) {
 	float mins[3], maxs[3], a[3], b[3];
 	float outer = half + ARENA_OUTER;
-	mins[0] = -outer; mins[1] = -outer; mins[2] = -24.0;
-	maxs[0] = outer; maxs[1] = outer; maxs[2] = 272.0;
+	mins[0] = -outer; mins[1] = -outer; mins[2] = -ARENA_CLEAR;   // nothing of the map under it either
+	maxs[0] = outer; maxs[1] = outer; maxs[2] = ARENA_HEADROOM - 24.0;
 	a[0] = x; a[1] = y; a[2] = z;
 	b = a;
 	b[2] += 1.0;
@@ -135,7 +134,7 @@ bool ArenaFits(float x, float y, float z, float half) {
 	for (int cx = -1; cx <= 1; cx += 2) {
 		for (int cy = -1; cy <= 1; cy += 2) {
 			for (int cz = 0; cz <= 1; cz++) {
-				b[0] = x + outer * float(cx); b[1] = y + outer * float(cy); b[2] = z + (cz ? 260.0 : 4.0);
+				b[0] = x + outer * float(cx); b[1] = y + outer * float(cy); b[2] = z + (cz ? ARENA_HEADROOM - 40.0 : 4.0);
 				if (TR_PointOutsideWorld(b)) return false;
 			}
 		}
@@ -258,74 +257,69 @@ void Light(float px, float py, float pz, const char[] color, float dist) {
 	g_ArenaCrowd.Push(EntIndexToEntRef(ent));
 }
 
-// The colosseum (piece sizes measured from the models on the server).
+// The colosseum (piece sizes measured from the models on the server, layout checked in a render
+// made from the same models and textures).
 void ColosseumBuild() {
 	float x = g_ArenaPos[0], y = g_ArenaPos[1], z = g_ArenaPos[2], h = g_ArenaHalf;
-	int n = RoundToFloor(h * 2.0 / TILE);
-	// floor: carved Aztec tiles (top 5.2 above origin) and the big relief in the middle
-	for (int i = 0; i < n; i++) {
-		for (int j = 0; j < n; j++) {
-			Deco(MDL_TILE, x - h + TILE * 0.5 + TILE * float(i), y - h + TILE * 0.5 + TILE * float(j), z - 5.2, 90.0 * float((i + j) % 4));
-		}
+	int nB = RoundToCeil(h * 2.0 / BLOCK_W);
+	// floor: rows of stone blocks 30 apart; each row's flat top covers the next row's steps, so the
+	// tops make one solid stone floor level with the invisible collision floor
+	for (int r = 0; r < 64; r++) {
+		float yy = y - h - 32.0 + 30.0 * float(r);
+		if (yy > y + h - 32.0) break;
+		for (int i = 0; i < nB; i++) Deco(MDL_BLOCK, x - float(nB) * 128.0 + BLOCK_W * float(i), yy, z - 64.6, 0.0);
 	}
-	if (n >= 3) Deco(MDL_RELIEF, x, y, z - 6.1, 0.0);
-	// ring of stone arches just outside the floor (origin at mid height: +128)
+	// stands: TIERS rows of the same blocks, each row one block further out and 64 higher,
+	// rising side outward; every row is spread so it ends exactly at the corners
 	char anim[64];
 	g_cvCrowdAnim.GetString(anim, sizeof(anim));
-	for (int side = 0; side < 4; side++) {
-		for (int k = 0; k < n; k++) {
-			float o = -h + TILE * 0.5 + TILE * float(k);
-			float ax, ay, yaw;
-			switch (side) {
-				case 0: { ax = x - h - 8.0; ay = y + o; yaw = 0.0; }
-				case 1: { ax = x + h + 8.0; ay = y + o; yaw = 180.0; }
-				case 2: { ax = x + o; ay = y - h - 8.0; yaw = 90.0; }
-				default: { ax = x + o; ay = y + h + 8.0; yaw = 270.0; }
-			}
-			Deco(MDL_ARCH, ax, ay, z + 128.2, yaw);
-			// Phoenix banners on every other T-side arch, facing the fight
-			if (side == 0 && k % 2 == 1) Deco(MDL_FLAG, ax + 20.0, ay, z + 170.0, 0.0);
-		}
-	}
-	// stands: two stepped stone tiers on every side, benches, and the crowd
-	int crowdN;
-	for (int tier = 0; tier < 2; tier++) {
-		float d = h + 56.0 + TILE * float(tier) + TILE * 0.5;      // tier centre line
-		float tz = z + 24.0 + 48.0 * float(tier);                  // tier floor
-		float len = d + TILE * 0.5;                                // half length of the side
-		int m = RoundToCeil(len * 2.0 / TILE);
+	float yaws[4] = { 90.0, 270.0, 180.0, 0.0 };
+	float outX[4] = { -1.0, 1.0, 0.0, 0.0 }, outY[4] = { 0.0, 0.0, -1.0, 1.0 };
+	float inYaw[4] = { 0.0, 180.0, 90.0, 270.0 };
+	int fans;
+	for (int k = 0; k < TIERS; k++) {
+		float d = h + 16.0 + BLOCK_D * float(k), half = d + BLOCK_D;
+		int m = RoundToCeil(half * 2.0 / BLOCK_W);
 		for (int side = 0; side < 4; side++) {
-			float yawIn = side == 0 ? 0.0 : side == 1 ? 180.0 : side == 2 ? 90.0 : 270.0;
-			for (int k = 0; k < m; k++) {
-				float o = -len + TILE * 0.5 + TILE * float(k);
-				float px = side == 0 ? x - d : side == 1 ? x + d : x + o;
-				float py = side < 2 ? y + o : (side == 2 ? y - d : y + d);
-				Deco(MDL_TILE, px, py, tz - 5.2, 90.0 * float(k % 4));
-				// a bench on every other tile, a few spectators on the rest
-				if (k % 2 == 0 && FloatAbs(o) < len - TILE) {
-					Deco(MDL_BENCH, px, py, tz + 14.2, yawIn + 90.0);
-				} else if (g_cvCrowd.BoolValue) {
-					for (int s2 = 0; s2 < 2; s2++) {
-						if (GetRandomInt(0, 9) < 3) continue;
-						float off = (s2 == 0 ? -30.0 : 30.0) + GetRandomFloat(-8.0, 8.0);
-						float cx = side < 2 ? px + GetRandomFloat(-14.0, 14.0) : px + off;
-						float cy = side < 2 ? py + off : py + GetRandomFloat(-14.0, 14.0);
-						Deco(g_CrowdModels[crowdN % sizeof(g_CrowdModels)], cx, cy, tz, yawIn + GetRandomFloat(-20.0, 20.0),
-							anim[0] ? anim : g_CrowdAnims[GetRandomInt(0, sizeof(g_CrowdAnims) - 1)]);
-						crowdN++;
-					}
-				}
+			float xdx = Cosine(DegToRad(yaws[side])), xdy = Sine(DegToRad(yaws[side]));
+			for (int b = 0; b < m; b++) {
+				float o = m == 1 ? 0.0 : -half + 128.0 + (2.0 * half - BLOCK_W) * float(b) / float(m - 1);
+				float cx = x + outX[side] * d + (outX[side] == 0.0 ? o : 0.0);
+				float cy = y + outY[side] * d + (outY[side] == 0.0 ? o : 0.0);
+				Deco(MDL_BLOCK, cx - 128.0 * xdx, cy - 128.0 * xdy, z - 1.0 + BLOCK_H * float(k), yaws[side]);
+			}
+			// fans on top of this row: T fans over the T half, CT fans over the CT half
+			if (!g_cvCrowd.BoolValue) continue;
+			for (float o = -half + 48.0; o < half - 48.0; o += 64.0) {
+				if (GetRandomInt(0, 9) < 5) continue;
+				float dd = d + 46.0 + GetRandomFloat(-6.0, 6.0), oo = o + GetRandomFloat(-10.0, 10.0);
+				float px = x + outX[side] * dd + (outX[side] == 0.0 ? oo : 0.0);
+				float py = y + outY[side] * dd + (outY[side] == 0.0 ? oo : 0.0);
+				bool tSide = px < x;
+				Deco(tSide ? g_FansT[fans % sizeof(g_FansT)] : g_FansCT[fans % sizeof(g_FansCT)],
+					px, py, z + BLOCK_H * float(k + 1), inYaw[side] + GetRandomFloat(-25.0, 25.0), anim);
+				fans++;
 			}
 		}
 	}
-	// lights: red over the T half, blue over the CT half, warm floodlights on the corners
+	// temple statues on the four corners (they also hide where the stands meet)
+	for (int cx = -1; cx <= 1; cx += 2) {
+		for (int cy = -1; cy <= 1; cy += 2) {
+			Deco(MDL_STATUE, x + (h + 70.0) * float(cx), y + (h + 70.0) * float(cy), z - 2.0,
+				cx < 0 ? (cy < 0 ? 45.0 : 315.0) : (cy < 0 ? 135.0 : 225.0));
+		}
+	}
+	// Phoenix banners above the T stands, facing the fight
+	float back = h + 16.0 + BLOCK_D * float(TIERS);
+	for (int i = -1; i <= 1; i++) Deco(MDL_FLAG, x - back + 10.0, y + 200.0 * float(i), z + BLOCK_H * float(TIERS) + 50.0, 0.0);
+	// lights: red over the T half, blue over the CT half, floodlights over the stand corners
 	Light(x - h * 0.5, y, z + 240.0, "255 70 60 255", 520.0);
 	Light(x + h * 0.5, y, z + 240.0, "70 130 255 255", 520.0);
 	for (int cx = -1; cx <= 1; cx += 2) {
 		for (int cy = -1; cy <= 1; cy += 2) {
-			float fx = x + (h + 8.0) * float(cx), fy = y + (h + 8.0) * float(cy);
-			Deco(MDL_FLOOD, fx, fy, z + 262.0, cx < 0 ? (cy < 0 ? 45.0 : 315.0) : (cy < 0 ? 135.0 : 225.0));
-			Glow(fx, fy, z + 262.0, "255 220 160", "0.8");
+			float fx = x + (h + 200.0) * float(cx), fy = y + (h + 200.0) * float(cy);
+			Deco(MDL_FLOOD, fx, fy, z + 300.0, cx < 0 ? (cy < 0 ? 45.0 : 315.0) : (cy < 0 ? 135.0 : 225.0));
+			Glow(fx, fy, z + 300.0, "255 220 160", "0.8");
 		}
 	}
 }
