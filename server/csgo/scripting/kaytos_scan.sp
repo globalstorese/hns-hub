@@ -8,6 +8,16 @@
 public Plugin myinfo = { name = "KAYTOS model scan", author = "KAYTOS", description = "Lists stock models and their sizes", version = "1.0.0", url = "https://kaytos.xyz" };
 
 File g_Out;
+
+// kt_box / kt_seq answers also go to data/kt_info.txt (the console cuts long lines)
+void Out(const char[] fmt, any ...) {
+	char msg[1100], path[PLATFORM_MAX_PATH];
+	VFormat(msg, sizeof(msg), fmt, 2);
+	PrintToServer("%s", msg);
+	BuildPath(Path_SM, path, sizeof(path), "data/kt_info.txt");
+	File f = OpenFile(path, "a");
+	if (f != null) { f.WriteLine("%s", msg); delete f; }
+}
 int g_Count;
 
 public void OnPluginStart() {
@@ -79,13 +89,13 @@ public Action Cmd_Box(int args) {
 	char path[PLATFORM_MAX_PATH];
 	GetCmdArg(1, path, sizeof(path));
 	File f = OpenFile(path, "rb", true, NULL_STRING);
-	if (f == null) { PrintToServer("[kt_box] %s: not found", path); return Plugin_Handled; }
+	if (f == null) { Out("[kt_box] %s: not found", path); return Plugin_Handled; }
 	int v;
 	float b[12];
 	f.Seek(104, SEEK_SET);
 	for (int i = 0; i < 12; i++) { f.ReadInt32(v); b[i] = view_as<float>(v); }
 	delete f;
-	PrintToServer("[kt_box] %s hull %.1f %.1f %.1f / %.1f %.1f %.1f view %.1f %.1f %.1f / %.1f %.1f %.1f", path, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11]);
+	Out("[kt_box] %s hull %.1f %.1f %.1f / %.1f %.1f %.1f view %.1f %.1f %.1f / %.1f %.1f %.1f", path, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11]);
 	return Plugin_Handled;
 }
 
@@ -102,7 +112,7 @@ public Action Cmd_Seq(int args) {
 	char path[PLATFORM_MAX_PATH], name[128], line[1024];
 	GetCmdArg(1, path, sizeof(path));
 	File f = OpenFile(path, "rb", true, NULL_STRING);
-	if (f == null) { PrintToServer("[kt_seq] %s: not found", path); return Plugin_Handled; }
+	if (f == null) { Out("[kt_seq] %s: not found", path); return Plugin_Handled; }
 	int nseq, seqidx, ninc, incidx, lab;
 	f.Seek(188, SEEK_SET); f.ReadInt32(nseq); f.ReadInt32(seqidx);
 	f.Seek(336, SEEK_SET); f.ReadInt32(ninc); f.ReadInt32(incidx);
@@ -111,15 +121,15 @@ public Action Cmd_Seq(int args) {
 		int base = seqidx + i * 212;
 		f.Seek(base + 4, SEEK_SET); f.ReadInt32(lab);
 		ReadStr(f, base + lab, name, sizeof(name));
-		if (strlen(line) + strlen(name) > 1000) { PrintToServer("%s", line); line[0] = 0; }
+		if (strlen(line) + strlen(name) > 1000) { Out("%s", line); line[0] = 0; }
 		Format(line, sizeof(line), "%s %s", line, name);
 	}
-	PrintToServer("%s", line);
+	Out("%s", line);
 	for (int i = 0; i < ninc; i++) {
 		int base = incidx + i * 8, nidx;
 		f.Seek(base + 4, SEEK_SET); f.ReadInt32(nidx);
 		ReadStr(f, base + nidx, name, sizeof(name));
-		PrintToServer("[kt_seq] includes %s", name);
+		Out("[kt_seq] includes %s", name);
 	}
 	delete f;
 	return Plugin_Handled;
