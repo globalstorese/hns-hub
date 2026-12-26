@@ -224,8 +224,8 @@ function checkCreator(force) {
   return creatorCheck;
 }
 // CS:GO has the mix pages; the rest (cash matches, teams, 3D live view, Trick Jump) is CS 1.6 only.
-const CSGO_PAGES = ['play', 'bot', 'home', 'mix-live', 'cash', 'prize', 'teams', 'matches', 'match', 'ranked', 'duel', 'players', 'player', 'profile', 'settings', 'login', 'admin', 'games', 'start'];
-const HNS_PAGES = ['play', 'bot', 'home', 'mix-live', 'matches', 'match', 'ranked', 'duel', 'cash', 'prize', 'teams'];
+const CSGO_PAGES = ['play', 'bot', 'hud', 'home', 'mix-live', 'cash', 'prize', 'teams', 'matches', 'match', 'ranked', 'duel', 'players', 'player', 'profile', 'settings', 'login', 'admin', 'games', 'start'];
+const HNS_PAGES = ['play', 'bot', 'hud', 'home', 'mix-live', 'matches', 'match', 'ranked', 'duel', 'cash', 'prize', 'teams'];
 let lastTj = null; // latest Trick Jump overview (sidebar status)
 function savedGame() {
   try { return GAMES[localStorage.getItem('kt_game')] ? localStorage.getItem('kt_game') : null; } catch { return null; }
@@ -2034,6 +2034,7 @@ async function loadPage(quiet) {
       case 'tj-create': await screenTjCreate(); break;
       case 'mix-live': await screenMixLive(); break;
       case 'bot': await screenBot(); break;
+      case 'hud': await screenHud(); break;
       case 'profile': await screenPlayer(play.account ? play.account.steamid : ''); break;
       case 'player': await screenPlayer(decodeURIComponent(arg || '')); break;
       case 'settings': await screenSettings(); break;
@@ -2101,7 +2102,7 @@ window.addEventListener('DOMContentLoaded', async function start() {
       if (document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) return; // don't redraw while typing
       if (view.querySelector('details[open], dialog[open], form.dirty')) return; // or while something is open
       if (h.startsWith('#/cash') || h.startsWith('#/prize') || h.startsWith('#/teams')) return; // these pages refresh themselves, gently
-      if (h.startsWith('#/bot')) return;            // keeps itself up to date
+      if (h.startsWith('#/bot') || h.startsWith('#/hud')) return;            // keeps itself up to date
       if (h.startsWith('#/tj-live') || h.startsWith('#/tj-create')) {
         // Live Gameplay keeps itself up to date; the trick creator must not lose a half-made route: redrawing it would reset the view and camera
         try { lastTj = await hns.tj(); } catch { /* keep the last one */ }

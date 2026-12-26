@@ -12,6 +12,7 @@ import * as friends from './friends.js';
 import * as items from './items.js';
 import * as mix from './mix.js';
 import * as bot from './bot.js';
+import * as hud from './hud.js';
 import * as prize from './prize.js';
 import * as hub from './hub.js';
 import * as profile from './profile.js';
@@ -166,6 +167,14 @@ async function route(request, env, db) {
     if (method === 'GET' && b === 'tricks' && c) return tjcreator.trickStatus(db, me, c);
     if (method === 'GET' && b === 'requests' && !c) return tjcreator.requests(db, me);
     if (method === 'POST' && b === 'requests' && c && (d === 'accept' || d === 'deny')) return tjcreator.decide(db, me, c, d, await readBody(request));
+    throw new HttpError(404, 'Not found.');
+  }
+
+  // Your own CS:GO HUD design
+  if (a === 'hud' && !b) {
+    const me = await player.authPlayer(db, env, request);
+    if (method === 'GET') return hud.mine(db, me);
+    if (method === 'POST') return hud.save(db, me, await readBody(request));
     throw new HttpError(404, 'Not found.');
   }
 

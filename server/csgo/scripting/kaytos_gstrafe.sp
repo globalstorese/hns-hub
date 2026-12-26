@@ -24,7 +24,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Gstrafe (CS:GO)",
 	author = "KAYTOS",
 	description = "CS 1.6 ground strafe and SGS",
-	version = "0.10.0",
+	version = "0.10.1",
 	url = "https://kaytos.xyz"
 };
 
@@ -62,7 +62,7 @@ public void OnPluginStart()
 	g_MaxGround = RoundToNearest(GROUND_TIME / GetTickInterval());
 	g_LossScale = GetTickInterval() / TUNED_TICK;
 	if (g_LossScale > 1.0) g_LossScale = 1.0;
-	g_cvOn = CreateConVar("kt_gstrafe", "0", "1 = CS 1.6 ground strafe and SGS", _, true, 0.0, true, 1.0);
+	g_cvOn = CreateConVar("kt_gstrafe", "1", "1 = CS 1.6 ground strafe and SGS", _, true, 0.0, true, 1.0);
 	g_cvWindow = CreateConVar("kt_gs_window", "0.4", "Seconds a duck may be held and still count as a tap (1.6: 0.4)", _, true, 0.05, true, 1.0);
 	g_cvLoss = CreateConVar("kt_gs_loss", "0.04", "Speed lost per tick on the ground while gstrafing (1.6 at 100 fps: 0.04), first tick; the next ones follow the tick rate", _, true, 0.0, true, 0.2);
 	g_cvAnim = CreateConVar("kt_gs_anim", "1", "1 = others see running legs during a gstrafe hop, not the falling pose", _, true, 0.0, true, 1.0);

@@ -110,7 +110,9 @@ Database g_Db;
 int g_Watched, g_FeedN[MAXPLAYERS + 1], g_FeedHead[MAXPLAYERS + 1];
 float g_FeedS[MAXPLAYERS + 1][FEED_MAX][7], g_FeedLast;
 bool g_Self;
+ConVar g_cvKeep;
 int g_DeadFor[MAXPLAYERS + 1];
+float g_LostAt[MAXPLAYERS + 1], g_LostPos[MAXPLAYERS + 1][3];
 
 // ---------------------------------------------------------------------------
 // start / files
@@ -134,6 +136,9 @@ public void OnPluginStart()
 	g_cvBudget = CreateConVar("kt_bot_budget", "2500", "Spots the route search looks at per tick", _, true, 200.0, true, 20000.0);
 	g_cvTurn = CreateConVar("kt_bot_turn", "330", "How fast the bot turns in air strafes, degrees per second", _, true, 60.0, true, 1000.0);
 	g_cvPractice.SetBounds(ConVarBound_Upper, true, 10.0);      // an older version left 1 here
+	g_cvKeep = CreateConVar("kt_bot_keep", "0", "Bots to bring back after a reload of the plugin", FCVAR_DONTRECORD);
+	g_Want = g_cvKeep.IntValue;
+	g_cvKeep.IntValue = 0;
 	g_cvQuota = FindConVar("bot_quota");
 	RegConsoleCmd("sm_bot", Cmd_Bot, "!bot easy|normal|hard, !bot off, !bot stats");
 	RegServerCmd("kt_botinfo", Cmd_Info, "What the bot knows and does");
@@ -170,6 +175,7 @@ public void OnMapEnd()
 
 public void OnPluginEnd()
 {
+	g_cvKeep.IntValue = g_Want;
 	Save();
 	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i) && g_Bot[i]) KickClient(i, "KAYTOS bot off");
 }
@@ -661,6 +667,7 @@ void ResetBot(int c)
 	g_SeenAt[c] = 0.0;
 	g_EnemyNode[c] = -1;
 	g_Side[c] = 1;
+	g_LostAt[c] = GetGameTime();
 }
 
 public void Event_Spawn(Event e, const char[] n, bool d)
@@ -1281,6 +1288,60 @@ void Practise(int c)
 	g_StuckPos[c] = a;
 }
 
+// Somewhere the map file does not know, or no way out: shake loose, and after a while back to the nearest spot.
+bool Lost(int c, int &buttons, float vel[3])
+{
+	float p[3], now = GetGameTime(), q[3];
+	GetClientAbsOrigin(c, p);
+	int here = NodeAt(p, 20.0, 60.0);
+	if (g_cvDebug.IntValue) {
+		static float at[MAXPLAYERS + 1], was[MAXPLAYERS + 1][3];
+		if (now - at[c] > 1.2) {
+			if (now - at[c] < 2.0 && GetVectorDistance(p, was[c]) < 60.0) {
+				float n1[3], g[3];
+				int k = g_At[c] + 1 < g_PathN[c] ? g_At[c] + 1 : g_At[c];
+				if (g_PathN[c] > 0) { NodePos(g_Path[c][k], n1); NodePos(g_Path[c][g_PathN[c] - 1], g); }
+				LogToFileEx("addons/sourcemod/logs/kt_bot.log", "STILL team %d at %.0f %.0f %.0f node %d st %d way %d path %d/%d next %.0f %.0f %.0f nextway %d goal %.0f %.0f %.0f job %d plan %.1f enemy %d see %.1f why %s", GetClientTeam(c), p[0], p[1], p[2], here, g_State[c], g_Way[c], g_At[c], g_PathN[c],
+					n1[0], n1[1], n1[2], g_PathN[c] > 0 ? g_PathWay[c][k] : -9, g[0], g[1], g[2], g_JobRun, g_NextPlan[c] - now, g_EnemyNode[c], now - g_SeenAt[c], g_Why[c]);
+			}
+			at[c] = now; was[c] = p;
+		}
+	}
+	// a hider may stand still where he is safe; not knowing where he is is another matter
+	bool fine = GetVectorDistance(p, g_LostPos[c]) > 48.0 || g_LostAt[c] > now || (here >= 0 && (!g_Enemy[c] || GetClientTeam(c) == CS_TEAM_T));
+	if (fine) { g_LostAt[c] = now; g_LostPos[c] = p; return false; }
+	float t = now - g_LostAt[c];
+	if (t < 2.5) return false;
+	g_PathN[c] = 0;
+	g_Way[c] = -1;
+	if (t < 6.0) {
+		float a = RoundToFloor(t * 2.0) * 2.4;
+		g_Yaw[c] = Norm(RadToDeg(a));
+		Wish(c, Cosine(a), Sine(a), 450.0, vel, buttons);
+		if (t - RoundToFloor(t) < 0.3) buttons |= IN_JUMP; else buttons &= ~IN_JUMP;
+		if (t - RoundToFloor(t) > 0.1 && t - RoundToFloor(t) < 0.6) buttons |= IN_DUCK;
+		return true;
+	}
+	int best = -1;
+	float bd = FAR;
+	for (int n = 0; n < g_N; n++) {
+		if (g_Info[n] & (1 << 21)) continue;
+		NodePos(n, q);
+		float d = GetVectorDistance(p, q);
+		if (d < bd) { bd = d; best = n; }
+	}
+	if (best >= 0) {
+		if (g_cvDebug.IntValue) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "lost at %.0f %.0f %.0f, put back %.0f away", p[0], p[1], p[2], bd);
+		NodePos(best, q);
+		q[2] += 1.0;
+		float stop[3];
+		TeleportEntity(c, q, NULL_VECTOR, stop);
+	}
+	g_LostAt[c] = now;
+	g_NextPlan[c] = 0.0;
+	return false;
+}
+
 public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3], float angles[3], int &weapon)
 {
 	if (!g_Bot[client] || !g_Ready || !IsPlayerAlive(client)) return Plugin_Continue;
@@ -1289,10 +1350,11 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 	vel[0] = vel[1] = vel[2] = 0.0;
 	if (GetEntityMoveType(client) == MOVETYPE_NONE) {
 		angles[0] = 0.0; angles[1] = g_Yaw[client];
+		g_LostAt[client] = GetGameTime();
 		return Plugin_Changed;                                 // hide time
 	}
 	if (g_Practice[client]) Practise(client);
-	else Think(client, buttons, vel);
+	else if (!Lost(client, buttons, vel)) Think(client, buttons, vel);
 	if (vel[0] == 0.0 && vel[1] == 0.0) MoveBot(client, buttons, vel);
 	int e = g_Enemy[client];
 	if (!g_Practice[client] && e && IsClientInGame(e) && IsPlayerAlive(e) && GetClientTeam(client) == CS_TEAM_CT) Stab(client, e, buttons, vel);
@@ -1301,6 +1363,8 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 	angles[0] = g_Pitch[client];
 	angles[1] = g_Yaw[client];
 	angles[2] = 0.0;
+	// the command alone does not turn a bot's eyes: whoever watches him would see one fixed direction
+	TeleportEntity(client, NULL_VECTOR, angles, NULL_VECTOR);
 	return Plugin_Changed;
 }
 

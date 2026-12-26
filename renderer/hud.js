@@ -1,0 +1,224 @@
+'use strict';
+// HUD designer (#/hud): what the CS:GO server shows you while you move - speed, pre, keys, jump stats.
+// You move and colour the parts on a picture of the game; it is saved with your account and the
+// server (kaytos_hud.smx) shows it in your game a few seconds later. The design is one line of text.
+
+const HUD_PARTS = [
+  ['sp', 'Speed', 'How fast you move right now'],
+  ['pr', 'Pre', 'Your speed when you jumped'],
+  ['ky', 'Keys', 'W A S D, jump and duck'],
+  ['di', 'Jump distance', 'Your last jump on flat ground'],
+  ['st', 'Strafes', 'Strafes in your last jump'],
+  ['sy', 'Sync', 'How much of it gained speed'],
+  ['mx', 'Max speed', 'Top speed of your last jump'],
+  ['gs', 'Gstrafe', 'Hops in a row'],
+  ['bj', 'Best jump', 'Longest since you joined']
+];
+const HUD_WORD = { pr: 'Pre', di: 'Jump', st: 'Strafes', sy: 'Sync', mx: 'Max', gs: 'GS', bj: 'Best' };
+const HUD_LOOKS = {
+  Clean: '1;L1;M1;sp,p,1,5,ffffff,500,700;pr,p,2,3,ffc94d,500,750;ky,o,3,2,ffffff,500,800;di,o,2,3,d6ff3d,30,480;st,o,2,2,ffffff,30,525;sy,o,2,2,ffffff,30,570;mx,o,2,2,ffffff,30,615;gs,o,2,3,5ac8ff,500,640;bj,o,2,2,ffffff,30,660',
+  Everything: '1;L1;M1;sp,p,1,5,ffffff,500,700;pr,p,2,3,ffc94d,500,750;ky,p,3,3,ffffff,500,800;di,f,2,3,d6ff3d,20,440;st,f,2,2,ffffff,20,485;sy,f,2,2,ffffff,20,530;mx,f,2,2,ffffff,20,575;gs,p,2,3,5ac8ff,500,640;bj,o,2,2,ffc94d,20,620',
+  Floating: '1;L1;M1;sp,f,1,5,ffffff,500,600;pr,f,2,3,ffc94d,500,645;ky,o,3,3,ffffff,500,800;di,f,2,3,d6ff3d,500,690;st,o,2,2,ffffff,20,485;sy,o,2,2,ffffff,20,530;mx,o,2,2,ffffff,20,575;gs,o,2,3,5ac8ff,500,640;bj,o,2,2,ffc94d,20,620',
+  Keys: '1;L0;M0;sp,p,2,4,ffffff,500,700;pr,o,2,3,ffc94d,500,750;ky,p,1,4,d6ff3d,500,800;di,o,2,3,d6ff3d,20,440;st,o,2,2,ffffff,20,485;sy,o,2,2,ffffff,20,530;mx,o,2,2,ffffff,20,575;gs,o,2,3,5ac8ff,500,640;bj,o,2,2,ffc94d,20,620'
+};
+const HUD_COLORS = ['ffffff', 'd6ff3d', '2ae4f8', 'ffc94d', 'ff6a88', '7cf5b0', 'b48cff', 'ff8a3d'];
+const HUD_FREE = 5;
+const hd = { on: false, d: null, sel: 'sp', raf: 0, timer: 0, saved: '' };
+
+function hudRead(code) {
+  const p = String(code || '').trim().split(';');
+  if (p.length !== 12 || p[0] !== '1' || !/^L[01]$/.test(p[1]) || !/^M[01]$/.test(p[2])) return null;
+  const d = { labels: p[1] === 'L1', moving: p[2] === 'M1', parts: {} };
+  for (const x of p.slice(3)) {
+    const m = /^([a-z]{2}),([opf]),([1-3]),([1-5]),([0-9a-f]{6}),(\d{1,4}),(\d{1,4})$/.exec(x);
+    if (!m || !HUD_PARTS.some((q) => q[0] === m[1])) return null;
+    d.parts[m[1]] = { place: m[2], row: +m[3], size: +m[4], color: m[5], x: Math.min(1000, +m[6]), y: Math.min(1000, +m[7]) };
+  }
+  return HUD_PARTS.every((q) => d.parts[q[0]]) ? d : null;
+}
+const hudWrite = (d) => `1;L${d.labels ? 1 : 0};M${d.moving ? 1 : 0};` + HUD_PARTS.map(([id]) => { const p = d.parts[id]; return [id, p.place, p.row, p.size, p.color, p.x, p.y].join(','); }).join(';');
+
+// a made-up run for the picture: run up, long jump with strafes, land, two gstrafe hops
+function hudDemo(t) {
+  t %= 6;
+  const w = { keys: ' W    ', pre: 276, dist: 247.3, strafes: 7, sync: 82, max: 338, best: 249.1, gs: 0, trend: 0 };
+  if (t < 1.4) { w.speed = Math.min(276, 40 + t * 260); w.trend = w.speed < 276 ? 1 : 0; w.keys = t > 0.9 ? 'AW    ' : ' W    '; }
+  else if (t < 2.2) { const k = (t - 1.4) / 0.8, left = Math.floor(k * 7) % 2 === 0; w.speed = 276 + k * 62; w.trend = 1; w.keys = (left ? 'A ' : '  ') + ' ' + (left ? ' ' : 'D') + (k > 0.7 ? 'C' : ' ') + (k < 0.1 ? 'J' : ' '); }
+  else if (t < 4.4) { const k = t - 2.2; w.speed = 338 - k * 28; w.trend = -1; w.gs = 1 + Math.floor(k / 0.45); w.keys = '    ' + (k % 0.45 < 0.12 ? 'C' : ' ') + ' '; }
+  else { w.speed = Math.max(0, 276 - (t - 4.4) * 400); w.trend = w.speed ? -1 : 0; w.keys = '      '; }
+  return w;
+}
+function hudText(id, w, panel) {
+  const lab = hd.d.labels && HUD_WORD[id] ? HUD_WORD[id] + ' ' : '';
+  const k = [...w.keys].map((c) => (c === ' ' ? '_' : c));
+  switch (id) {
+    case 'sp': return String(Math.round(w.speed));
+    case 'pr': return lab + w.pre;
+    case 'di': return lab + w.dist.toFixed(1);
+    case 'st': return lab + w.strafes;
+    case 'sy': return lab + w.sync + '%';
+    case 'mx': return lab + w.max;
+    case 'bj': return lab + w.best.toFixed(1);
+    case 'gs': return w.gs ? lab + 'x' + w.gs : '';
+    default: return panel ? `${k[0]} ${k[1]} ${k[2]} ${k[3]}  ${k[4]} ${k[5]}` : `  ${k[1]}   ${k[5]}\n${k[0]} ${k[2]} ${k[3]}  ${k[4]}`;
+  }
+}
+const hudColor = (id, w) => (id === 'sp' && hd.d.moving && w.trend ? (w.trend > 0 ? '7cf5b0' : 'ff6a6a') : hd.d.parts[id].color);
+
+function hudStop() { cancelAnimationFrame(hd.raf); clearTimeout(hd.timer); hd.raf = 0; }
+
+function hudChanged(now) {
+  const s = document.getElementById('hd-state');
+  if (!play.account) { if (s) s.textContent = 'Sign in through Steam to save it and see it in the game.'; return; }
+  clearTimeout(hd.timer);
+  if (s) s.textContent = 'Saving…';
+  hd.timer = setTimeout(async () => {
+    const code = hudWrite(hd.d);
+    try {
+      await hns.account.call('POST', '/hud', { enabled: hd.on, code });
+      if (s) s.textContent = hd.on ? 'Saved. In your game within a few seconds.' : 'Saved. The HUD is turned off.';
+    } catch (err) { if (s) s.textContent = cleanError(err); }
+  }, now ? 0 : 500);
+}
+
+function hudStage() {
+  const st = document.getElementById('hd-stage');
+  if (!st) return;
+  const d = hd.d;
+  st.querySelector('.hd-panel').innerHTML = [1, 2, 3].map((r) => {
+    const ids = HUD_PARTS.map((q) => q[0]).filter((id) => d.parts[id].place === 'p' && d.parts[id].row === r);
+    return ids.length ? `<div>${ids.map((id) => `<button type="button" class="hd-t s${d.parts[id].size}" data-part="${id}"></button>`).join('')}</div>` : '';
+  }).join('');
+  st.querySelector('.hd-free').innerHTML = HUD_PARTS.map(([id]) => {
+    const p = d.parts[id];
+    return p.place === 'f' ? `<button type="button" class="hd-t free${p.x === 500 ? ' mid' : ''}" data-part="${id}" style="left:${p.x / 10}%;top:${p.y / 10}%"></button>` : '';
+  }).join('');
+}
+
+function hudSide() {
+  const box = document.getElementById('hd-parts');
+  if (!box) return;
+  const d = hd.d, free = HUD_PARTS.filter((q) => d.parts[q[0]].place === 'f').length;
+  box.innerHTML = HUD_PARTS.map(([id, name, what]) => {
+    const p = d.parts[id], open = hd.sel === id && p.place !== 'o';
+    return `<div class="hd-part${open ? ' open' : ''}${p.place === 'o' ? ' off' : ''}">
+      <div class="hd-top">
+        <button type="button" class="hd-name" data-sel="${id}" aria-expanded="${open}"><i style="background:#${p.color}"></i><span><b>${name}</b><small>${what}</small></span></button>
+        <button type="button" class="hd-sw${p.place !== 'o' ? ' on' : ''}" role="switch" aria-checked="${p.place !== 'o'}" aria-label="Show ${name}" data-toggle="${id}"><i></i></button>
+      </div>
+      ${open ? `<div class="hd-edit">
+        <div class="hd-seg" role="group" aria-label="Where"><button type="button" data-place="p" class="${p.place === 'p' ? 'on' : ''}">In the panel</button><button type="button" data-place="f" class="${p.place === 'f' ? 'on' : ''}"${p.place !== 'f' && free >= HUD_FREE ? ' disabled' : ''}>Anywhere</button></div>
+        ${p.place === 'p' ? `<label class="hd-line"><span>Size</span><input type="range" min="1" max="5" value="${p.size}" data-size></label>
+          <div class="hd-line"><span>Row</span><div class="hd-seg small">${[1, 2, 3].map((r) => `<button type="button" data-row="${r}" class="${p.row === r ? 'on' : ''}">${r}</button>`).join('')}</div></div>`
+          : `<p class="hd-tip">Drag it on the picture. ${free} of ${HUD_FREE} used.</p>`}
+        <div class="hd-line"><span>Colour</span><div class="hd-cols">${HUD_COLORS.map((c) => `<button type="button" style="background:#${c}" class="${p.color === c ? 'on' : ''}" data-color="${c}" aria-label="#${c}"></button>`).join('')}<label class="hd-any" title="Any colour" style="--c:#${p.color}"><input type="color" value="#${p.color}" data-anycolor aria-label="Any colour"></label></div></div>
+      </div>` : ''}
+    </div>`;
+  }).join('');
+  document.getElementById('hd-on').classList.toggle('on', hd.on);
+  document.getElementById('hd-on').setAttribute('aria-checked', hd.on);
+  for (const k of ['moving', 'labels']) { const b = document.querySelector(`[data-opt="${k}"]`); b.classList.toggle('on', d[k]); b.setAttribute('aria-checked', d[k]); }
+}
+
+function hudTick() {
+  const st = document.getElementById('hd-stage');
+  if (!st) { hudStop(); return; }
+  const w = hudDemo(performance.now() / 1000);
+  for (const b of st.querySelectorAll('[data-part]')) {
+    const id = b.dataset.part, p = hd.d.parts[id];
+    const t = hudText(id, w, p.place === 'p') || (hd.sel === id ? 'GS x1' : '');
+    if (b.textContent !== t) b.textContent = t;
+    b.style.color = '#' + hudColor(id, w);
+    b.classList.toggle('sel', hd.sel === id);
+  }
+  hd.raf = requestAnimationFrame(hudTick);
+}
+
+async function screenHud() {
+  hudStop();
+  hd.d = null; hd.on = false;
+  if (play.account) {
+    try { const r = await hns.account.call('GET', '/hud'); hd.on = r.enabled; hd.d = hudRead(r.code); if (!r.code) hd.on = true; } catch (err) { toast(cleanError(err), 'bad'); }
+  }
+  if (!hd.d) hd.d = hudRead(HUD_LOOKS.Clean);
+  hd.sel = 'sp';
+  view.innerHTML = `
+    <div class="lvx-head"><h1>Your HUD</h1><p class="lvx-sub">Made for our CS:GO server. Change it here while you play and it changes in your game.</p></div>
+    <div class="hd">
+      <div class="hd-left">
+        <div class="hd-stage" id="hd-stage"><div class="hd-guide" hidden></div><div class="hd-panel"></div><div class="hd-free"></div></div>
+        <div class="hd-looks" role="group" aria-label="Ready-made looks">${Object.keys(HUD_LOOKS).map((k) => `<button type="button" class="btn ghost" data-look="${k}">${k}</button>`).join('')}</div>
+        <p class="hd-tip">The game draws these with its own letters, so sizes can look a little different there. During a match the panel shows the match clock, and your panel parts move into one line under it.</p>
+      </div>
+      <div class="hd-right">
+        <div class="hd-main"><div><b>HUD in the game</b><small id="hd-state">${play.account ? 'Changes are saved by themselves.' : 'Sign in through Steam to save it and see it in the game.'}</small></div><button type="button" class="hd-sw" id="hd-on" role="switch" aria-label="HUD in the game"><i></i></button></div>
+        <div id="hd-parts"></div>
+        <div class="hd-opt"><span>Speed turns green and red as you gain and lose</span><button type="button" class="hd-sw" role="switch" data-opt="moving" aria-label="Green and red speed"><i></i></button></div>
+        <div class="hd-opt"><span>Words next to the numbers</span><button type="button" class="hd-sw" role="switch" data-opt="labels" aria-label="Words"><i></i></button></div>
+        <div class="hd-share"><button type="button" class="btn ghost sm" data-hd="copy">Copy my HUD</button><button type="button" class="btn ghost sm" data-hd="paste">Use a friend's</button></div>
+      </div>
+    </div>`;
+  hudStage(); hudSide(); hudTick();
+
+  const root = view.querySelector('.hd'), stage = document.getElementById('hd-stage'), guide = stage.querySelector('.hd-guide');
+  const redo = (now) => { hudStage(); hudSide(); hudChanged(now); };
+  const place = (id, to) => {
+    const p = hd.d.parts[id];
+    if (to === 'f' && p.place !== 'f' && HUD_PARTS.filter((q) => hd.d.parts[q[0]].place === 'f').length >= HUD_FREE) to = 'p';
+    p.place = to;
+  };
+  root.addEventListener('click', async (e) => {
+    const q = (s) => e.target.closest(s), p = hd.d.parts[hd.sel];
+    let b;
+    if ((b = q('[data-toggle]'))) { const id = b.dataset.toggle; place(id, hd.d.parts[id].place === 'o' ? 'p' : 'o'); hd.sel = id; redo(); }
+    else if ((b = q('[data-sel]'))) { const id = b.dataset.sel; if (hd.d.parts[id].place === 'o') { place(id, 'p'); hd.sel = id; redo(); } else { hd.sel = hd.sel === id ? '' : id; hudSide(); } }
+    else if ((b = q('[data-place]'))) { place(hd.sel, b.dataset.place); redo(); }
+    else if ((b = q('[data-row]'))) { p.row = +b.dataset.row; redo(); }
+    else if ((b = q('[data-color]'))) { p.color = b.dataset.color; redo(); }
+    else if ((b = q('[data-opt]'))) { hd.d[b.dataset.opt] = !hd.d[b.dataset.opt]; redo(); }
+    else if (q('#hd-on')) { hd.on = !hd.on; redo(true); }
+    else if ((b = q('[data-look]'))) { hd.d = hudRead(HUD_LOOKS[b.dataset.look]); hd.sel = 'sp'; hd.on = true; redo(); }
+    else if (q('[data-hd="copy"]')) { const c = hudWrite(hd.d); try { await navigator.clipboard.writeText(c); toast('Copied. Send it to a friend.', 'ok'); } catch { toast(c); } }
+    else if (q('[data-hd="paste"]')) {
+      let c = ''; try { c = await navigator.clipboard.readText(); } catch { /* ask instead */ }
+      let d = hudRead(c);
+      if (!d) { const a = document.createElement('input'); a.className = 'hd-paste'; a.placeholder = 'Paste the HUD here'; a.setAttribute('aria-label', 'HUD code'); q('.hd-share').replaceChildren(a); a.focus();
+        a.addEventListener('input', () => { const x = hudRead(a.value); if (x) { hd.d = x; hd.on = true; redo(); toast('That is your HUD now.', 'ok'); } }); return; }
+      hd.d = d; hd.on = true; redo(); toast('That is your HUD now.', 'ok');
+    }
+  });
+  root.addEventListener('input', (e) => {
+    const p = hd.d.parts[hd.sel];
+    if (e.target.matches('[data-size]')) { p.size = +e.target.value; hudStage(); hudChanged(); }
+    if (e.target.matches('[data-anycolor]')) { p.color = e.target.value.slice(1).toLowerCase(); e.target.parentNode.style.setProperty('--c', '#' + p.color); hudChanged(); }
+  });
+  // drag a part anywhere; close to the middle it snaps, and stays in the middle when its numbers get longer
+  let drag = null;
+  stage.addEventListener('pointerdown', (e) => {
+    const b = e.target.closest('[data-part]');
+    if (!b) return;
+    e.preventDefault();
+    const id = b.dataset.part, r = b.getBoundingClientRect(), s = stage.getBoundingClientRect();
+    hd.sel = id; hudSide();
+    drag = { id, px: e.clientX, py: e.clientY, dx: e.clientX - r.left, dy: e.clientY - r.top, w: r.width, h: r.height, s, moved: false };
+    stage.setPointerCapture(e.pointerId);
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    if (!drag.moved && Math.hypot(e.clientX - drag.px, e.clientY - drag.py) < 5) return;
+    const p = hd.d.parts[drag.id];
+    if (!drag.moved) {
+      if (p.place === 'p') { place(drag.id, 'f'); if (p.place !== 'f') { toast(`The game can show ${HUD_FREE} free parts at most.`); drag = null; return; } hudSide(); }
+      drag.moved = true;
+    }
+    const s = drag.s, mid = (e.clientX - drag.dx + drag.w / 2 - s.left) / s.width;
+    const center = Math.abs(mid - 0.5) < 0.02;
+    p.x = center ? 500 : Math.round(Math.max(0, Math.min(0.96, (e.clientX - drag.dx - s.left) / s.width)) * 1000);
+    if (!center && p.x === 500) p.x = 501;
+    p.y = Math.round(Math.max(0, Math.min(0.95, (e.clientY - drag.dy - s.top) / s.height)) * 1000);
+    guide.hidden = !center;
+    hudStage();
+  });
+  const drop = () => { if (drag && drag.moved) { hudSide(); hudChanged(); } drag = null; guide.hidden = true; };
+  stage.addEventListener('pointerup', drop); stage.addEventListener('pointercancel', drop);
+}

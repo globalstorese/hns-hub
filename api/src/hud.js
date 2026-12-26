@@ -1,0 +1,44 @@
+// The CS:GO HUD each player designs on the site (page HUD). kaytos_hud.smx reads cg_hud every 3 seconds.
+// The design is one line of text, see server/csgo/scripting/kaytos_hud.sp; the rules here are the same.
+import { HttpError } from './db.js';
+
+const IDS = ['sp', 'pr', 'ky', 'di', 'st', 'sy', 'mx', 'gs', 'bj'];
+const FREE_MAX = 5;
+const PART = /^([a-z]{2}),([opf]),([1-3]),([1-5]),([0-9a-f]{6}),(\d{1,4}),(\d{1,4})$/;
+
+export function checkCode(code) {
+  const parts = String(code || '').trim().split(';');
+  if (parts.length !== 3 + IDS.length || parts[0] !== '1' || !/^L[01]$/.test(parts[1]) || !/^M[01]$/.test(parts[2])) throw new HttpError(400, 'This is not a HUD code.');
+  let free = 0;
+  const seen = new Set();
+  for (const p of parts.slice(3)) {
+    const m = PART.exec(p);
+    if (!m || !IDS.includes(m[1]) || seen.has(m[1]) || Number(m[6]) > 1000 || Number(m[7]) > 1000) throw new HttpError(400, 'This is not a HUD code.');
+    seen.add(m[1]);
+    if (m[2] === 'f') free++;
+  }
+  if (free > FREE_MAX) throw new HttpError(400, `The game can show ${FREE_MAX} free parts at most. Put the others in the panel.`);
+  return parts.join(';');
+}
+
+let ready = false;
+async function ensure(db) {
+  if (ready) return;
+  await db.query(`CREATE TABLE IF NOT EXISTS cg_hud (steamid VARCHAR(32) NOT NULL PRIMARY KEY, enabled TINYINT NOT NULL DEFAULT 1,
+    code VARCHAR(500) NOT NULL DEFAULT '', updated INT UNSIGNED NOT NULL DEFAULT 0, KEY updated (updated)) DEFAULT CHARSET=utf8mb4`);
+  ready = true;
+}
+
+export async function mine(db, me) {
+  await ensure(db);
+  const [[r]] = await db.query('SELECT enabled, code FROM cg_hud WHERE steamid = ?', [me.steamid]);
+  return r ? { enabled: Boolean(r.enabled), code: r.code } : { enabled: false, code: null };
+}
+
+export async function save(db, me, body) {
+  await ensure(db);
+  const code = checkCode(body.code), enabled = body.enabled ? 1 : 0;
+  await db.query(`INSERT INTO cg_hud (steamid, enabled, code, updated) VALUES (?, ?, ?, UNIX_TIMESTAMP())
+    ON DUPLICATE KEY UPDATE enabled = VALUES(enabled), code = VALUES(code), updated = VALUES(updated)`, [me.steamid, enabled, code]);
+  return { enabled: Boolean(enabled), code };
+}
