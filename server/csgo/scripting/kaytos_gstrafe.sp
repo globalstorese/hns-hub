@@ -24,7 +24,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Gstrafe (CS:GO)",
 	author = "KAYTOS",
 	description = "CS 1.6 ground strafe and SGS",
-	version = "0.9.0",
+	version = "0.10.0",
 	url = "https://kaytos.xyz"
 };
 
@@ -32,7 +32,8 @@ public Plugin myinfo = {
 #define DUCK_SPEED 8.0       // CS:GO's own fresh crouch speed, before it punishes tapping
 #define AIR_EXTRA 9.0        // an air crouch lifts the feet 18 units in 1.6, 9 in CS:GO: the rest
 #define FRAME 0.01           // one 1.6 frame at 100 fps
-#define GROUND_TICKS 4       // landing ticks that get the 1.6 price, then normal friction again
+#define GROUND_TIME 0.0625    // seconds on the ground at the 1.6 price, then normal friction again
+#define TUNED_TICK 0.015625   // kt_gs_loss was tuned on 64 tick
 
 ConVar g_cvOn, g_cvWindow, g_cvLoss, g_cvAnim, g_cvAirAccel;
 float g_VelBefore[MAXPLAYERS + 1][3], g_YawBefore[MAXPLAYERS + 1], g_FrameTime[MAXPLAYERS + 1], g_PressAt[MAXPLAYERS + 1];
@@ -42,6 +43,9 @@ float g_DuckAt[MAXPLAYERS + 1];
 bool g_Held[MAXPLAYERS + 1];
 bool g_WasGround[MAXPLAYERS + 1];
 int g_GroundTicks[MAXPLAYERS + 1];
+int g_MaxGround = 4;                  // GROUND_TIME in ticks: 4 on 64 tick, 8 on 128
+bool g_LandDuck[MAXPLAYERS + 1];       // landed crouched: an SGS costs two full frames, like in 1.6
+float g_LossScale = 1.0;              // what a second, third... tick on the ground costs next to 64 tick
 float g_ChainUntil[MAXPLAYERS + 1];   // gstrafing right now
 bool g_Hop[MAXPLAYERS + 1];           // in the air because of a tap, not a jump
 bool g_Popped[MAXPLAYERS + 1];
@@ -55,9 +59,12 @@ float g_BetweenDefault = 0.4;
 
 public void OnPluginStart()
 {
+	g_MaxGround = RoundToNearest(GROUND_TIME / GetTickInterval());
+	g_LossScale = GetTickInterval() / TUNED_TICK;
+	if (g_LossScale > 1.0) g_LossScale = 1.0;
 	g_cvOn = CreateConVar("kt_gstrafe", "0", "1 = CS 1.6 ground strafe and SGS", _, true, 0.0, true, 1.0);
 	g_cvWindow = CreateConVar("kt_gs_window", "0.4", "Seconds a duck may be held and still count as a tap (1.6: 0.4)", _, true, 0.05, true, 1.0);
-	g_cvLoss = CreateConVar("kt_gs_loss", "0.04", "Speed lost per tick on the ground while gstrafing (1.6 at 100 fps: 0.04)", _, true, 0.0, true, 0.2);
+	g_cvLoss = CreateConVar("kt_gs_loss", "0.04", "Speed lost per tick on the ground while gstrafing (1.6 at 100 fps: 0.04), first tick; the next ones follow the tick rate", _, true, 0.0, true, 0.2);
 	g_cvAnim = CreateConVar("kt_gs_anim", "1", "1 = others see running legs during a gstrafe hop, not the falling pose", _, true, 0.0, true, 1.0);
 	// CS:GO ignores a new duck for 0.4 s after the last one; 1.6 does not. Clients follow this setting.
 	g_cvAirAccel = FindConVar("sv_airaccelerate");
@@ -144,6 +151,7 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 	g_VelBefore[client] = v;
 	if (ground) { g_GroundTicks[client]++; g_Hop[client] = g_Lifted[client] = false; }
 	else g_GroundTicks[client] = 0;
+	if (g_GroundTicks[client] <= 1) g_LandDuck[client] = g_Ducked[client];
 
 	// tapping must not make the crouch slower and slower
 	if (held || GetEntPropFloat(client, Prop_Send, "m_flDuckAmount") > 0.0) SetEntPropFloat(client, Prop_Send, "m_flDuckSpeed", DUCK_SPEED);
@@ -156,7 +164,7 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 	if (released || !held) {
 		bool jump = !!(buttons & IN_JUMP);
 		if (g_InDuck[client] && ground && !jump) Pop(client, v);
-		else if (g_Ducked[client] && ground && g_GroundTicks[client] <= GROUND_TICKS * 2) {
+		else if (g_Ducked[client] && ground && g_GroundTicks[client] <= g_MaxGround * 2) {
 			StandUp(client);
 			g_ChainUntil[client] = now + 0.6;
 		}
@@ -252,14 +260,14 @@ public void OnPlayerRunCmdPost(int client, int buttons, int impulse, const float
 	}
 	if (g_Popped[client]) return;
 	// only the first few ticks after a hop, or while a tap is under way
-	bool tapping = g_InDuck[client] && GetGameTime() - g_DuckAt[client] < GROUND_TICKS * GetTickInterval();
+	bool tapping = g_InDuck[client] && GetGameTime() - g_DuckAt[client] < GROUND_TIME;
 	// CS:GO can land and brake inside one tick, 1.6 brakes from the next frame on
 	bool touched = g_WasGround[client] || (GetEntityFlags(client) & FL_ONGROUND);
 	if (!touched || (GetGameTime() > g_ChainUntil[client] && !tapping)) return;
 	// a messy scroll that needs a few ticks more brakes like in 1.6 (friction 4), not like in CS:GO
-	bool late = g_GroundTicks[client] > GROUND_TICKS && !tapping;
+	bool late = g_GroundTicks[client] > g_MaxGround && !tapping;
 	if (late && GetGameTime() - g_PressAt[client] > 0.1) return;
-	float loss = !g_WasGround[client] ? 0.0 : late ? 4.0 * GetTickInterval() : g_cvLoss.FloatValue;    // landing itself is free in 1.6
+	float loss = !g_WasGround[client] ? 0.0 : late ? 4.0 * GetTickInterval() : g_GroundTicks[client] > (g_LandDuck[client] ? 2 : 1) ? g_cvLoss.FloatValue * g_LossScale : g_cvLoss.FloatValue;    // landing itself is free in 1.6
 	float v[3], before = g_SpeedBefore[client], after = Speed2D(client, v), want = before * (1.0 - loss);
 	if (after < 1.0 || after >= want) return;
 	// someone who steers against his own movement wants to stop

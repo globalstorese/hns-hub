@@ -13,12 +13,12 @@ bool FlatAt(const float c[3]){ float m[3],dn[3],en[3],o[3]; float z=0.0; o=c; o[
 void Try(const float s[3], float &best){ if(best>0.0) return; for(int x=-10;x<=10;x++) for(int y=-10;y<=10;y++){ float c[3]; c=s; c[0]+=x*40.0; c[1]+=y*40.0; float e[3]; e=s; e[2]+=40.0; float d[3]; d=c; d[2]+=40.0; TR_TraceRayFilter(e,d,MASK_PLAYERSOLID,RayType_EndPoint,F); if(TR_DidHit()) continue; if(FlatAt(c)){ best=1.0; return; } } }
 public Action Go(int a){ A=-1; char arg[8]; GetCmdArg(1,arg,8); tr=StringToInt(arg)==1; for(int i=1;i<=MaxClients;i++) if(IsClientInGame(i)&&IsPlayerAlive(i)&&IsFakeClient(i)&&A==-1) A=i; if(A==-1){PrintToServer("[g] no bot");return Plugin_Handled;}
  float best=0.0; char cl[3][]={"info_player_counterterrorist","info_player_terrorist","info_deathmatch_spawn"}; for(int c=0;c<3;c++){ int e=-1; while((e=FindEntityByClassname(e,cl[c]))!=-1){ float s[3]; GetEntPropVector(e,Prop_Data,"m_vecOrigin",s); Try(s,best); } }
- LogToFileEx(LF,"run %.0f units",best); ServerCommand("sm plugins reload kaytos_gstrafe"); CreateTimer(1.0,T1); return Plugin_Handled; }
+ LogToFileEx(LF,"run %.0f units, %.0f tick",best,1.0/GetTickInterval()); ServerCommand("sm plugins reload kaytos_gstrafe"); CreateTimer(1.0,T1); return Plugin_Handled; }
 public Action T1(Handle h){ cv=FindConVar("kt_gstrafe"); cv.IntValue=1; sc=0; phase=0; run=true; return Plugin_Stop; }
 public Action OnPlayerRunCmd(int c,int &b,int &im,float v[3],float an[3],int &w){ if(!run||c!=A) return Plugin_Continue; b=0; v[0]=v[1]=v[2]=0.0; an[0]=0.0; an[1]=yaw; int t=GetGameTickCount();
  if(phase==0){ TeleportEntity(A,base,an,view_as<float>({0.0,0.0,0.0})); phase=1; t0=t; hops=gt=lg=0; peak=dist=0.0; air=false; return Plugin_Changed; }
  bool g=!!(GetEntityFlags(A)&FL_ONGROUND); float o[3],vv[3]; GetClientAbsOrigin(A,o); GetEntPropVector(A,Prop_Data,"m_vecAbsVelocity",vv);
- if(phase==1){ if(t-t0>26&&g){ for(int j=0;j<2;j++) vv[j]=dirv[j]*300.0; vv[2]=0.0; SetEntPropVector(A,Prop_Data,"m_vecAbsVelocity",vv); z0=o[2]; last=o; phase=2; t0=t; } else return Plugin_Changed; }
+ if(phase==1){ if((t-t0)*GetTickInterval()>0.4&&g){ for(int j=0;j<2;j++) vv[j]=dirv[j]*300.0; vv[2]=0.0; SetEntPropVector(A,Prop_Data,"m_vecAbsVelocity",vv); z0=o[2]; last=o; phase=2; t0=t; } else return Plugin_Changed; }
  float sp=SquareRoot(vv[0]*vv[0]+vv[1]*vv[1]); int n=t-t0; float ms=GetTickInterval()*1000.0,tm=n*ms;
  if(n>0){ dist+=SquareRoot((o[0]-last[0])*(o[0]-last[0])+(o[1]-last[1])*(o[1]-last[1])); if(g) gt++; if(!g&&!air) hops++; air=!g; if(o[2]-z0>peak) peak=o[2]-z0; } if(FloatAbs(o[0]-base[0])+FloatAbs(o[1]-base[1])>36.0){ o[0]=base[0]; o[1]=base[1]; SetEntPropVector(A,Prop_Data,"m_vecAbsOrigin",o); SetEntPropVector(A,Prop_Send,"m_vecOrigin",o); } last=o;
  if(tm>=1000.0){ LogToFileEx(LF,"R %s %.1f %d %.1f %.1f %.1f",NM[sc],sp,hops,100.0-100.0*gt/n,peak,dist); phase=0; if(++sc>=SC){ run=false; cv.IntValue=0; LogToFileEx(LF,"DONE"); } return Plugin_Changed; }

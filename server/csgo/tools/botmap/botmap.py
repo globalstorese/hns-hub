@@ -253,6 +253,40 @@ def main(src, out, png=None):
         spots=[[nodes[q][0], nodes[q][1], round(nodes[q][2], 1), num[find(q)], int(q in es), int(nodes[q][4] < STAND)] for q in range(len(nodes)) if walk[q] and find(q) in num],
         links=jumps, ladders=[dict(L, bottom=None if L['bottom'] is None else pos(L['bottom']).round(1).tolist(), top=None if L['top'] is None else pos(L['top']).round(1).tolist()) for L in lad], surfs=surfs)
     json.dump(data, open(out, 'w'))
+    # the same for the bot plugin (kaytos_bot): every spot with its 8 neighbours, and several ways per platform pair
+    keepn = [q for q in range(len(nodes)) if walk[q] and find(q) in num]
+    keepn.sort(key=lambda q: (nodes[q][1], nodes[q][0], nodes[q][2])); no = {q: n for n, q in enumerate(keepn)}
+    D8 = ((1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1))
+    rec = np.zeros((len(keepn), 11), np.int32)
+    for n, q in enumerate(keepn):
+        v = nodes[q]; rec[n, 0] = np.array([v[2]], np.float32).view(np.int32)[0]
+        rec[n, 1] = v[0] | v[1] << 10 | int(q in es) << 20 | int(v[4] < STAND) << 21; rec[n, 2] = num[find(q)]
+        near = {(nodes[r][0] - v[0], nodes[r][1] - v[1]): r for r in links[q]}
+        for k, (dx, dy) in enumerate(D8):
+            r = near.get((dx, dy)); rec[n, 3 + k] = -1
+            if r is None: continue
+            if dx and dy and not ((dx, 0) in near and (0, dy) in near): continue      # no cutting corners
+            rec[n, 3 + k] = no[r]
+    ways = {}
+    for q, ls in adj.items():
+        if q not in no: continue
+        for r, k, v in ls:
+            if k in ('jump', 'drop') and r in no: ways.setdefault((find(q), find(r), k), []).append((v, q, r))
+    L = []
+    for (a, b, k), w in ways.items():
+        w.sort(key=lambda t: (round(t[0] / 8), -nodes[t[1]][4])); chosen = []
+        for v, q, r in w:
+            if all(abs(nodes[q][0] - nodes[o][0]) + abs(nodes[q][1] - nodes[o][1]) >= 6 for _, o, _ in chosen): chosen.append((v, q, r))
+            if len(chosen) >= 8: break
+        L += [(no[q], no[r], 0 if k == 'drop' else 1, v, -1) for v, q, r in chosen]
+    for n, l in enumerate(lad):
+        if l['bottom'] in no and l['top'] in no: L += [(no[l['bottom']], no[l['top']], 2, 0, n), (no[l['top']], no[l['bottom']], 3, 0, n)]
+    with open(out.rsplit('.', 1)[0] + '.ktb', 'wb') as f:
+        f.write(np.array([0x3142544B, G, nx, ny, len(keepn), len(L), len(lad)], np.int32).tobytes()); f.write(np.array([x0, y0], np.float32).tobytes())
+        f.write(rec.tobytes())
+        for a, b, t, v, x in L: f.write(np.array([a, b, t, x], np.int32).tobytes() + np.array([v], np.float32).tobytes())
+        for l in lad: f.write(np.array(l['lo'] + l['hi'] + l['face'], np.float32).tobytes())
+    print('bot file: spots', len(keepn), 'ways', len(L), 'ladders', len(lad))
     import collections
     print('platforms', len(plats), 'biggest', [p['spots'] for p in data['platforms'][:8]], 'spots', len(data['spots']), 'edge spots', sum(s[4] for s in data['spots']))
     print('links', collections.Counter(j['level'] for j in jumps)); print('ladders', len(lad), 'usable', sum(L['bottom'] is not None and L['top'] is not None for L in lad), 'surfs', len(surfs))
