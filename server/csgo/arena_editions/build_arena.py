@@ -21,6 +21,7 @@ M = {
 SCALE = {'brick_t': .5, 'brick_ct': .5}                          # world units per texture pixel (default .25)
 FIT = {'trim': (512, 128, False), 'seat_t': (64, 64, False), 'seat_ct': (64, 64, False), 'live': (256, 256, True)}
 FITU = {'seat_t': .5, 'seat_ct': .5}                              # one seat = 32 units
+RAISE = 256                                                       # screen cube + knife arena: extra height over the map
 ARENA_HALF = 384                                                  # knife arena: half size
 
 def bbox(s):
@@ -30,6 +31,7 @@ def main(src, dst, scene_out):
     vmf = VMF.parse(Keyvalues.parse(open(src)))
     spawns = np.array([[*e.get_origin()] for e in vmf.entities if e['classname'].startswith('info_player_')])
     c = spawns.mean(0)
+    own = 'cpflag' in src
     # ---- the sky shell around the play area ----
     sky = [s for s in vmf.brushes if any('skybox' in sd.mat.lower() for sd in s.sides)]
     boxes = [bbox(s) for s in sky]
@@ -94,6 +96,53 @@ def main(src, dst, scene_out):
             rec[k] = [sd.mat, list(u), ou, su, list(v), ov, sv]
         (ent.solids if ent else vmf.brushes).append(p.solid)
         scene.append({'a': a, 'b': b, 'f': rec})
+    # ======== the scoreboard cube: four live screens hanging under the knife arena ========
+    def cube(cx, cy, cz0):
+        SW, SH, BZ = 1280, 720, 32
+        cz1 = cz0 + SH + 2 * BZ; hc = SW / 2 + BZ
+        def frame(o, i, z0, z1, mat):                                # square ring: hollow in the middle, so the sky stays open
+            for p, q in (((cx - o, cy - o), (cx + o, cy - i)), ((cx - o, cy + i), (cx + o, cy + o)), ((cx - o, cy - i), (cx - i, cy + i)), ((cx + i, cy - i), (cx + o, cy + i))):
+                box((*p, z0), (*q, z1), {'all': mat}, E['cube'])
+        frame(hc, hc - 40, cz0, cz1, 'dark')
+        frame(hc + 8, hc - 48, cz1, cz1 + 24, 'stone'); frame(hc + 8, hc - 48, cz0 - 16, cz0, 'stone')
+        for q in (-(ARENA_HALF - 40), ARENA_HALF - 40):              # steel beams across the top carry it
+            box((cx - hc, cy + q - 14, cz1 + 24), (cx + hc, cy + q + 14, cz1 + 52), {'all': 'pole'}, E['cube'])
+            box((cx + q - 14, cy - hc, cz1 + 24), (cx + q + 14, cy + hc, cz1 + 52), {'all': 'pole'}, E['cube'])
+        for nm, a_, b_, face in (('n', (cx - SW / 2, cy + hc, cz0 + BZ), (cx + SW / 2, cy + hc + 2, cz1 - BZ), 'north'),
+                                 ('s', (cx - SW / 2, cy - hc - 2, cz0 + BZ), (cx + SW / 2, cy - hc, cz1 - BZ), 'south'),
+                                 ('e', (cx + hc, cy - SW / 2, cz0 + BZ), (cx + hc + 2, cy + SW / 2, cz1 - BZ), 'east'),
+                                 ('w', (cx - hc - 2, cy - SW / 2, cz0 + BZ), (cx - hc, cy + SW / 2, cz1 - BZ), 'west')):
+            # only spectators and dead players are sent the screens; kaytos_screen.smx picks the camera per viewer
+            mon = vmf.create_ent('func_monitor', targetname='kaytos_screen_' + nm, target='kaytos_cam_idle', StartDisabled='0',
+                                 rendermode='0', disablereceiveshadows='1', disableshadows='1', solidity='1', Solidity='1')
+            box(a_, b_, {face: 'live'}, mon)
+        return cz1, hc
+    if own:
+        # cpflag_brickyard has its own stands and its own floating knife island: keep them, lift the
+        # island (and the sky) by LIFT and hang the screen cube around the rock under it
+        LIFT = 480
+        everything = list(vmf.brushes) + [q for e in vmf.entities for q in e.solids if not e['targetname'].startswith('kaytos_')]
+        for q in everything:
+            lo, hi = bbox(q)
+            if lo[2] >= 1100: q.localise(Vec(0, 0, LIFT))
+            else:
+                for sd in q.sides:
+                    for p in sd.planes:
+                        if p.z >= 2239: p.z += LIFT
+        for e in vmf.entities:
+            if e['origin', ''] and not e.solids:
+                o = Vec.from_str(e['origin'])
+                if o.z >= 1100: o.z += LIFT; e['origin'] = str(o)
+        cz1 = 1400 + LIFT
+        cz1, hc = cube(0.0, 0.0, cz1 - 784.0)
+        vmf.create_ent('point_camera', targetname='kaytos_cam_idle', FOV='90', UseScreenAspectRatio='1', spawnflags='0', origin='0 -1080 1010', angles='36 90 0')
+        # seal it: the map's own outside walls are detail brushes, which do not close the hull
+        for q in vmf.make_hollow(Vec(-2080, -1696, -64), Vec(2080, 1696, 2304 + LIFT), thick=32, mat=M['sky']): vmf.brushes.append(q)
+        for n, e in E.items():
+            if not e.solids: e.remove()
+        with open(dst, 'w') as f: vmf.export(f)
+        json.dump({'boxes': scene, 'play': [[-2016, -1632, -40], [2016, 1632, 2240]], 'base': 0, 'ceil': 2240, 'arena': [0, 0, 1500 + LIFT, 288], 'cube': [cz1 - 784, cz1, hc]}, open(scene_out, 'w'))
+        print(src, 'own stands kept, cube', cz1 - 784, cz1, 'lift', LIFT); return
     # ======== the stadium: walls straight up from the edge of the map, the stands start on top ========
     if tight:                                                    # inner faces of the old sky walls = the edge of the map
         ix0, iy0, ix1, iy1 = x0 + 32, y0 + 32, x1 - 32, y1 - 32
@@ -190,25 +239,8 @@ def main(src, dst, scene_out):
     for py in (iy0 - dt, iy1 + dt):
         tower(ix0 + (ix1 - ix0) * .3, py, 't'); tower(ix0 + (ix1 - ix0) * .7, py, 'ct')
     stand_out = d_back + 100; tower_top = tz + 64; stand_top = z_seat; U_ROWS = ROWS
-    # ======== the scoreboard cube: four live screens hanging under the knife arena ========
-    SW, SH, BZ = 1280, 720, 32
-    cz0 = float(np.ceil(ceil / 16) * 16) + 64; cz1 = cz0 + SH + 2 * BZ; hc = SW / 2 + BZ
-    def frame(o, i, z0, z1, mat):                                # square ring: hollow in the middle, so the sky stays open
-        for p, q in (((cx - o, cy - o), (cx + o, cy - i)), ((cx - o, cy + i), (cx + o, cy + o)), ((cx - o, cy - i), (cx - i, cy + i)), ((cx + i, cy - i), (cx + o, cy + i))):
-            box((*p, z0), (*q, z1), {'all': mat}, E['cube'])
-    frame(hc, hc - 40, cz0, cz1, 'dark')
-    frame(hc + 8, hc - 48, cz1, cz1 + 24, 'stone'); frame(hc + 8, hc - 48, cz0 - 16, cz0, 'stone')
-    for q in (-(ARENA_HALF - 40), ARENA_HALF - 40):              # steel beams across the top carry it
-        box((cx - hc, cy + q - 14, cz1 + 24), (cx + hc, cy + q + 14, cz1 + 52), {'all': 'pole'}, E['cube'])
-        box((cx + q - 14, cy - hc, cz1 + 24), (cx + q + 14, cy + hc, cz1 + 52), {'all': 'pole'}, E['cube'])
-    for nm, a_, b_, face in (('n', (cx - SW / 2, cy + hc, cz0 + BZ), (cx + SW / 2, cy + hc + 2, cz1 - BZ), 'north'),
-                             ('s', (cx - SW / 2, cy - hc - 2, cz0 + BZ), (cx + SW / 2, cy - hc, cz1 - BZ), 'south'),
-                             ('e', (cx + hc, cy - SW / 2, cz0 + BZ), (cx + hc + 2, cy + SW / 2, cz1 - BZ), 'east'),
-                             ('w', (cx - hc - 2, cy - SW / 2, cz0 + BZ), (cx - hc, cy + SW / 2, cz1 - BZ), 'west')):
-        # only spectators and dead players are sent the screens; kaytos_screen.smx picks the camera per viewer
-        mon = vmf.create_ent('func_monitor', targetname='kaytos_screen_' + nm, target='kaytos_cam_idle', StartDisabled='0',
-                             rendermode='0', disablereceiveshadows='1', disableshadows='1', solidity='1', Solidity='1')
-        box(a_, b_, {face: 'live'}, mon)
+    cz0 = float(np.ceil(ceil / 16) * 16) + 64 + (RAISE if ceil < 1000 else 0)      # sunset is already that high
+    cz1, hc = cube(cx, cy, cz0)
     vmf.create_ent('point_camera', targetname='kaytos_cam_idle', FOV='90', UseScreenAspectRatio='1', spawnflags='0',
                    origin=f'{cx:.0f} {iy0 - 20:.0f} {min(ztop + 200, cz0 - 60):.0f}', angles='28 90 0')
     # ---- the knife arena, on top of the cube ----

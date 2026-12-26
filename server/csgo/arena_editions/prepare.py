@@ -5,7 +5,7 @@ from srctools.bsp import BSP
 from srctools.vmf import VMF
 from srctools.keyvalues import Keyvalues
 OUT = 'pack'
-MAPS = ['mixk_brickworld', 'brick_virtual', 'hns_ruins_sway-2', 'hns_sunset_sway-2']
+MAPS = ['mixk_brickworld', 'brick_virtual', 'hns_ruins_sway-2', 'hns_sunset_sway-2', 'cpflag_brickyard']
 shutil.rmtree(OUT, ignore_errors=True); os.makedirs(OUT + '/game'); os.makedirs(OUT + '/maps')
 for m in MAPS:
     b = BSP('/tmp/cgmaps/maps/%s.bsp' % m)

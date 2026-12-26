@@ -73,6 +73,12 @@ def main(src, dst):
         tool = all(sd.mat.lower().startswith('tools/') for sd in solid.sides)
         if tool and cv & (PCLIP | NCLIP) and 'clip' not in solid.sides[0].mat.lower():
             for sd in solid.sides: sd.mat = 'tools/toolsclip' if cv & NCLIP and cv & PCLIP else 'tools/toolsnpcclip' if cv & NCLIP else 'tools/toolsplayerclip'
+        elif not cv & (PCLIP | NCLIP) and any('clip' in sd.mat.lower() and sd.mat.lower().startswith('tools/') for sd in solid.sides):
+            # hidden sides of a normal brush carrying a leftover clip texture would turn all of it into a clip
+            for sd in solid.sides:
+                if sd.mat.lower().startswith('tools/') and 'clip' in sd.mat.lower(): sd.mat = 'tools/toolsinvisibleladder' if cv & LADDER else 'tools/toolsnodraw'
+            if cv & LADDER and tool:
+                for sd in solid.sides: sd.mat = 'tools/toolsinvisibleladder'
         elif tool and cv & LADDER:
             for sd in solid.sides: sd.mat = 'tools/toolsinvisibleladder'
         c = np.mean(allp, 0)
