@@ -691,6 +691,15 @@ a.acc-name { color: inherit; } a.acc-name:hover { color: var(--accent); }
 @media (max-width: 1000px) { .bw { grid-template-columns: minmax(0, 1fr); } .bw-view .rv-stage { aspect-ratio: 4 / 3; } }
 
 /* HUD designer */
+.hd-main[hidden] { display: none; }
+.hd-modes { grid-column: 1 / -1; width: min(100%, 420px); box-sizing: border-box; background: var(--panel); }
+#hd-body { display: grid; gap: 14px; } #hd-body.idle { opacity: .4; pointer-events: none; }
+.hd-group + .hd-group { border-top: 1px solid var(--line); }
+.hd-gname { width: 100%; display: flex; align-items: center; gap: 12px; padding: 16px 20px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.hd-gname b { flex: 1; font-size: 16px; } .hd-gname small { font-size: 13px; color: var(--muted); } .hd-gname i { width: 9px; height: 9px; margin: -4px 4px 0; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .15s var(--ease); } .hd-group.open .hd-gname i { margin-top: 4px; transform: rotate(-135deg); }
+.hd-group.open .hd-part { border-top: 1px solid var(--line); }
+.hd-sets h3 { margin: 0; font-size: 16px; } .hd-opt small { display: block; font-size: 13px; color: var(--muted); }
+.hd-my { display: grid; gap: 10px; font-size: 15px; } .hd-my small { color: var(--muted); font-size: 13px; } #hd-mine { display: flex; flex-wrap: wrap; gap: 10px; } .hd-look { display: inline-flex; align-items: center; } .hd-x { width: 32px; height: 36px; border: 0; background: none; color: var(--muted); font-size: 20px; cursor: pointer; } .hd-x:hover { color: #fff; } .hd-keep { display: flex; gap: 8px; }
 .hd { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 24px; align-items: start; }
 .hd-left { position: sticky; top: 84px; display: grid; gap: 14px; }
 .hd-stage { container-type: size; position: relative; aspect-ratio: 16 / 9; border-radius: 22px; overflow: hidden; background: #1d2c42 url(img/hud-brick-world.jpg) center / cover; touch-action: none; user-select: none; -webkit-user-select: none; }

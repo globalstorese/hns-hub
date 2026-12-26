@@ -273,6 +273,7 @@ void LoadRoutes()
 // ---- studying a recording of kaytos_moves: kt_botstudy <file>, a piece every tick
 File g_StFile;
 float g_StRate = 128.0;
+bool g_StHabits;
 int g_StRows, g_StOwner[64];
 char g_StName[128];
 
@@ -280,6 +281,9 @@ public Action Cmd_Study(int args)
 {
 	char path[PLATFORM_MAX_PATH];
 	GetCmdArg(1, g_StName, sizeof(g_StName));
+	char how[16];
+	GetCmdArg(2, how, sizeof(how));
+	g_StHabits = StrEqual(how, "habits");                              // only where each player likes to be
 	if (g_StFile != null) delete g_StFile;
 	if (!g_Ready || StrContains(g_StName, g_Map) != 0 || StrContains(g_StName, "..") != -1) { LogToFileEx("addons/sourcemod/logs/kt_bot.log", "study: %s is not of this map", g_StName); return Plugin_Handled; }
 	BuildPath(Path_SM, path, sizeof(path), "data/kt_moves/%s", g_StName);
@@ -337,6 +341,7 @@ void StudyFrame()
 			at[c] += 1.0 / g_StRate;
 			for (int j = 0; j < 3; j++) v[j] = (p[j] - g_PLast[c][j]) * g_StRate;
 			if (GetVectorLength(v) > 3000.0) v[0] = v[1] = v[2] = 0.0;
+			if (g_StHabits) { if (i % 32 == 0 && GetVectorLength(v) > 120.0) HabitAdd(g_StOwner[slot], p); g_PLast[c] = p; continue; }
 			Watch(c, p, v, !!(k & 1024), !!(k & 4096), at[c], true);
 		}
 		g_StRows += n;

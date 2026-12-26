@@ -25,7 +25,7 @@ const json = (data, status = 200) =>
 
 async function readBody(request) {
   const text = await request.text();
-  if (text.length > 10000) throw new HttpError(413, 'Request too large.');
+  if (text.length > 20000) throw new HttpError(413, 'Request too large.');
   if (!text) return {};
   try {
     const data = JSON.parse(text);
