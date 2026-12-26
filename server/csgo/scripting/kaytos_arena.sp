@@ -1,0 +1,280 @@
+// KAYTOS sky arena (CS:GO): a floating neon platform high up inside every map, built while
+// the server runs (no map edits). Team knife rounds are fought up there: the queue's 5v5
+// knife battle that decides who starts as T, and any /kf knife round an admin starts.
+// It is a few invisible walls plus laser lines redrawn once a second, and it only exists
+// during the knife round, so it costs nothing during the mix.
+//
+// Included by kaytos_core.sp.
+
+#define ARENA_HALF      320.0     // half the floor width (640 x 640 units)
+#define ARENA_WALL      192.0     // wall height
+#define ARENA_HEADROOM  236.0     // floor this far under the ceiling / sky
+#define ARENA_GRID      80.0      // laser grid spacing
+
+bool g_ArenaFound;                // a place for the arena was found on this map
+float g_ArenaPos[3];              // floor centre (top of the floor)
+float g_ArenaHalf = ARENA_HALF;
+bool g_ArenaUp;                   // built right now
+int g_ArenaEnts[5] = { INVALID_ENT_REFERENCE, ... };
+int g_Laser, g_Halo;
+Handle g_hArenaDraw;
+
+void ArenaMapStart() {
+	g_Laser = PrecacheModel("materials/sprites/laserbeam.vmt");
+	g_Halo = PrecacheModel("materials/sprites/glow01.vmt");
+	PrecacheModel("models/error.mdl");
+	g_ArenaFound = false;
+	g_ArenaUp = false;
+	g_hArenaDraw = null;
+	for (int i = 0; i < sizeof(g_ArenaEnts); i++) g_ArenaEnts[i] = INVALID_ENT_REFERENCE;
+	CreateTimer(3.0, Timer_ArenaFind, _, TIMER_FLAG_NO_MAPCHANGE);
+}
+
+public bool Arena_TraceWorld(int entity, int mask) {
+	return entity == 0 || entity > MaxClients;
+}
+
+// Look for the place with the most room under the sky: start at every spawn point and at a
+// grid over the map, go straight up to the ceiling, and check a 640 x 640 x 200 box fits there.
+public Action Timer_ArenaFind(Handle t) {
+	float wmin[3], wmax[3];
+	GetEntPropVector(0, Prop_Data, "m_WorldMins", wmin);
+	GetEntPropVector(0, Prop_Data, "m_WorldMaxs", wmax);
+	ArrayList starts = new ArrayList(3);
+	float avgZ, p[3];
+	int spawns;
+	char cls[2][32] = { "info_player_terrorist", "info_player_counterterrorist" };
+	for (int c = 0; c < 2; c++) {
+		int ent = -1;
+		while ((ent = FindEntityByClassname(ent, cls[c])) != -1) {
+			GetEntPropVector(ent, Prop_Data, "m_vecOrigin", p);
+			p[2] += 40.0;
+			starts.PushArray(p);
+			avgZ += p[2];
+			spawns++;
+		}
+	}
+	if (spawns) avgZ /= float(spawns);
+	else avgZ = (wmin[2] + wmax[2]) * 0.5;
+	for (int gx = 1; gx < 8; gx++) {
+		for (int gy = 1; gy < 8; gy++) {
+			p[0] = wmin[0] + (wmax[0] - wmin[0]) * float(gx) / 8.0;
+			p[1] = wmin[1] + (wmax[1] - wmin[1]) * float(gy) / 8.0;
+			p[2] = avgZ;
+			if (!TR_PointOutsideWorld(p)) starts.PushArray(p);
+		}
+	}
+	float best = 0.0, bestPos[3], bestHalf;
+	float halves[3] = { ARENA_HALF, 256.0, 200.0 };
+	for (int i = 0; i < starts.Length; i++) {
+		starts.GetArray(i, p);
+		float up[3];
+		up = p;
+		up[2] = wmax[2];
+		TR_TraceRayFilter(p, up, MASK_PLAYERSOLID, RayType_EndPoint, Arena_TraceWorld);
+		if (TR_StartSolid()) continue;
+		float ceil[3];
+		TR_GetEndPosition(ceil);
+		float floorZ = ceil[2] - ARENA_HEADROOM;
+		if (floorZ < p[2] + 160.0) continue;          // not enough room above the ground
+		for (int h = 0; h < sizeof(halves); h++) {
+			if (ArenaFits(p[0], p[1], floorZ, halves[h])) {
+				// more room and a bigger floor are better; ties go to the middle of the map
+				float score = (ceil[2] - p[2]) + halves[h] * 2.0;
+				if (score > best) {
+					best = score;
+					bestPos[0] = p[0]; bestPos[1] = p[1]; bestPos[2] = floorZ;
+					bestHalf = halves[h];
+				}
+				break;
+			}
+		}
+	}
+	delete starts;
+	if (best > 0.0) {
+		g_ArenaFound = true;
+		g_ArenaPos = bestPos;
+		g_ArenaHalf = bestHalf;
+		LogMessage("[KAYTOS] Sky arena: %.0f x %.0f at %.0f %.0f %.0f.", bestHalf * 2.0, bestHalf * 2.0, bestPos[0], bestPos[1], bestPos[2]);
+	} else {
+		LogMessage("[KAYTOS] Sky arena: no room on this map - knife rounds are played at the spawns.");
+	}
+	return Plugin_Stop;
+}
+
+bool ArenaFits(float x, float y, float z, float half) {
+	float mins[3], maxs[3], a[3], b[3];
+	mins[0] = -half; mins[1] = -half; mins[2] = -24.0;
+	maxs[0] = half; maxs[1] = half; maxs[2] = ARENA_WALL + 8.0;
+	a[0] = x; a[1] = y; a[2] = z;
+	b = a;
+	b[2] += 1.0;
+	TR_TraceHullFilter(a, b, mins, maxs, MASK_PLAYERSOLID, Arena_TraceWorld);
+	if (TR_DidHit() || TR_StartSolid()) return false;
+	// every corner has to be inside the map, not out in the void above it
+	for (int cx = -1; cx <= 1; cx += 2) {
+		for (int cy = -1; cy <= 1; cy += 2) {
+			for (int cz = 0; cz <= 1; cz++) {
+				b[0] = x + half * float(cx); b[1] = y + half * float(cy); b[2] = z + (cz ? ARENA_WALL : 4.0);
+				if (TR_PointOutsideWorld(b)) return false;
+			}
+		}
+	}
+	return true;
+}
+
+// An invisible solid box (world coordinates).
+int ArenaBox(float x0, float y0, float z0, float x1, float y1, float z1) {
+	int ent = CreateEntityByName("prop_dynamic_override");
+	if (ent == -1) return INVALID_ENT_REFERENCE;
+	DispatchKeyValue(ent, "model", "models/error.mdl");
+	DispatchKeyValue(ent, "solid", "2");
+	DispatchKeyValue(ent, "targetname", "kaytos_arena");
+	DispatchSpawn(ent);
+	float c[3], mins[3], maxs[3];
+	c[0] = (x0 + x1) * 0.5; c[1] = (y0 + y1) * 0.5; c[2] = (z0 + z1) * 0.5;
+	mins[0] = x0 - c[0]; mins[1] = y0 - c[1]; mins[2] = z0 - c[2];
+	maxs[0] = x1 - c[0]; maxs[1] = y1 - c[1]; maxs[2] = z1 - c[2];
+	SetEntPropVector(ent, Prop_Send, "m_vecMins", mins);
+	SetEntPropVector(ent, Prop_Send, "m_vecMaxs", maxs);
+	SetEntProp(ent, Prop_Send, "m_nSolidType", 2);           // SOLID_BBOX
+	SetEntProp(ent, Prop_Send, "m_usSolidFlags", 0);
+	SetEntProp(ent, Prop_Send, "m_CollisionGroup", 0);
+	SetEntProp(ent, Prop_Send, "m_fEffects", GetEntProp(ent, Prop_Send, "m_fEffects") | 32);   // EF_NODRAW
+	TeleportEntity(ent, c, NULL_VECTOR, NULL_VECTOR);
+	return EntIndexToEntRef(ent);
+}
+
+void ArenaBuild() {
+	if (g_ArenaUp || !g_ArenaFound) return;
+	float x = g_ArenaPos[0], y = g_ArenaPos[1], z = g_ArenaPos[2], h = g_ArenaHalf, w = 16.0;
+	g_ArenaEnts[0] = ArenaBox(x - h, y - h, z - 16.0, x + h, y + h, z);                     // floor
+	g_ArenaEnts[1] = ArenaBox(x - h - w, y - h, z, x - h, y + h, z + ARENA_WALL);           // walls
+	g_ArenaEnts[2] = ArenaBox(x + h, y - h, z, x + h + w, y + h, z + ARENA_WALL);
+	g_ArenaEnts[3] = ArenaBox(x - h - w, y - h - w, z, x + h + w, y - h, z + ARENA_WALL);
+	g_ArenaEnts[4] = ArenaBox(x - h - w, y + h, z, x + h + w, y + h + w, z + ARENA_WALL);
+	g_ArenaUp = true;
+	ArenaDraw();
+	delete g_hArenaDraw;
+	g_hArenaDraw = CreateTimer(1.0, Timer_ArenaDraw, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
+}
+
+void ArenaRemove() {
+	for (int i = 0; i < sizeof(g_ArenaEnts); i++) {
+		int ent = EntRefToEntIndex(g_ArenaEnts[i]);
+		if (ent != INVALID_ENT_REFERENCE) AcceptEntityInput(ent, "Kill");
+		g_ArenaEnts[i] = INVALID_ENT_REFERENCE;
+	}
+	g_ArenaUp = false;
+	delete g_hArenaDraw;
+}
+
+void ArenaBeam(const float a[3], const float b[3], const int color[4], float width) {
+	TE_SetupBeamPoints(a, b, g_Laser, g_Halo, 0, 0, 1.1, width, width, 0, 0.0, color, 0);
+	TE_SendToAll();
+}
+
+// Neon look: a cyan grid on the floor, a white centre line, red rails on the T half and blue
+// rails on the CT half, glowing posts in the corners.
+void ArenaDraw() {
+	float x = g_ArenaPos[0], y = g_ArenaPos[1], z = g_ArenaPos[2] + 1.0, h = g_ArenaHalf;
+	int grid[4] = { 0, 200, 255, 120 };
+	int mid[4] = { 255, 255, 255, 230 };
+	int red[4] = { 255, 60, 60, 220 };
+	int blue[4] = { 60, 140, 255, 220 };
+	float a[3], b[3];
+	for (float o = -h + ARENA_GRID; o < h - 1.0; o += ARENA_GRID) {
+		a[0] = x + o; a[1] = y - h; a[2] = z; b[0] = x + o; b[1] = y + h; b[2] = z;
+		ArenaBeam(a, b, FloatAbs(o) < 1.0 ? mid : grid, FloatAbs(o) < 1.0 ? 4.0 : 1.5);
+		a[0] = x - h; a[1] = y + o; b[0] = x + h; b[1] = y + o;
+		ArenaBeam(a, b, grid, 1.5);
+	}
+	for (int side = 0; side < 2; side++) {
+		float sx = side == 0 ? -1.0 : 1.0;
+		int col[4];
+		col = side == 0 ? red : blue;
+		for (int level = 0; level < 2; level++) {
+			float zz = z + (level == 0 ? 0.0 : ARENA_WALL * 0.5);
+			a[0] = x + sx * h; a[1] = y - h; a[2] = zz; b[0] = x + sx * h; b[1] = y + h; b[2] = zz;
+			ArenaBeam(a, b, col, 3.0);
+			a[0] = x; a[1] = y - h; b[0] = x + sx * h; b[1] = y - h;
+			ArenaBeam(a, b, col, 3.0);
+			a[1] = y + h; b[1] = y + h;
+			ArenaBeam(a, b, col, 3.0);
+		}
+		for (int c = -1; c <= 1; c += 2) {
+			a[0] = x + sx * h; a[1] = y + h * float(c); a[2] = z; b = a; b[2] = z + ARENA_WALL * 0.5;
+			ArenaBeam(a, b, col, 5.0);
+		}
+	}
+}
+
+public Action Timer_ArenaDraw(Handle t) {
+	if (!g_ArenaUp) {
+		g_hArenaDraw = null;
+		return Plugin_Stop;
+	}
+	ArenaDraw();
+	// fell off somehow: back onto your own half
+	for (int i = 1; i <= MaxClients; i++) {
+		if (!IsClientInGame(i) || !IsPlayerAlive(i)) continue;
+		float o[3];
+		GetClientAbsOrigin(i, o);
+		if (o[2] < g_ArenaPos[2] - 96.0) ArenaPut(i, 0);
+	}
+	return Plugin_Continue;
+}
+
+// T on the left half, CT on the right, spread over the width, facing each other.
+void ArenaPut(int client, int slot) {
+	int team = GetClientTeam(client);
+	if (team != CS_TEAM_T && team != CS_TEAM_CT) return;
+	float sx = team == CS_TEAM_T ? -1.0 : 1.0;
+	float pos[3], ang[3];
+	pos[0] = g_ArenaPos[0] + sx * g_ArenaHalf * 0.7;
+	pos[1] = g_ArenaPos[1] + g_ArenaHalf * (-0.8 + 0.4 * float(slot % 5));
+	pos[2] = g_ArenaPos[2] + 8.0;
+	ang[1] = team == CS_TEAM_T ? 0.0 : 180.0;
+	float zero[3];
+	TeleportEntity(client, pos, ang, zero);
+}
+
+public void KMix_OnKnifeRoundStart() {
+	if (!g_ArenaFound) return;
+	ArenaBuild();
+	CreateTimer(0.2, Timer_ArenaTeleport, _, TIMER_FLAG_NO_MAPCHANGE);
+}
+
+public Action Timer_ArenaTeleport(Handle t) {
+	int n[4];
+	for (int i = 1; i <= MaxClients; i++) {
+		if (!IsClientInGame(i) || !IsPlayerAlive(i)) continue;
+		int team = GetClientTeam(i);
+		if (team != CS_TEAM_T && team != CS_TEAM_CT) continue;
+		ArenaPut(i, n[team]++);
+	}
+	PrintHintTextToAll("<font color='#00c8ff'>KNIFE BATTLE</font> in the sky arena\nLast team standing starts as T");
+	return Plugin_Stop;
+}
+
+public void KMix_OnKnifeRoundEnd(bool ctWin) {
+	ArenaRemove();
+	Arena_KnifeDecided();
+}
+
+// Admin/console: build or remove the arena by hand to look at it (sm_arena).
+public Action Cmd_Arena(int client, int args) {
+	if (!g_ArenaFound) {
+		ReplyToCommand(client, "[KAYTOS] No room for the sky arena on this map.");
+		return Plugin_Handled;
+	}
+	if (g_ArenaUp) {
+		ArenaRemove();
+		ReplyToCommand(client, "[KAYTOS] Sky arena removed.");
+	} else {
+		ArenaBuild();
+		ReplyToCommand(client, "[KAYTOS] Sky arena built at %.0f %.0f %.0f (%.0f units wide).", g_ArenaPos[0], g_ArenaPos[1], g_ArenaPos[2], g_ArenaHalf * 2.0);
+		if (client && IsPlayerAlive(client)) ArenaPut(client, 2);
+	}
+	return Plugin_Handled;
+}

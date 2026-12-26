@@ -687,7 +687,9 @@ function matchRoom(m, mine) {
           <h2 class="sv-map">${esc(n.nice)}</h2>
           <div class="sub">${live
             ? 'The mix is running. Pauses and everything else work as usual.'
-            : `Only the 10 picked players can join. When everyone is in, <b>both captains type /ready</b> in chat to start.`}</div>
+            : m.tTeam
+              ? `Only the 10 picked players can join. When everyone is in, <b>both captains type /ready</b> in chat to start.`
+              : `Only the 10 picked players can join. When everyone is in, <b>both captains type /ready</b>: all 10 go up to the <b>sky arena</b> for a 5v5 knife battle, and the winners start as T.`}</div>
           <div class="sv-meta"><span><span class="dot${online === m.players.length ? '' : ' grey'}"></span>${online} / ${m.players.length} on the server</span>
             ${live ? '' : `<span>Start within <b data-deadline="${esc(m.deadline)}">0:00</b> or the mix is canceled</span>`}</div>
           <div class="actions">${join}${live && mine ? '<a class="btn ghost" href="#/home">Watch live</a>' : ''}</div>

@@ -61,8 +61,12 @@ native bool KMix_Unpause();
 native bool KMix_StopMatch();
 // True when the client may use watcher commands.
 native bool KMix_IsWatcher(int client);
+// Start the team knife round (the winners start as T). False while a mix or knife round runs.
+native bool KMix_StartKnifeRound(int client);
 
 forward void KMix_OnMatchStarted();
+forward void KMix_OnKnifeRoundStart();               // the team knife round began
+forward void KMix_OnKnifeRoundEnd(bool ctWin);       // called after the swap: the winners are on T now
 forward void KMix_OnMatchFinished(int winnerSide);   // 1 = T side won, 2 = CT side won (like 1.6)
 forward void KMix_OnMatchCanceled();
 forward void KMix_OnMatchResetRound();
@@ -97,6 +101,7 @@ public void __pl_kaytos_mix_SetNTVOptional() {
 	MarkNativeAsOptional("KMix_GetRoundTime");
 	MarkNativeAsOptional("KMix_GetRoundLength");
 	MarkNativeAsOptional("KMix_InHideTime");
+	MarkNativeAsOptional("KMix_StartKnifeRound");
 	MarkNativeAsOptional("KMix_SetTimerRules");
 	MarkNativeAsOptional("KMix_StartMatch");
 	MarkNativeAsOptional("KMix_Pause");

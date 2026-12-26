@@ -107,6 +107,7 @@ bool g_HasCheckpoint[MAXPLAYERS + 1];
 int g_SavedAllTalk = 0;
 
 // Forwards
+GlobalForward g_fwKnifeStart, g_fwKnifeEnd;
 GlobalForward g_fwMatchStarted, g_fwMatchFinished, g_fwMatchCanceled, g_fwResetRound, g_fwRoundStart,
 	g_fwFreezeEnd, g_fwRoundEnd, g_fwLeave, g_fwJoin, g_fwPlayerJoin;
 
@@ -141,6 +142,7 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
 	CreateNative("KMix_Unpause", Native_Unpause);
 	CreateNative("KMix_StopMatch", Native_StopMatch);
 	CreateNative("KMix_IsWatcher", Native_IsWatcher);
+	CreateNative("KMix_StartKnifeRound", Native_StartKnifeRound);
 	RegPluginLibrary("kaytos_mix");
 	return APLRes_Success;
 }
@@ -192,6 +194,8 @@ public void OnPluginStart() {
 	RegConsoleCmd("sm_mix", Cmd_Console_Mix, "Hide'n'Seek match menu");
 
 	g_fwMatchStarted = new GlobalForward("KMix_OnMatchStarted", ET_Ignore);
+	g_fwKnifeStart = new GlobalForward("KMix_OnKnifeRoundStart", ET_Ignore);
+	g_fwKnifeEnd = new GlobalForward("KMix_OnKnifeRoundEnd", ET_Ignore, Param_Cell);
 	g_fwMatchFinished = new GlobalForward("KMix_OnMatchFinished", ET_Ignore, Param_Cell);
 	g_fwMatchCanceled = new GlobalForward("KMix_OnMatchCanceled", ET_Ignore);
 	g_fwResetRound = new GlobalForward("KMix_OnMatchResetRound", ET_Ignore);
@@ -746,7 +750,25 @@ void FreezeEnd() {
 // Time is up: Ts survived.
 public Action Timer_RoundTimeUp(Handle t) {
 	g_hRoundTimer = null;
-	if (g_RoundActive) EndRound(CS_TEAM_T, 3.0);
+	if (!g_RoundActive) return Plugin_Stop;
+	// Knife round out of time: more players alive wins, then more health, then a coin flip.
+	if (g_Mode == KMODE_KNIFE) {
+		int aliveT = CountTeam(CS_TEAM_T, true), aliveCT = CountTeam(CS_TEAM_CT, true);
+		int hpT, hpCT;
+		for (int i = 1; i <= MaxClients; i++) {
+			if (!IsClientInGame(i) || !IsPlayerAlive(i)) continue;
+			if (GetClientTeam(i) == CS_TEAM_T) hpT += GetClientHealth(i);
+			else if (GetClientTeam(i) == CS_TEAM_CT) hpCT += GetClientHealth(i);
+		}
+		int winner = aliveT != aliveCT ? (aliveT > aliveCT ? CS_TEAM_T : CS_TEAM_CT)
+			: hpT != hpCT ? (hpT > hpCT ? CS_TEAM_T : CS_TEAM_CT)
+			: (GetRandomInt(0, 1) ? CS_TEAM_T : CS_TEAM_CT);
+		ChatAll("Time is up - \x0B%s\x01 win the knife round (%s).", winner == CS_TEAM_T ? "T" : "CT",
+			aliveT != aliveCT ? "more players alive" : hpT != hpCT ? "more health left" : "coin flip");
+		EndRound(winner, 3.0);
+		return Plugin_Stop;
+	}
+	EndRound(CS_TEAM_T, 3.0);
 	return Plugin_Stop;
 }
 
@@ -952,6 +974,8 @@ void KnifeRoundStart() {
 		ChatAll("Started \x0Bknife\x01 round!");
 		g_State = KSTATE_ENABLED;
 		ChangeGameplay(GP_KNIFE);
+		Call_StartForward(g_fwKnifeStart);
+		Call_Finish();
 		ResetAfkData();
 		CreateTimer(2.0, Timer_SaveAfk, _, TIMER_FLAG_NO_MAPCHANGE);
 	} else {
@@ -968,6 +992,10 @@ void KnifeRoundEnd(bool ctWin) {
 		g_Status = KSTATUS_NONE;
 		g_State = KSTATE_DISABLED;
 		TrainingStart();
+		// After the swap: the winners are on T now.
+		Call_StartForward(g_fwKnifeEnd);
+		Call_PushCell(ctWin);
+		Call_Finish();
 	}
 }
 
@@ -2053,6 +2081,17 @@ public any Native_SetTimerRules(Handle plugin, int numParams) {
 	if (minutes > 0.0) g_cvWintime.FloatValue = minutes;
 	return 0;
 }
+// The site's queue (CS:GO): a team knife round decides who starts as T.
+public any Native_StartKnifeRound(Handle plugin, int numParams) {
+	int client = GetNativeCell(1);
+	if (g_Mode == KMODE_MIX || g_Status == KSTATUS_TEAMKNIFE) return false;
+	if (g_Mode != KMODE_TRAINING) TrainingStart();
+	if (IsValidPlayer(client)) ChatAll("\x0B%N\x01 has started the \x0Bknife\x01 round!", client);
+	g_Status = KSTATUS_TEAMKNIFE;
+	KnifeStart();
+	return true;
+}
+
 public any Native_StartMatch(Handle plugin, int numParams) {
 	int client = GetNativeCell(1);
 	if (g_Mode == KMODE_MIX) return false;

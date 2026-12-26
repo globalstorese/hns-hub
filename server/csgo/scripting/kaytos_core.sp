@@ -14,11 +14,12 @@
 #include <sdkhooks>
 #include <kaytos_mix>
 #include <kaytos_cg_schema>
+#include "kaytos_arena.sp"
 
 #pragma semicolon 1
 #pragma newdecls required
 
-#define VERSION "1.1.0"
+#define VERSION "1.2.0"
 
 public Plugin myinfo = {
 	name = "KAYTOS Core (CS:GO)",
@@ -78,6 +79,8 @@ ArrayList g_QLeave;            // "STEAM|name"
 int g_QShort[3];               // queue team -> players gone for good
 int g_QLifeTeam;               // queue team whose first T death this round gets an extra life
 bool g_QAutoUnpause;
+
+bool g_QKnife;                 // the knife battle still has to decide who starts as T
 
 // Prize match (a queue mix the site marks "Cash match #12" / "Scramble money match #12")
 int g_QPrize;
@@ -150,6 +153,7 @@ public void OnPluginStart() {
 	RegConsoleCmd("sm_unready", Cmd_Unready);
 	RegConsoleCmd("sm_qmix", Cmd_QInfo);
 	RegConsoleCmd("sm_lj", Cmd_LJToggle, "Long jump messages on/off");
+	RegAdminCmd("sm_arena", Cmd_Arena, ADMFLAG_GENERIC, "Build or remove the sky knife arena");
 	RegConsoleCmd("sm_ljtop", Cmd_LJTop, "The 5 longest jumps");
 	RegConsoleCmd("sm_mylj", Cmd_LJMine, "Your best long jump");
 	// In-game admin commands go into the site's history (and bans into the ban list).
@@ -182,6 +186,7 @@ public void OnMapStart() {
 	g_hQStart = null;
 	g_hMapChange = null;
 	if (g_DbReady) SyncMaps();
+	ArenaMapStart();
 }
 
 // ---------------------------------------------------------------------------
@@ -529,7 +534,7 @@ public Action Timer_Live(Handle t) {
 	char sql[1024];
 	Format(sql, sizeof(sql),
 		"REPLACE INTO cg_live (id, updated, hostname, map, players, max_players, mix_active, mix_round, mix_rounds, rules, score_a, score_b) VALUES (1, %d, '%s', '%s', %d, %d, %d, %d, %d, %d, %.1f, %.1f)",
-		now, e1, e2, players, MaxClients, mix ? 1 : 0, mix ? (g_MixRound > 0 ? g_MixRound : 1) : 0, rounds, view_as<int>(rules),
+		now, e1, e2, players, GetMaxHumanPlayers(), mix ? 1 : 0, mix ? (g_MixRound > 0 ? g_MixRound : 1) : 0, rounds, view_as<int>(rules),
 		mix ? KMix_GetScore(KTEAM_A) : 0.0, mix ? KMix_GetScore(KTEAM_B) : 0.0);
 	Query(sql);
 
@@ -584,6 +589,9 @@ public void Q_QMatch(Database db, DBResultSet rs, const char[] error, any data) 
 	g_QStarted = false;
 	rs.FetchString(2, g_QMap, sizeof(g_QMap));
 	g_QTTeam = rs.FetchInt(3);
+	// t_team 0: a 5v5 knife battle on the sky arena decides who starts as T. Until then team A plays T.
+	g_QKnife = (g_QTTeam == 0);
+	if (g_QKnife) g_QTTeam = 1;
 	rs.FetchString(4, g_QCap[0], sizeof(g_QCap[]));
 	rs.FetchString(5, g_QCap[1], sizeof(g_QCap[]));
 	char note[130];
@@ -799,8 +807,8 @@ void QReady(int client) {
 	QSaveReady();
 	int missing = QMissing();
 	if (g_QReady[0] && g_QReady[1]) {
-		if (missing) ChatAll("Both captains are ready - the mix starts in \x0B3\x01 seconds! (\x0B%d\x01 picked player%s not here)", missing, missing == 1 ? " is" : "s are");
-		else ChatAll("Both captains are ready - the mix starts in \x0B3\x01 seconds!");
+		if (missing) ChatAll("Both captains are ready - %s in \x0B3\x01 seconds! (\x0B%d\x01 picked player%s not here)", g_QKnife ? "the knife battle starts" : "the mix starts", missing, missing == 1 ? " is" : "s are");
+		else ChatAll("Both captains are ready - %s in \x0B3\x01 seconds!", g_QKnife ? "the knife battle starts" : "the mix starts");
 		delete g_hQStart;
 		g_hQStart = CreateTimer(3.0, Timer_QStart, _, TIMER_FLAG_NO_MAPCHANGE);
 	} else {
@@ -847,6 +855,12 @@ public Action Timer_QStart(Handle t) {
 		ChatAll("No captain is on the server - the mix cannot start.");
 		g_QReady[0] = g_QReady[1] = false;
 		QSaveReady();
+		return Plugin_Stop;
+	}
+	// First the knife battle on the sky arena; the mix starts when it is decided (Arena_KnifeDecided).
+	if (g_QKnife && !g_QPrize) {
+		if (!KMix_StartKnifeRound(starter)) LogError("[KAYTOS] Queue mix: the knife round could not start.");
+		else ChatAll("\x04KNIFE BATTLE\x01 in the sky arena! The winning team starts as \x0BT\x01.");
 		return Plugin_Stop;
 	}
 	// Queue mixes are always a timer mix: survive 10 minutes as T in total to win (prize matches: 15).
@@ -908,6 +922,7 @@ void QClear(const char[] msg) {
 	g_QAutoUnpause = false;
 	delete g_hQStart;
 	g_QPrize = 0;
+	g_QKnife = false;
 	g_QReadyP.Clear();
 	LJRoundStop();
 	ChatAll("%s", msg);
@@ -2150,4 +2165,25 @@ void LogAction2(const char[] admin, const char[] action, const char[] tid, const
 	Format(sql, sizeof(sql), "INSERT INTO kt_actions (at, source, admin, action, target_id, target_name, details) VALUES (%d, 'game', '%s', '%s', '%s', '%s', '%s')",
 		GetTime(), e[0], e[1], e[2], e[3], e[4]);
 	Query(sql);
+}
+
+// The sky arena knife battle is over (the mix plugin already moved the winners to T):
+// remember which queue team won, tell the site, and start the mix.
+void Arena_KnifeDecided() {
+	if (!g_QId || !g_QKnife || g_QStarted) return;
+	int win = 0;
+	for (int i = 1; i <= MaxClients && !win; i++) {
+		if (IsRealPlayer(i) && GetClientTeam(i) == CS_TEAM_T) win = QTeamOf(i);
+	}
+	if (!win) win = g_QTTeam;
+	g_QTTeam = win;
+	g_QKnife = false;
+	if (g_DbReady) {
+		char sql[160];
+		Format(sql, sizeof(sql), "UPDATE cg_qmatch SET t_team = %d, updated = %d WHERE id = %d", win, GetTime(), g_QId);
+		Query(sql);
+	}
+	ChatAll("\x0BTeam %s\x01 won the knife battle and starts as \x0BT\x01! The \x04%d minute\x01 mix starts in \x0B5\x01 seconds.", win == 1 ? "A" : "B", RoundFloat(QMIX_WINTIME));
+	delete g_hQStart;
+	g_hQStart = CreateTimer(5.0, Timer_QStart, _, TIMER_FLAG_NO_MAPCHANGE);
 }

@@ -155,6 +155,9 @@ async function doBan(db, m, map) {
 }
 
 async function startSide(db, m, map) {
+  // CS:GO: no coin flip - a 5v5 knife battle on the sky arena decides who starts as T
+  // (t_team 0 until the server writes the winner).
+  if (db.game === 'csgo') return save(db, m, { state: 'server', map, t_team: 0, turn: 0, deadline: now() + SERVER_S });
   await save(db, m, { state: 'side', map, t_team: 1 + rand(2), turn: 0, deadline: now() + SIDE_S });
 }
 
