@@ -15,11 +15,33 @@ bool g_ArenaFound;                // a place for the arena was found on this map
 float g_ArenaPos[3];              // floor centre (top of the floor)
 float g_ArenaHalf = ARENA_HALF;
 bool g_ArenaUp;                   // built right now
+ArrayList g_ArenaCrowd;           // audience figures in the stands (entity refs)
+ConVar g_cvCrowd, g_cvCrowdAnim;
+
+// CS:GO's own player models for the audience
+char g_CrowdModels[][] = {
+	"models/player/custom_player/legacy/tm_phoenix.mdl",
+	"models/player/custom_player/legacy/ctm_sas.mdl",
+	"models/player/custom_player/legacy/tm_leet_varianta.mdl",
+	"models/player/custom_player/legacy/ctm_fbi.mdl",
+	"models/player/custom_player/legacy/tm_balkan_varianta.mdl",
+	"models/player/custom_player/legacy/ctm_gign.mdl",
+	"models/player/custom_player/legacy/tm_anarchist.mdl",
+	"models/player/custom_player/legacy/ctm_st6.mdl"
+};
 int g_ArenaEnts[5] = { INVALID_ENT_REFERENCE, ... };
 int g_Laser, g_Halo;
 Handle g_hArenaDraw;
 
+void ArenaInit() {
+	g_ArenaCrowd = new ArrayList();
+	g_cvCrowd = CreateConVar("kt_arena_crowd", "1", "Audience in the stands around the sky arena (0 = stands only)", _, true, 0.0, true, 1.0);
+	g_cvCrowdAnim = CreateConVar("kt_arena_crowd_anim", "", "Animation the audience plays (empty = the model's own)");
+}
+
 void ArenaMapStart() {
+	for (int i = 0; i < sizeof(g_CrowdModels); i++) PrecacheModel(g_CrowdModels[i]);
+	g_ArenaCrowd.Clear();
 	g_Laser = PrecacheModel("materials/sprites/laserbeam.vmt");
 	g_Halo = PrecacheModel("materials/sprites/glow01.vmt");
 	PrecacheModel("models/error.mdl");
@@ -101,7 +123,7 @@ bool ArenaFits(float x, float y, float z, float half) {
 	b[2] += 1.0;
 	TR_TraceHullFilter(a, b, mins, maxs, MASK_PLAYERSOLID, Arena_TraceWorld);
 	if (TR_DidHit() || TR_StartSolid()) return false;
-	// every corner has to be inside the map, not out in the void above it
+	// every corner (and the stands around) has to be inside the map, not out in the void above it
 	for (int cx = -1; cx <= 1; cx += 2) {
 		for (int cy = -1; cy <= 1; cy += 2) {
 			for (int cz = 0; cz <= 1; cz++) {
@@ -147,6 +169,7 @@ void ArenaBuild() {
 	g_ArenaEnts[3] = ArenaBox(x - h - w, y - h - w, z, x + h + w, y - h, z + ARENA_WALL);
 	g_ArenaEnts[4] = ArenaBox(x - h - w, y + h, z, x + h + w, y + h + w, z + ARENA_WALL);
 	g_ArenaUp = true;
+	if (g_cvCrowd.BoolValue) CrowdBuild();
 	ArenaDraw();
 	delete g_hArenaDraw;
 	g_hArenaDraw = CreateTimer(1.0, Timer_ArenaDraw, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
@@ -158,8 +181,87 @@ void ArenaRemove() {
 		if (ent != INVALID_ENT_REFERENCE) AcceptEntityInput(ent, "Kill");
 		g_ArenaEnts[i] = INVALID_ENT_REFERENCE;
 	}
+	for (int i = 0; i < g_ArenaCrowd.Length; i++) {
+		int ent = EntRefToEntIndex(g_ArenaCrowd.Get(i));
+		if (ent != INVALID_ENT_REFERENCE) AcceptEntityInput(ent, "Kill");
+	}
+	g_ArenaCrowd.Clear();
 	g_ArenaUp = false;
 	delete g_hArenaDraw;
+}
+
+// The stands: two rising rows on every side, just outside the walls.
+#define STAND_GAP    40.0     // from the wall to the first row
+#define STAND_DEPTH  56.0     // row to row
+#define STAND_RISE   56.0     // each row higher
+#define CROWD_STEP   88.0     // figure to figure along a row
+
+void StandRow(int side, int row, float &along0, float &along1, float pos[3], float &yaw) {
+	float h = g_ArenaHalf + STAND_GAP + STAND_DEPTH * float(row);
+	pos[2] = g_ArenaPos[2] + 24.0 + STAND_RISE * float(row);
+	along0 = -g_ArenaHalf; along1 = g_ArenaHalf;
+	switch (side) {
+		case 0: { pos[0] = g_ArenaPos[0] - h; pos[1] = g_ArenaPos[1]; yaw = 0.0; }
+		case 1: { pos[0] = g_ArenaPos[0] + h; pos[1] = g_ArenaPos[1]; yaw = 180.0; }
+		case 2: { pos[0] = g_ArenaPos[0]; pos[1] = g_ArenaPos[1] - h; yaw = 90.0; }
+		case 3: { pos[0] = g_ArenaPos[0]; pos[1] = g_ArenaPos[1] + h; yaw = 270.0; }
+	}
+}
+
+void CrowdBuild() {
+	float pos[3], ang[3], spot[3], a0, a1, yaw;
+	char anim[64];
+	g_cvCrowdAnim.GetString(anim, sizeof(anim));
+	int n;
+	for (int side = 0; side < 4; side++) {
+		for (int row = 0; row < 2; row++) {
+			StandRow(side, row, a0, a1, pos, yaw);
+			// every other spot taken, shifted per row, so the crowd looks natural
+			for (float o = a0 + CROWD_STEP * (row == 0 ? 0.5 : 1.0); o < a1; o += CROWD_STEP) {
+				if (GetRandomInt(0, 9) < 2) continue;         // a few empty seats
+				spot = pos;
+				if (side < 2) spot[1] += o; else spot[0] += o;
+				if (TR_PointOutsideWorld(spot)) continue;
+				int ent = CreateEntityByName("prop_dynamic_override");
+				if (ent == -1) continue;
+				DispatchKeyValue(ent, "model", g_CrowdModels[n++ % sizeof(g_CrowdModels)]);
+				DispatchKeyValue(ent, "solid", "0");
+				DispatchKeyValue(ent, "disableshadows", "1");
+				DispatchKeyValue(ent, "targetname", "kaytos_crowd");
+				if (anim[0]) DispatchKeyValue(ent, "DefaultAnim", anim);
+				DispatchSpawn(ent);
+				ang[1] = yaw + GetRandomFloat(-12.0, 12.0);
+				spot[2] -= 24.0;
+				TeleportEntity(ent, spot, ang, NULL_VECTOR);
+				g_ArenaCrowd.Push(EntIndexToEntRef(ent));
+			}
+		}
+	}
+}
+
+// Neon edges of the stands: gold fronts, purple risers.
+void StandsDraw() {
+	int gold[4] = { 255, 190, 40, 200 };
+	int purple[4] = { 170, 70, 255, 200 };
+	float pos[3], a[3], b[3], a0, a1, yaw;
+	for (int side = 0; side < 4; side++) {
+		for (int row = 0; row < 2; row++) {
+			StandRow(side, row, a0, a1, pos, yaw);
+			a = pos; b = pos;
+			a[2] -= 24.0; b[2] -= 24.0;
+			if (side < 2) { a[1] += a0; b[1] += a1; } else { a[0] += a0; b[0] += a1; }
+			ArenaBeam(a, b, gold, 3.0);
+			// riser down to the row below at both ends
+			float down = row == 0 ? STAND_RISE * 0.6 : STAND_RISE;
+			for (int e = 0; e < 2; e++) {
+				float q[3];
+				q = e == 0 ? a : b;
+				float r[3];
+				r = q; r[2] -= down;
+				ArenaBeam(q, r, purple, 2.0);
+			}
+		}
+	}
 }
 
 void ArenaBeam(const float a[3], const float b[3], const int color[4], float width) {
@@ -208,6 +310,7 @@ public Action Timer_ArenaDraw(Handle t) {
 		return Plugin_Stop;
 	}
 	ArenaDraw();
+	StandsDraw();
 	// fell off somehow: back onto your own half
 	for (int i = 1; i <= MaxClients; i++) {
 		if (!IsClientInGame(i) || !IsPlayerAlive(i)) continue;

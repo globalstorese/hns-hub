@@ -154,6 +154,7 @@ public void OnPluginStart() {
 	RegConsoleCmd("sm_qmix", Cmd_QInfo);
 	RegConsoleCmd("sm_lj", Cmd_LJToggle, "Long jump messages on/off");
 	RegAdminCmd("sm_arena", Cmd_Arena, ADMFLAG_GENERIC, "Build or remove the sky knife arena");
+	ArenaInit();
 	RegConsoleCmd("sm_ljtop", Cmd_LJTop, "The 5 longest jumps");
 	RegConsoleCmd("sm_mylj", Cmd_LJMine, "Your best long jump");
 	// In-game admin commands go into the site's history (and bans into the ban list).
