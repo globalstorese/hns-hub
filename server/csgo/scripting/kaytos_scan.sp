@@ -24,6 +24,7 @@ public void OnPluginStart() {
 	RegServerCmd("kt_scan", Cmd_Scan);
 	RegServerCmd("kt_box", Cmd_Box);
 	RegServerCmd("kt_seq", Cmd_Seq);
+	RegServerCmd("kt_dump", Cmd_Dump);
 }
 
 public Action Cmd_Scan(int args) {
@@ -132,5 +133,56 @@ public Action Cmd_Seq(int args) {
 		Out("[kt_seq] includes %s", name);
 	}
 	delete f;
+	return Plugin_Handled;
+}
+
+// kt_dump <file> : copies a game file (VPKs included) as base64 text into data/kt_dump/,
+// in parts of 600 KB, so it can be read back as text (for rendering previews).
+char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+public Action Cmd_Dump(int args) {
+	char path[PLATFORM_MAX_PATH], safe[PLATFORM_MAX_PATH], dir[PLATFORM_MAX_PATH], outp[PLATFORM_MAX_PATH];
+	GetCmdArg(1, path, sizeof(path));
+	File f = OpenFile(path, "rb", true, NULL_STRING);
+	if (f == null) { Out("[kt_dump] %s: not found", path); return Plugin_Handled; }
+	BuildPath(Path_SM, dir, sizeof(dir), "data/kt_dump");
+	if (!DirExists(dir)) CreateDirectory(dir, 511);
+	strcopy(safe, sizeof(safe), path);
+	ReplaceString(safe, sizeof(safe), "/", "~");
+	int part = 0, total = 0;
+	int in[3];
+	char line[1025];
+	File o = null;
+	int written = 0, ll = 0;
+	bool eof = false;
+	while (!eof) {
+		if (o == null) {
+			Format(outp, sizeof(outp), "%s/%s.%d.b64", dir, safe, part);
+			o = OpenFile(outp, "w");
+			written = 0;
+		}
+		int n = 0;
+		for (int i = 0; i < 3; i++) {
+			int b;
+			if (f.ReadUint8(b)) { in[i] = b; n++; } else { in[i] = 0; eof = true; }
+		}
+		if (n == 0) break;
+		total += n;
+		line[ll++] = B64[in[0] >> 2];
+		line[ll++] = B64[((in[0] & 3) << 4) | (in[1] >> 4)];
+		line[ll++] = n > 1 ? B64[((in[1] & 15) << 2) | (in[2] >> 6)] : '=';
+		line[ll++] = n > 2 ? B64[in[2] & 63] : '=';
+		if (ll >= 1020 || eof) {
+			line[ll] = 0;
+			o.WriteLine("%s", line);
+			written += ll + 1;
+			ll = 0;
+			if (written > 600000) { delete o; o = null; part++; }
+		}
+	}
+	if (ll > 0 && o != null) { line[ll] = 0; o.WriteLine("%s", line); }
+	if (o != null) delete o;
+	delete f;
+	Out("[kt_dump] %s %d bytes %d parts", path, total, part + 1);
 	return Plugin_Handled;
 }
