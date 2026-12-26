@@ -24,7 +24,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Gstrafe (CS:GO)",
 	author = "KAYTOS",
 	description = "CS 1.6 ground strafe and SGS",
-	version = "0.10.1",
+	version = "0.11.0",
 	url = "https://kaytos.xyz"
 };
 
@@ -56,6 +56,28 @@ bool g_Lifted[MAXPLAYERS + 1];        // the extra 9 units are in
 bool g_NativeDucked[MAXPLAYERS + 1];
 ConVar g_cvBetween;
 float g_BetweenDefault = 0.4;
+
+bool g_ByNative[MAXPLAYERS + 1];
+
+public APLRes AskPluginLoad2(Handle self, bool late, char[] err, int len)
+{
+	RegPluginLibrary("kaytos_gstrafe");
+	CreateNative("KGs_On", Native_On);
+	CreateNative("KGs_Run", Native_Run);
+	return APLRes_Success;
+}
+
+public any Native_On(Handle plugin, int n) { return g_cvOn != null && g_cvOn.BoolValue; }
+
+// KGs_Run(client, &buttons): the gstrafe rules for this command, called by the plugin that steers a bot
+public any Native_Run(Handle plugin, int n)
+{
+	int client = GetNativeCell(1), buttons = GetNativeCellRef(2);
+	g_ByNative[client] = true;
+	Rules(client, buttons);
+	SetNativeCellRef(2, buttons);
+	return 0;
+}
 
 public void OnPluginStart()
 {
@@ -97,6 +119,7 @@ public void OnClientPutInServer(int client)
 {
 	Reset(client);
 	g_Pops[client] = 0;
+	g_ByNative[client] = false;
 	SDKHook(client, SDKHook_PostThink, Hook_PostThink);
 	SDKHook(client, SDKHook_PostThinkPost, Hook_PostThinkPost);
 }
@@ -137,6 +160,12 @@ float Speed2D(int client, float v[3])
 }
 
 public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3], float angles[3], int &weapon)
+{
+	if (g_ByNative[client]) return Plugin_Continue;
+	return Rules(client, buttons);
+}
+
+Action Rules(int client, int &buttons)
 {
 	g_Popped[client] = false;
 	if (!g_cvOn.BoolValue) return Plugin_Continue;
