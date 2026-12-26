@@ -1,0 +1,7 @@
+LightmappedGeneric
+{
+	"$basetexture" "kaytos/seats"
+	"$alphatest" "1"
+	"$surfaceprop" "plastic"
+	"$color" "{92 146 214}"
+}

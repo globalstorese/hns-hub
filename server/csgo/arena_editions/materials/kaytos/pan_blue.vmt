@@ -1,0 +1,6 @@
+LightmappedGeneric
+{
+	"$basetexture" "concrete/hr_c/hr_concrete_wall_painted_001_color"
+	"$surfaceprop" "plastic"
+	"$color" "{92 146 214}"
+}

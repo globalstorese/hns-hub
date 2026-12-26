@@ -1,6 +1,6 @@
 // KAYTOS Screen (CS:GO) - the big stadium screens on the arena editions show a player's POV.
 //
-// The map has func_monitor brushes named "kaytos_screen" and an overview point_camera named
+// The map has func_monitor brushes named "kaytos_screen_*" (a cube with four sides under the knife arena) and an overview point_camera named
 // "kaytos_cam_idle". Dead players and spectators aim at a screen and press E to pick a team and a
 // player; the screen then shows that player's view, for them alone. Players alive in the round
 // are never sent the screens, so they cannot see them.
@@ -21,7 +21,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Screen (CS:GO)",
 	author = "KAYTOS",
 	description = "Stadium screens that show a chosen player's POV to spectators",
-	version = "1.0.0",
+	version = "1.1.0",
 	url = "https://kaytos.xyz"
 };
 
@@ -82,6 +82,7 @@ void FindScreens()
 			g_ScrMax[g_ScreenCount][k] = o[k] + mx[k] + 8.0;
 		}
 		g_Screens[g_ScreenCount++] = EntIndexToEntRef(ent);
+		SDKUnhook(ent, SDKHook_SetTransmit, Hook_ScreenTransmit);
 		SDKHook(ent, SDKHook_SetTransmit, Hook_ScreenTransmit);
 	}
 	ent = -1;
@@ -90,6 +91,11 @@ void FindScreens()
 		if (!StrEqual(tn, "kaytos_cam_idle")) continue;
 		g_IdleCam = EntIndexToEntRef(ent);
 		g_CamOwner[ent] = 0;
+		AcceptEntityInput(ent, "SetOn");
+		WideBounds(ent);
+		float o[3]; GetEntPropVector(ent, Prop_Data, "m_vecAbsOrigin", o);
+		TeleportEntity(ent, o, NULL_VECTOR, NULL_VECTOR);
+		SDKUnhook(ent, SDKHook_SetTransmit, Hook_CamTransmit);
 		SDKHook(ent, SDKHook_SetTransmit, Hook_CamTransmit);
 	}
 }
@@ -116,6 +122,21 @@ public Action Hook_CamTransmit(int ent, int client)
 	return owner == client ? Plugin_Continue : Plugin_Handled;
 }
 
+// Active cameras are flagged "always send", which skips the transmit hook, so everybody would get
+// everybody's camera. Drop the flag, and give the camera map-sized bounds so it still counts as
+// visible to its viewer wherever the watched player goes.
+void FixCam(int cam)
+{
+	SetEdictFlags(cam, GetEdictFlags(cam) & ~FL_EDICT_ALWAYS);
+}
+
+void WideBounds(int cam)
+{
+	SetEntPropVector(cam, Prop_Send, "m_vecSpecifiedSurroundingMins", view_as<float>({-4096.0, -4096.0, -4096.0}));
+	SetEntPropVector(cam, Prop_Send, "m_vecSpecifiedSurroundingMaxs", view_as<float>({4096.0, 4096.0, 4096.0}));
+	SetEntProp(cam, Prop_Send, "m_nSurroundType", 3);          // USE_SPECIFIED_BOUNDS
+}
+
 int EnsureCam(int client)
 {
 	int cam = EntRefToEntIndex(g_Cam[client]);
@@ -125,11 +146,12 @@ int EnsureCam(int client)
 	char tn[32];
 	Format(tn, sizeof(tn), "kaytos_cam_%d", client);
 	DispatchKeyValue(cam, "targetname", tn);
-	DispatchKeyValue(cam, "FOV", "90");
-	DispatchKeyValue(cam, "UseScreenAspectRatio", "0");
+	DispatchKeyValue(cam, "FOV", "106");           // what a 16:9 player sees
+	DispatchKeyValue(cam, "UseScreenAspectRatio", "1");
 	DispatchKeyValue(cam, "spawnflags", "0");
 	DispatchSpawn(cam);
 	AcceptEntityInput(cam, "SetOn");
+	WideBounds(cam);
 	g_CamOwner[cam] = client;
 	SDKHook(cam, SDKHook_SetTransmit, Hook_CamTransmit);
 	g_Cam[client] = EntIndexToEntRef(cam);
@@ -157,10 +179,17 @@ public void OnClientDisconnect(int client) { DropCam(client); }
 // move every viewer's camera to the eyes of the player they watch
 public void OnGameFrame()
 {
+	int idle = EntRefToEntIndex(g_IdleCam);
+	if (idle != INVALID_ENT_REFERENCE) FixCam(idle);
+	for (int s = 0; s < g_ScreenCount; s++) {
+		int scr = EntRefToEntIndex(g_Screens[s]);
+		if (scr != INVALID_ENT_REFERENCE) FixCam(scr);
+	}
 	for (int i = 1; i <= MaxClients; i++) {
 		if (g_Watch[i] == 0) continue;
 		int cam = EntRefToEntIndex(g_Cam[i]);
 		if (cam == INVALID_ENT_REFERENCE) continue;
+		FixCam(cam);
 		int t = GetClientOfUserId(g_Watch[i]);
 		if (t <= 0 || !IsClientInGame(t) || !IsPlayerAlive(t)) continue;   // keeps the last view
 		float eye[3], ang[3], fwd[3];

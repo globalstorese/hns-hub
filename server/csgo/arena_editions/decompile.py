@@ -35,7 +35,8 @@ def main(src, dst):
         if ent['classname'] == 'worldspawn': continue
         for lf in bm.node.iter_leafs():
             for br in lf.brushes: owner_of[id(br)] = ent
-    LADDER = 0x20000000
+    LADDER, PCLIP, NCLIP, DETAIL = 0x20000000, 0x10000, 0x20000, 0x8000000
+    detail = vmf.create_ent('func_detail')
     nsolid = 0
     for br in bsp.brushes:
         sides = [s for s in br.sides if not s.is_bevel_plane]
@@ -67,15 +68,47 @@ def main(src, dst):
             va = axis(ti.t_off, ti.t_shift) if ti else UVAxis(0, -1, 0)
             solid.sides.append(Side(vmf, [Vec(*p0), Vec(*p1), Vec(*p2)], mat=mat, uaxis=ua, vaxis=va))
         if len(solid.sides) < 4 or not allp: continue
+        # tool brushes: the texture left in the file is often a leftover, the contents say what it is
+        cv = br.contents.value
+        tool = all(sd.mat.lower().startswith('tools/') for sd in solid.sides)
+        if tool and cv & (PCLIP | NCLIP) and 'clip' not in solid.sides[0].mat.lower():
+            for sd in solid.sides: sd.mat = 'tools/toolsclip' if cv & NCLIP and cv & PCLIP else 'tools/toolsnpcclip' if cv & NCLIP else 'tools/toolsplayerclip'
+        elif tool and cv & LADDER:
+            for sd in solid.sides: sd.mat = 'tools/toolsinvisibleladder'
         c = np.mean(allp, 0)
         owner = owner_of.get(id(br))
-        (owner.solids if owner is not None else vmf.brushes).append(solid)
+        if owner is not None and owner['origin', '']:
+            # brush models of entities with an origin are stored relative to it
+            from srctools.math import Angle
+            solid.localise(Vec.from_str(owner['origin']), Angle.from_str(owner['angles', '0 0 0']))
+        if owner is not None: owner.solids.append(solid)
+        elif cv & DETAIL and not cv & (PCLIP | NCLIP): detail.solids.append(solid)
+        else: vmf.brushes.append(solid)
         nsolid += 1
+    if not detail.solids: detail.remove()
     # static props
     for p in bsp.props:
+        if p.model.lower().endswith('pi_fern.mdl'): continue      # loose plants, removed on request
         e = vmf.create_ent('prop_static', model=p.model, origin=p.origin, angles=p.angles, skin=p.skin,
                            solid=int(p.solidity), fademindist=p.min_fade, fademaxdist=p.max_fade)
+        fl = str(p.flags)
+        if 'NO_SHADOW' in fl: e['disableshadows'] = 1
+        if 'NO_SELF_SHADOWING' in fl: e['disableselfshadowing'] = 1
+        if 'NO_PER_VERTEX_LIGHTING' in fl: e['disablevertexlighting'] = 1
         if p.scaling != 1: e['uniformscale'] = p.scaling
+    SWAY = ('sway/', 'wad_sway', 'decals/sway')
+    def is_sway(m): m = m.lower(); return any(k in m for k in SWAY) and 'player_clip' not in m
+    for e in list(vmf.entities):
+        mdl = (e['model', ''] + ' ' + e['texture', '']).lower()
+        if 'sway' in mdl and e['classname'] in ('infodecal', 'prop_dynamic', 'prop_dynamic_override', 'prop_static', 'info_overlay'):
+            e.remove(); continue
+        if e.solids and all(all(is_sway(sd.mat) or sd.mat.lower().startswith('tools/') for sd in s.sides) for s in e.solids) \
+                and any(is_sway(sd.mat) for s in e.solids for sd in s.sides):
+            e.remove()
+    for s in list(vmf.brushes):
+        if any(is_sway(sd.mat) for sd in s.sides):
+            for sd in s.sides:
+                if is_sway(sd.mat): sd.mat = 'tools/toolsnodraw'
     with open(dst, 'w') as f: vmf.export(f)
     print(dst, nsolid, 'solids', len(bsp.props), 'props', len(vmf.entities), 'entities')
 
