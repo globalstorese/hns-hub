@@ -161,7 +161,7 @@ function renderAccountCard() {
   }
   const a = play.account;
   box.innerHTML = `
-    <span class="acc">${avatar(a.name, 'sm', a.avatar)}<span class="acc-names"><span class="acc-name ellipsis">${esc(a.name)}</span>
+    <span class="acc"><a class="acc-me" href="#/profile" title="My profile" aria-label="My profile">${avatar(a.name, 'sm', a.avatar)}</a><span class="acc-names"><a class="acc-name ellipsis" href="#/profile" title="My profile">${esc(a.name)}</a>
       <button class="linkbtn" type="button" id="acc-logout">Sign out</button></span></span>`;
   document.getElementById('acc-logout').addEventListener('click', async () => {
     if (play.data && play.data.queue && play.data.queue.inQueue) {

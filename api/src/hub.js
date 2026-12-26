@@ -23,7 +23,7 @@ function clean(text) {
   return String(text || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
 }
 
-async function isMod(db, me) {
+export async function isMod(db, me) {
   if (me.steamid === OWNER) return true;
   const raw = (await getSetting(db, 'prize_admins')) || '';
   return raw.split(/[\s,]+/).filter(Boolean).includes(me.steamid);

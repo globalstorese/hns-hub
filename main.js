@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, nativeTheme, BrowserWindow, ipcMain, shell, safeStorage, Notification } = require('electron');
+const { app, nativeTheme, BrowserWindow, ipcMain, shell, safeStorage, Notification, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -176,7 +176,7 @@ function clearPlayer() {
   savePlayer();
 }
 
-const PLAYER_PATH = /^\/(me|queue|queue\/join|queue\/leave|qmatch\/\d{1,10}\/(pick|ban|spectate|chat)|friends|friends\/(request|accept|remove)|friends\/search\?q=[A-Za-z0-9%._~*'()!-]{0,160}|friends\/chat\/STEAM_[0-5]%3A[01]%3A\d{1,10}(\?after=\d{1,10})?|inv|inv\/equip|trades|trades\/\d{1,10}|trades\/\d{1,10}\/(items|ready|accept|cancel)|teams|teams\/(invite|uninvite|leave|kick)|teams\/invites\/\d{1,10}\/(accept|decline)|prize|prize\/(mine|requests)|prize\/\d{1,10}|prize\/\d{1,10}\/(join|leave|team|withdraw|cancel|claim|paid)|hub\/chat(\?after=\d{1,10})?|hub\/chat\/\d{1,10}\/delete|tjcreate|tjcreate\/triggers|tjcreate\/tricks|tjcreate\/tricks\/\d{1,10}|tjcreate\/requests|tjcreate\/requests\/\d{1,10}\/(accept|deny))$/;
+const PLAYER_PATH = /^\/(me|queue|queue\/join|queue\/leave|qmatch\/\d{1,10}\/(pick|ban|spectate|chat)|friends|friends\/(request|accept|remove)|friends\/search\?q=[A-Za-z0-9%._~*'()!-]{0,160}|friends\/chat\/STEAM_[0-5]%3A[01]%3A\d{1,10}(\?after=\d{1,10})?|inv|inv\/equip|trades|trades\/\d{1,10}|trades\/\d{1,10}\/(items|ready|accept|cancel)|teams|teams\/(invite|uninvite|leave|kick)|teams\/invites\/\d{1,10}\/(accept|decline)|prize|prize\/(mine|requests)|prize\/\d{1,10}|prize\/\d{1,10}\/(join|leave|team|withdraw|cancel|claim|paid)|profile|profile\/STEAM_[0-5]%3A[01]%3A\d{1,10}\/clear|hub\/chat(\?after=\d{1,10})?|hub\/chat\/\d{1,10}\/delete|tjcreate|tjcreate\/triggers|tjcreate\/tricks|tjcreate\/tricks\/\d{1,10}|tjcreate\/requests|tjcreate\/requests\/\d{1,10}\/(accept|deny))$/;
 
 async function playerCall(method, apiPath, body) {
   if (!playerToken) {
@@ -326,6 +326,7 @@ ipcMain.handle('data:matches', () => dataSource().matches());
 ipcMain.handle('data:match', (_e, id) => dataSource().match(String(id)));
 ipcMain.handle('data:players', (_e, query) => dataSource().players(String(query || '')));
 ipcMain.handle('data:player', (_e, id) => dataSource().player(String(id)));
+ipcMain.handle('data:playerMatches', (_e, id, from) => (dataSource().playerMatches ? dataSource().playerMatches(String(id), Number(from) || 0) : { next: null, matches: [] }));
 ipcMain.handle('data:ranked', (_e, side) => dataSource().ranked(side === 'ct' ? 'ct' : 't'));
 ipcMain.handle('data:live', () => dataSource().live());
 ipcMain.handle('data:duel', () => dataSource().duel());
@@ -385,6 +386,19 @@ ipcMain.handle('admin:call', async (_e, method, apiPath, body) => {
 });
 
 ipcMain.handle('open:external', (_e, url) => openExternalSafe(String(url)));
+// Links players write on their profile can go anywhere: show the address and ask first.
+ipcMain.handle('open:link', async (_e, raw) => {
+  let u;
+  try { u = new URL(String(raw)); } catch { return false; }
+  if (!/^https?:$/.test(u.protocol) || u.username || u.password) return false;
+  const r = await dialog.showMessageBox(mainWin, {
+    type: 'question', buttons: ['Open link', 'Cancel'], defaultId: 0, cancelId: 1, noLink: true,
+    title: 'Open link', message: 'Open this link in your browser?', detail: u.href
+  });
+  if (r.response !== 0) return false;
+  shell.openExternal(u.href);
+  return true;
+});
 
 ipcMain.handle('player:status', async () => {
   if (!apiUrl()) return { available: false, account: null };

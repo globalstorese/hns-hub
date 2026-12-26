@@ -5,6 +5,7 @@ import { HttpError, now, getSetting } from './db.js';
 import { avatarsFor } from './avatars.js';
 import { leaderboard, playerRanked, matchRanked, duelLeaderboard, playerDuel } from './ratings.js';
 import { playerTj } from './tj.js';
+import { readProfile } from './profile.js';
 
 const LIVE_STALE = 90; // seconds without an update = server not reporting
 const RULES = ['MR', 'Wintime', 'Duel'];
@@ -269,8 +270,14 @@ export async function players(db, query) {
 }
 
 export async function player(db, steamid) {
-  const [[row]] = await db.query(`SELECT * FROM (${PLAYER_SQL}) x WHERE x.steamid = ?`, [now() - LIVE_STALE, String(steamid)]);
-  if (!row) throw new HttpError(404, 'Player not found.');
+  let [[row]] = await db.query(`SELECT * FROM (${PLAYER_SQL}) x WHERE x.steamid = ?`, [now() - LIVE_STALE, String(steamid)]);
+  const [[acc]] = await db.query('SELECT steamid, name, created FROM kt_accounts WHERE steamid = ? LIMIT 1', [String(steamid)]);
+  if (!row) {
+    // Signed in on the site but never on this server yet: a profile without stats.
+    if (!acc) throw new HttpError(404, 'Player not found.');
+    row = { steamid: acc.steamid, name: acc.name || 'Player', first_seen: 0, last_seen: 0, online: 0, mixes: 0, wins: 0,
+      tt_rounds: 0, surv: 0, best: 0, kills: 0, deaths: 0, stabs: 0, flash: 0, own: 0 };
+  }
   const [recent] = await db.query(
     `SELECT m.id, m.started, m.map, m.winner, mp.team,
        SUM(IF(s.side = 1, s.surv, 0)) / NULLIF(SUM(s.side = 1), 0) AS avg_surv,
@@ -286,6 +293,9 @@ export async function player(db, steamid) {
   const pics = await avatarsFor(db, [row.steamid], 1);
   return {
     ...shapePlayer(row, pics),
+    steamName: (acc && acc.name) || null,
+    member: acc ? iso(acc.created) : null,
+    profile: await readProfile(db, row.steamid),
     recent: recent.map((r) => ({
       matchId: String(r.id),
       date: iso(r.started),

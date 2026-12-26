@@ -224,7 +224,7 @@ function checkCreator(force) {
   return creatorCheck;
 }
 // CS:GO has the mix pages; the rest (cash matches, teams, 3D live view, Trick Jump) is CS 1.6 only.
-const CSGO_PAGES = ['play', 'home', 'mix-live', 'cash', 'prize', 'teams', 'matches', 'match', 'ranked', 'duel', 'players', 'player', 'settings', 'login', 'admin', 'games', 'start'];
+const CSGO_PAGES = ['play', 'home', 'mix-live', 'cash', 'prize', 'teams', 'matches', 'match', 'ranked', 'duel', 'players', 'player', 'profile', 'settings', 'login', 'admin', 'games', 'start'];
 const HNS_PAGES = ['play', 'home', 'mix-live', 'matches', 'match', 'ranked', 'duel', 'cash', 'prize', 'teams'];
 let lastTj = null; // latest Trick Jump overview (sidebar status)
 function savedGame() {
@@ -1290,6 +1290,7 @@ async function screenReplay(id) {
 // A picture for a map name (our own map shots; others get a dark gradient).
 function mapImg(map) {
   const m = String(map || '').toLowerCase();
+  if (m.includes('brickyard')) return 'img/game-hns.jpg';
   if (m.includes('brick')) return 'img/bg-brick-world.jpg';
   if (m.includes('ruins')) return 'img/bg-ruins.jpg';
   if (m.includes('floppy')) return 'img/bg-floppytown.jpg';
@@ -1777,139 +1778,6 @@ async function screenPlayers() {
   input.focus();
 }
 
-async function screenPlayer(id) {
-  const p = await hns.player(id);
-  if (!p) {
-    view.innerHTML = `<a class="back" href="#/players">${ICON_BACK}All players</a><div class="empty">This player could not be found.</div>`;
-    return;
-  }
-  const tiles = [
-    ['Mixes', p.mixes, `${p.wins} won · ${p.losses} lost`],
-    ['Win rate', pct(p.winRate), 'Mixes won'],
-    ['Avg survive', mmss(p.avgSurv), 'Per round as TT'],
-    ['K / D', p.kd.toFixed(2), `${p.kills} kills · ${p.deaths} deaths`],
-    ['Stabs', p.stabsPerMix.toFixed(1), 'Per mix'],
-    ['Flash time', p.flashPerMix.toFixed(1) + 's', 'CTs blinded per mix'],
-    ['Ownages', p.ownages, 'All time'],
-    ['Best survive', mmss(p.bestSurv), p.fullRounds == null ? 'Longest round as TT' : p.fullRounds ? `Full round, ${p.fullRounds} times` : 'No full rounds yet']
-  ].map(([k, v, n]) => `<div class="card tile"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span><span class="n">${esc(n)}</span></div>`).join('');
-
-  const last10 = p.recent.slice(0, 10).reverse();
-  const maxSurv = Math.max(60, ...last10.map((m) => m.avgSurv));
-  const bars = last10.map((m) => `
-    <div class="bar"><span>${esc(mmss(m.avgSurv))}</span><div style="height:${Math.round((m.avgSurv / maxSurv) * 120)}px;background:${m.won ? 'var(--b)' : '#3a414d'}"></div></div>`).join('');
-
-  const recent = p.recent.slice(0, 8).map((m) => `
-    <a class="row row-recent" href="#/match/${encodeURIComponent(m.matchId)}">
-      <span class="wl ${m.won ? 'w' : 'l'}" aria-label="${m.won ? 'Won' : 'Lost'}">${m.won ? 'W' : 'L'}</span>
-      <span style="display:flex;flex-direction:column;min-width:0"><span class="ellipsis" style="font-weight:500">${esc(m.map)}</span><span class="muted" style="font-size:12px">${esc(when(m.date))}</span></span>
-      <span class="right num">${esc(mmss(m.avgSurv))}</span>
-      <span class="right muted">${esc(m.kills)} / ${esc(m.deaths)}</span>
-      <span class="right muted">${esc(m.stabs)}</span>
-    </a>`).join('');
-
-  const rk = p.ranked || null;
-  const rankCard = (label, side, r) => {
-    const t = tierOf(r.rating);
-    const placed = r.matches >= PLACEMENT;
-    return `
-      <a class="card rank-card" href="#/ranked/${side}" style="--tc:${placed ? t.color : 'var(--faint)'}">
-        <span class="overline">${esc(label)}</span>
-        <span class="rank-big">${esc(r.rating)}</span>
-        ${tierBadge(r.rating, r.matches)}
-        <span class="sub" style="font-size:13px">${r.matches
-          ? `${r.rank ? '#' + esc(r.rank) + ' on the server · ' : ''}Peak ${esc(r.peak)} · ${esc(r.matches)} ${r.matches === 1 ? 'mix' : 'mixes'}`
-          : 'No rated mixes on this side yet'}</span>
-      </a>`;
-  };
-  const du = p.duel || null;
-  const duelCard = du ? (() => {
-    const t = tierOf(du.rating);
-    const placed = du.matches >= PLACEMENT;
-    return `
-      <a class="card rank-card" href="#/duel" style="--tc:${placed ? t.color : 'var(--faint)'}">
-        <span class="overline">1v1 Elo</span>
-        <span class="rank-big">${esc(du.rating)}</span>
-        ${tierBadge(du.rating, du.matches)}
-        <span class="sub" style="font-size:13px">${du.matches
-          ? `${du.rank ? '#' + esc(du.rank) + ' · ' : ''}${esc(du.wins)}W–${esc(du.losses)}L (${pctTxt(du.wins / du.matches)}) · Peak ${esc(du.peak)}`
-          : 'No 1v1 mixes yet'}</span>
-      </a>`;
-  })() : '';
-  const duelHistory = du && du.history.length ? du.history.map((c) => `
-    <a class="row row-dhist" href="#/match/${encodeURIComponent(c.matchId)}">
-      <span style="display:flex;flex-direction:column;min-width:0"><span class="ellipsis" style="font-weight:500">vs ${esc(c.opponent.name)}</span><span class="muted" style="font-size:12px">${esc(c.map)} · ${esc(when(c.date))}</span></span>
-      <span><span class="result-tag ${c.won ? 'w' : 'l'}">${c.won ? 'WIN' : 'LOSS'}</span></span>
-      <span class="right"><span class="chg"><span class="num">${esc(c.after)}</span>${delta(c.after - c.before)}</span></span>
-    </a>`).join('') : '';
-  const rankHistory = rk ? rk.history.map((c) => `
-    <a class="row row-rhist" href="#/match/${encodeURIComponent(c.matchId)}">
-      <span style="display:flex;flex-direction:column;min-width:0"><span class="ellipsis" style="font-weight:500">${esc(c.map)}</span><span class="muted" style="font-size:12px">${esc(when(c.date))}</span></span>
-      <span class="right">${changeCell(c.t)}</span>
-      <span class="right">${changeCell(c.ct)}</span>
-    </a>`).join('') : '';
-
-  const s64 = steam64(p.steam);
-  // rating line: average of T and CT after each rated mix, oldest first
-  let lt = rk ? rk.t.rating : 1000, lc = rk ? rk.ct.rating : 1000;
-  const pts = [];
-  if (rk) {
-    const hist = [...rk.history];
-    // history is newest first: walk back from the current ratings
-    pts.push((lt + lc) / 2);
-    for (const c of hist) {
-      if (c.t) lt = c.t.before;
-      if (c.ct) lc = c.ct.before;
-      pts.push((lt + lc) / 2);
-    }
-    pts.reverse();
-  }
-  const line = (() => {
-    if (pts.length < 2) return '<div class="pzx-small">The rating line shows up after a few rated mixes.</div>';
-    const W = 640, H = 170, lo = Math.min(...pts) - 5, hi = Math.max(...pts) + 5;
-    const xy = pts.map((v, k) => [(k / (pts.length - 1)) * (W - 20) + 10, H - 10 - ((v - lo) / (hi - lo)) * (H - 20)]);
-    const d = xy.map(([x, y], k) => (k ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1)).join(' ');
-    const [ex, ey] = xy[xy.length - 1];
-    return `<svg class="pf-line" viewBox="0 0 ${W} ${H}" role="img" aria-label="5v5 rating over the last ${pts.length} mixes"><path d="${d}"/><circle cx="${ex}" cy="${ey}" r="6"/></svg>`;
-  })();
-  const avg5 = rk ? Math.round((rk.t.rating + rk.ct.rating) / 2) : null;
-  const strip = [
-    ['5V5 RATING', avg5 != null ? avg5 : '–', ''],
-    ['WIN RATE', pct(p.winRate), ''],
-    ['AVG SURVIVE', mmss(p.avgSurv), ''],
-    ['STABS / MIX', p.stabsPerMix.toFixed(1), ''],
-    ['BEST SURVIVE', mmss(p.bestSurv), 'gold']
-  ].map(([k, v, c]) => `<div><span>${k}</span><b class="${c}">${esc(v)}</b></div>`).join('');
-  const side = (cls, label, big, sub, href) => `<a class="pf-side ${cls}" href="${href}"><span class="pf-sk">${label}</span><b>${esc(big)}</b><span>${sub}</span></a>`;
-  const matches = p.recent.slice(0, 6).map((m) => `
-    <a class="pf-m" href="#/match/${encodeURIComponent(m.matchId)}"><b class="${m.won ? 'w' : 'l'}">${m.won ? 'WIN' : 'LOSS'}</b>
-      <span class="ellipsis">${esc(m.map)}</span><span class="pf-ms">${esc(m.stabs)} stabs · ${esc(mmss(m.avgSurv))} alive</span><span class="pf-md">${esc(when(m.date))}</span></a>`).join('');
-  view.innerHTML = `
-    <section class="profile-head pf-head" aria-label="Player" data-steamid="${esc(p.steam)}">
-      <div class="pf-av">${p.avatar ? `<img src="${esc(p.avatar)}" alt="">` : esc((Array.from(String(p.name)).find((c) => /\p{L}|\p{N}/u.test(c)) || '?').toUpperCase())}</div>
-      <div class="pf-names">
-        <div class="pf-eyebrow">${p.online ? 'ON THE SERVER NOW' : p.firstSeen ? 'PLAYING SINCE ' + esc(dayFmt.format(new Date(p.firstSeen))).toUpperCase() : 'KAYTOS PLAYER'}</div>
-        <h1>${esc(p.name)}</h1>
-      </div>
-      ${s64 ? `<a class="btn ghost" href="#" data-steam="${esc(s64)}">Steam</a>` : ''}
-    </section>
-    <section class="pf-strip" aria-label="Stats">${strip}</section>
-    <div class="pf-grid">
-      <div class="pf-main">
-        <h2 class="pf-h">Rating</h2>
-        ${line}
-        <h2 class="pf-h">Matches</h2>
-        ${matches || '<div class="pzx-small">No mixes yet.</div>'}
-      </div>
-      <aside class="pf-aside">
-        ${rk ? side('t', 'AS TERRORIST', rk.t.rating, `${tierName(rk.t.rating, rk.t.matches)} · ${esc(rk.t.matches)} mixes${rk.t.rank ? ' · #' + esc(rk.t.rank) : ''}`, '#/ranked/t') : ''}
-        ${rk ? side('ct', 'AS COUNTER-TERRORIST', rk.ct.rating, `${tierName(rk.ct.rating, rk.ct.matches)} · ${esc(rk.ct.matches)} mixes${rk.ct.rank ? ' · #' + esc(rk.ct.rank) : ''}`, '#/ranked/ct') : ''}
-        ${du ? side('duel', '1V1 RANKED', du.rating, `${esc(du.wins)} wins · ${esc(du.losses)} losses`, '#/duel') : ''}
-      </aside>
-    </div>
-    ${tjProfileCard(p.tj)}`;
-}
-
 function tierName(rating, matches) {
   return matches >= PLACEMENT ? esc(tierOf(rating).name) : 'Placement';
 }
@@ -2113,7 +1981,7 @@ async function loadPage(quiet) {
     setGame('cs16');
   }
   document.body.dataset.page = page || 'home';
-  const navKey = page === 'prize' || page === 'teams' ? 'cash' : page === 'duel' ? 'ranked' : page === 'match' ? 'matches' : page === 'player' ? (game === 'tj' ? '' : 'players') : page === 'login' ? 'admin' : (page === 'trick' || page === 'replay') ? 'tj' : page;
+  const navKey = page === 'prize' || page === 'teams' ? 'cash' : page === 'duel' ? 'ranked' : page === 'match' ? 'matches' : page === 'profile' ? 'profile' : page === 'player' ? (game === 'tj' ? '' : 'players') : page === 'login' ? 'admin' : (page === 'trick' || page === 'replay') ? 'tj' : page;
   document.querySelectorAll('[data-nav]').forEach((a) => {
     a.classList.toggle('active', a.dataset.nav === navKey);
     if (a.dataset.nav === navKey) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
@@ -2144,6 +2012,7 @@ async function loadPage(quiet) {
       case 'tj-live': await screenTjLive(decodeURIComponent(arg || '')); break;
       case 'tj-create': await screenTjCreate(); break;
       case 'mix-live': await screenMixLive(); break;
+      case 'profile': await screenPlayer(play.account ? play.account.steamid : ''); break;
       case 'player': await screenPlayer(decodeURIComponent(arg || '')); break;
       case 'settings': await screenSettings(); break;
       case 'login': await screenLogin(); break;

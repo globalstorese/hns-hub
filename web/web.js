@@ -100,6 +100,7 @@
     match: (id) => get('/matches/' + encodeURIComponent(id)),
     players: (q) => get('/players?q=' + encodeURIComponent(q || '')),
     player: (id) => get('/players/' + encodeURIComponent(id)),
+    playerMatches: (id, from) => get('/players/' + encodeURIComponent(id) + '/matches?from=' + (Number(from) || 0)),
     ranked: (side) => get('/ranked?side=' + (side === 'ct' ? 'ct' : 't')),
     live: () => get('/live'),
     duel: () => get('/duel'),

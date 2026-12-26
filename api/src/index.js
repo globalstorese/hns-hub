@@ -13,6 +13,7 @@ import * as items from './items.js';
 import * as mix from './mix.js';
 import * as prize from './prize.js';
 import * as hub from './hub.js';
+import * as profile from './profile.js';
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -76,6 +77,7 @@ async function routeCsgo(request, env, raw, url, method, rest) {
   if (method === 'GET' && a === 'matches' && !b) return pub.matches(db);
   if (method === 'GET' && a === 'matches' && b) return pub.match(db, decodeURIComponent(b));
   if (method === 'GET' && a === 'players' && !b) return pub.players(db, url.searchParams.get('q'));
+  if (method === 'GET' && a === 'players' && b && c === 'matches') return profile.history(db, decodeURIComponent(b), url.searchParams.get('from'));
   if (method === 'GET' && a === 'players' && b) return pub.player(db, decodeURIComponent(b));
   if (method === 'GET' && a === 'ranked' && !b) return pub.ranked(db, url.searchParams.get('side'));
   if (method === 'GET' && a === 'duel' && !b) return pub.duel(db);
@@ -125,6 +127,7 @@ async function route(request, env, db) {
   if (method === 'GET' && a === 'matches' && !b) return pub.matches(db);
   if (method === 'GET' && a === 'matches' && b) return pub.match(db, decodeURIComponent(b));
   if (method === 'GET' && a === 'players' && !b) return pub.players(db, url.searchParams.get('q'));
+  if (method === 'GET' && a === 'players' && b && c === 'matches') return profile.history(db, decodeURIComponent(b), url.searchParams.get('from'));
   if (method === 'GET' && a === 'players' && b) return pub.player(db, decodeURIComponent(b));
   if (method === 'GET' && a === 'ranked' && !b) return pub.ranked(db, url.searchParams.get('side'));
   if (method === 'GET' && a === 'duel' && !b) return pub.duel(db);
@@ -162,6 +165,15 @@ async function route(request, env, db) {
     if (method === 'GET' && b === 'tricks' && c) return tjcreator.trickStatus(db, me, c);
     if (method === 'GET' && b === 'requests' && !c) return tjcreator.requests(db, me);
     if (method === 'POST' && b === 'requests' && c && (d === 'accept' || d === 'deny')) return tjcreator.decide(db, me, c, d, await readBody(request));
+    throw new HttpError(404, 'Not found.');
+  }
+
+  // Your own profile: bio and links
+  if (a === 'profile') {
+    const me = await player.authPlayer(db, env, request);
+    if (method === 'GET' && !b) return profile.mine(db, me);
+    if (method === 'POST' && !b) return profile.save(db, me, await readBody(request));
+    if (method === 'POST' && b && c === 'clear') return profile.clear(db, me, decodeURIComponent(b));
     throw new HttpError(404, 'Not found.');
   }
 
