@@ -11,6 +11,10 @@
 int g_Order[MAXN], g_OrderN, g_From1[MAXN];     // the search round the hider: spots in the order he reaches them
 float g_Exit[MAXN];                              // how much of what he can do goes through this spot
 bool g_Shut[MAXN];
+float g_CoverAt, g_CoverSum, g_PressTill, g_HoldFrom;
+int g_CoverN, g_Holds;
+ConVar g_cvBox;
+float g_Cover;                                  // how much of his ways out is closed, 0 - 1
 int g_Target, g_Hunter, g_BoxedN;
 float g_TargetAt;
 int g_HabAcc[PEOPLE], g_HabCount;
@@ -174,26 +178,29 @@ int CloseExit(int bot, int e)
 	float hx, hy, hl;
 	if (g_Hunter && IsClientInGame(g_Hunter)) { GetClientAbsOrigin(g_Hunter, q); hx = ep[0] - q[0]; hy = ep[1] - q[1]; hl = SquareRoot(hx * hx + hy * hy); if (hl > 1.0) { hx /= hl; hy /= hl; } }
 	int hab = IsFakeClient(e) ? -1 : HabitOf(GetSteamAccountID(e));
-	float total;
+	float total, all, shut;
 	for (int i = 0; i < g_OrderN; i++) {
 		int n = g_Order[i], f = g_From1[n];
 		float t1 = g_D[1][n];
 		g_Exit[n] = 0.0;
 		g_Shut[n] = f >= 0 && g_Shut[f];
-		if (g_Shut[n]) continue;
 		NodePos(n, q);
-		for (int m = 0; m < mates; m++) {
+		for (int m = 0; m < mates && !g_Shut[n]; m++) {
 			float d = Flat(q, pos[m]), dz = FloatAbs(q[2] - pos[m][2]);
-			if (hunts[m] ? (d + dz * 2.0) / 265.0 < t1 - 0.1 : d < 130.0 && dz < 90.0) { g_Shut[n] = true; break; }
+			if (hunts[m] ? (d + dz * 2.0) / 265.0 < t1 - 0.1 : d < 130.0 && dz < 90.0) g_Shut[n] = true;
 		}
-		if (g_Shut[n] || t1 < 0.8) continue;
+		if (t1 < 0.8) continue;
 		// how likely he goes there
 		float x = q[0] - ep[0], y = q[1] - ep[1], l = SquareRoot(x * x + y * y), w = g_Heat[n] > 40 ? 2.0 : g_Heat[n] > 5 ? 1.4 : 1.0;
 		if (l > 1.0) w *= 1.0 + 0.7 * (x * hx + y * hy) / l;
 		if (hab >= 0) { int k = g_Hab[hab][HabitBox(q)]; w *= 1.0 + (k > 40 ? 40 : k) * 0.075; }
+		all += w;
+		if (g_Shut[n] || g_D[0][n] < t1 - 0.1) shut += w;
+		if (g_Shut[n]) continue;
 		g_Exit[n] = w;
 		total += w;
 	}
+	if (all > 0.0) { g_Cover = shut / all; g_CoverAt = GetGameTime(); g_CoverSum += g_Cover; g_CoverN++; }
 	if (total <= 0.0) return -1;
 	for (int i = g_OrderN - 1; i > 0; i--) { int f = g_From1[g_Order[i]]; if (f >= 0) g_Exit[f] += g_Exit[g_Order[i]]; }
 	int best = -1;
@@ -210,5 +217,33 @@ int CloseExit(int bot, int e)
 		if (s > bs) { bs = s; best = n; }
 	}
 	if (best >= 0 && g_D[0][best] <= g_D[1][best]) g_BoxedN++;
+	return best;
+}
+
+// The hunter of a team does not rush in while the ways out are open: that only drives the hider away. He comes along
+// at a distance, always moving, on his side - and goes in as soon as most of them are closed, or it takes too long.
+int Shadow(int bot, int e)
+{
+	float now = GetGameTime(), T0 = g_Far0[bot];
+	if (!g_cvBox.BoolValue || T0 < 0.9 || T0 > 2.8 || now < g_PressTill || now - g_CoverAt > 1.5) return -1;
+	if (g_HoldFrom <= 0.0 || now - g_HoldFrom > 12.0) g_HoldFrom = now;
+	if (g_Cover > 0.68 || now - g_HoldFrom > 6.0) { g_PressTill = now + 4.0; g_HoldFrom = 0.0; return -1; }
+	float ep[3], bp[3], q[3], hx, hy, hl;
+	GetClientAbsOrigin(e, ep); GetClientAbsOrigin(bot, bp);
+	hx = bp[0] - ep[0]; hy = bp[1] - ep[1]; hl = SquareRoot(hx * hx + hy * hy);
+	if (hl < 1.0) return -1;
+	int best = -1;
+	float bs = FAR;
+	for (int i = 0; i < g_OrderN; i += 2) {
+		int n = g_Order[i];
+		float t1 = g_D[1][n], t0 = g_D[0][n];
+		if (t1 < 1.0 || t1 > 2.0 || t0 > 1.6 || t0 < 0.35 || g_Free[n] < 2 || g_Info[n] & (3 << 21)) continue;
+		NodePos(n, q);
+		float x = q[0] - ep[0], y = q[1] - ep[1], l = SquareRoot(x * x + y * y);
+		if (l < 1.0) continue;
+		float s = FloatAbs(t1 - 1.4) + FloatAbs(t0 - 0.8) * 0.5 - (x * hx + y * hy) / (l * hl) * 0.7 + (1.0 - g_Head[n]) * 0.6 + GetURandomFloat() * 0.15;
+		if (s < bs) { bs = s; best = n; }
+	}
+	if (best >= 0) g_Holds++;
 	return best;
 }

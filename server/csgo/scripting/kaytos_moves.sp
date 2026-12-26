@@ -54,7 +54,8 @@ public APLRes AskPluginLoad2(Handle self, bool late, char[] error, int len)
 public void OnPluginStart()
 {
 	g_cvOn = CreateConVar("kt_rec", "1", "1 = record how players move for the learning bot", _, true, 0.0, true, 1.0);
-	g_cvBots = CreateConVar("kt_rec_bots", "0", "1 = record bots too (tests only)", _, true, 0.0, true, 1.0);
+	g_cvBots = CreateConVar("kt_rec_bots", "2", "0 = never record bots, 1 = always (tests), 2 = while a real player is on the server", _, true, 0.0, true, 2.0);
+	g_cvBots.SetBounds(ConVarBound_Upper, true, 2.0);
 	g_cvMax = CreateConVar("kt_rec_maxmb", "1500", "Pause recording when all recordings together are this big (MB)", _, true, 1.0);
 	RegAdminCmd("sm_moves", Cmd_Info, ADMFLAG_GENERIC, "How much movement has been recorded");
 	RegServerCmd("kt_movesinfo", Cmd_InfoServer, "How much movement has been recorded");
@@ -146,7 +147,7 @@ int Put32(int[] b, int n, int v) { b[n++] = v & 255; b[n++] = (v >> 8) & 255; b[
 // 2: who is in which slot
 void Who(int client)
 {
-	if (g_File == null || (IsFakeClient(client) && !g_cvBots.BoolValue) || IsClientSourceTV(client)) return;
+	if (g_File == null || (IsFakeClient(client) && !Bots()) || IsClientSourceTV(client)) return;
 	int h[12], n;
 	h[n++] = 2;
 	h[n++] = client;
@@ -185,6 +186,16 @@ public void Event_Spawn(Event e, const char[] name, bool dontBroadcast)
 public void Event_Round(Event e, const char[] name, bool dontBroadcast) { Mark(3, Mode(), 0, 0); }
 public void Event_RoundEnd(Event e, const char[] name, bool dontBroadcast) { Mark(4, e.GetInt("winner"), 0, 0); }
 
+bool Bots()
+{
+	if (g_cvBots.IntValue != 2) return g_cvBots.BoolValue;
+	static int at;
+	static bool some;
+	int now = GetGameTickCount();
+	if (now - at > 128 || now < at) { at = now; some = false; for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) > 1) some = true; }
+	return some;
+}
+
 int Mode()
 {
 	return g_Mix && GetFeatureStatus(FeatureType_Native, "KMix_GetMode") == FeatureStatus_Available ? view_as<int>(KMix_GetMode()) : 255;
@@ -192,7 +203,7 @@ int Mode()
 
 public void OnPlayerRunCmdPost(int client, int buttons, int impulse, const float vel[3], const float angles[3], int weapon, int subtype, int cmdnum, int tickcount, int seed, const int mouse[2])
 {
-	if (!g_cvOn.BoolValue || !IsPlayerAlive(client) || (IsFakeClient(client) && !g_cvBots.BoolValue)) { if (g_Count[client]) EndChunk(client); return; }
+	if (!g_cvOn.BoolValue || !IsPlayerAlive(client) || (IsFakeClient(client) && !Bots())) { if (g_Count[client]) EndChunk(client); return; }
 	int team = GetClientTeam(client);
 	if (team < 2) return;
 

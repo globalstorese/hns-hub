@@ -876,6 +876,13 @@ public int Menu_LastNades(Menu m, MenuAction action, int client, int item) {
 
 // Deathmatch: the CT who stabs a T becomes T, the T becomes CT; everyone respawns.
 void DmKilled(int victim, int killer) {
+	// !hunt (kaytos_bot): the hunted player stays T whatever happens
+	static ConVar hunt;
+	if (hunt == null) hunt = FindConVar("kt_hunt");
+	if (hunt != null && hunt.IntValue && GetClientOfUserId(hunt.IntValue) > 0) {
+		CreateTimer(g_cvDmRespawn.FloatValue, Timer_Respawn, GetClientUserId(victim), TIMER_FLAG_NO_MAPCHANGE);
+		return;
+	}
 	if (killer != victim && IsValidPlayer(killer)) {
 		if (GetClientTeam(killer) == CS_TEAM_CT) {
 			CS_SwitchTeam(killer, CS_TEAM_T);
