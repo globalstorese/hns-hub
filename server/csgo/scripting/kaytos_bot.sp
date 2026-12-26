@@ -1179,12 +1179,16 @@ void MoveBot(int c, int &buttons, float vel[3])
 		return;
 	}
 	int at = g_At[c];
-	float q[3];
+	float q[3], feet[3];
+	// in the air the way is measured from the floor below him, not from his feet
+	feet = p;
+	if (!ground && !ladder) { int under = NodeAt(p, 20.0, 110.0); if (under >= 0) feet[2] = g_Z[under]; }
+	float near = ground ? 26.0 : 44.0;
 	// move on along the path
 	for (int k = at; k < g_PathN[c] && k < at + 40; k++) {
 		if (k > at && g_PathWay[c][k] >= 0) break;
 		NodePos(g_Path[c][k], q);
-		if (Flat(p, q) < 26.0 && FloatAbs(p[2] - q[2]) < 40.0) g_At[c] = k;
+		if (Flat(p, q) < near && FloatAbs(feet[2] - q[2]) < 40.0) g_At[c] = k;
 	}
 	at = g_At[c];
 	if (ground || ladder) {
@@ -1203,7 +1207,7 @@ void MoveBot(int c, int &buttons, float vel[3])
 		if (g_PathWay[c][k] >= 0) break;
 		NodePos(g_Path[c][k], q);
 		if (k > at + 2 && (k - at) % 3 && k != g_PathN[c] - 1) continue;
-		if (!WalkLine(p, q, dk) && k > at + 1) break;
+		if (!WalkLine(feet, q, dk) && k > at + 1) break;
 		to = k; duck = dk;
 	}
 	NodePos(g_Path[c][to], t);
@@ -1212,7 +1216,10 @@ void MoveBot(int c, int &buttons, float vel[3])
 	if (to >= g_PathN[c] - 1 && left < 20.0) { g_PathN[c] = 0; return; }
 	if (duck && ground) buttons |= IN_DUCK;
 	if (!ground) {
-		AirMove(c, p, v, t[0], t[1], sp < 290.0 ? 300.0 : sp, 8.0, vel, buttons);
+		// hopping: faster with every hop as long as it goes straight, never braking for a point he has passed
+		float x = t[0] - p[0], y = t[1] - p[1], most = g_Skill[c] == 3 ? 380.0 : g_Skill[c] == 2 ? 320.0 : 280.0;
+		if (sp > 150.0 && (x * v[0] + y * v[1]) / ((left > 1.0 ? left : 1.0) * sp) < 0.2 && left < 90.0) return;
+		AirMove(c, p, v, t[0], t[1], sp + 15.0 > most ? (sp > most ? sp : most) : sp + 15.0, 8.0, vel, buttons);
 		if (sp < 60.0 && v[2] < 200.0 && t[2] > p[2] - 20.0) buttons |= IN_DUCK;       // up a ledge
 		return;
 	}
@@ -1224,9 +1231,9 @@ void MoveBot(int c, int &buttons, float vel[3])
 		if (h[2] > p[2] + 15.0 && Flat(p, h) < 60.0) { buttons |= IN_JUMP; break; }
 	}
 	// long and straight: bunny hop
-	if (g_Skill[c] >= 2 && !duck && !way && sp > 225.0 && left > sp * 0.78 + 40.0) {
+	if (g_Skill[c] >= 2 && !duck && !way && sp > 210.0 && left > sp * 0.72 + 30.0) {
 		float x = t[0] - p[0], y = t[1] - p[1];
-		if ((x * v[0] + y * v[1]) / (left * sp) > 0.94) buttons |= IN_JUMP;
+		if ((x * v[0] + y * v[1]) / (left * sp) > 0.86) buttons |= IN_JUMP;
 	}
 }
 

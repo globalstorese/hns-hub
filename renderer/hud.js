@@ -130,7 +130,7 @@ function hudChanged(now) {
     try {
       await hns.account.call('POST', '/hud', { enabled: hd.on, code });
       if (s) s.textContent = hd.on ? 'Saved. In your game within a few seconds.' : 'Saved. The HUD is turned off.';
-    } catch (err) { if (s) s.textContent = cleanError(err); }
+    } catch (err) { if (/Reload/.test(err.message)) { location.reload(); return; } if (s) s.textContent = cleanError(err); }
   }, now ? 0 : 500);
 }
 
@@ -270,7 +270,7 @@ async function screenHud() {
     const id = b.dataset.part, r = b.getBoundingClientRect(), s = stage.getBoundingClientRect();
     hd.sel = id; hudSide();
     const g = hd.d.parts[id].place === 'f' ? hudStackOf(hd.d, id) : null;
-    drag = { ids: g && g.ids[0] === id ? g.ids.slice() : [id], from: g, px: e.clientX, py: e.clientY, dx: e.clientX - r.left, dy: e.clientY - r.top, w: r.width, h: r.height, s, moved: false, keep: JSON.stringify(hd.d) };
+    drag = { ids: g && g.ids[0] === id ? g.ids.slice() : [id], from: g, px: e.clientX, py: e.clientY, dx: e.clientX - r.left, dy: e.clientY - r.top, w: r.width, h: r.height, s, moved: false, sizes: Object.fromEntries(HUD_PARTS.map(([q]) => [q, hd.d.parts[q].place === 'p' ? hd.d.parts[q].size : 3])) };
     stage.setPointerCapture(e.pointerId);
   });
   stage.addEventListener('pointermove', (e) => {
@@ -288,8 +288,15 @@ async function screenHud() {
     const y = Math.round(Math.max(0, Math.min(0.95, (e.clientY - drag.dy - s.top) / s.height)) * 1000);
     for (const id of ids) { d.parts[id].x = x; d.parts[id].y = y; }
     // which stack is under the pointer
-    drag.onto = null;
-    const el = [...stage.querySelectorAll('.hd-stack')].find((q) => { if (ids.includes(q.firstElementChild.dataset.part)) return false; const t = q.getBoundingClientRect(); return e.clientX > t.left - 14 && e.clientX < t.right + 14 && e.clientY > t.top - 8 && e.clientY < t.bottom + 16; });
+    drag.onto = null; drag.panel = 0;
+    const pn = stage.querySelector('.hd-panel'), pr = pn.getBoundingClientRect();
+    if (pr.height && e.clientX > pr.left - 10 && e.clientX < pr.right + 10 && e.clientY > pr.top - 6 && e.clientY < pr.bottom + 10) {
+      // over the panel: a row that is there, or a new one below
+      const rows = [...pn.children].map((q) => hd.d.parts[q.firstElementChild.dataset.part].row);
+      const i = Math.floor((e.clientY - pr.top) / (pr.height / rows.length));
+      drag.panel = i >= rows.length ? Math.min(3, rows[rows.length - 1] + 1) : rows[Math.max(0, i)];
+    }
+    const el = drag.panel ? null : [...stage.querySelectorAll('.hd-stack')].find((q) => { if (ids.includes(q.firstElementChild.dataset.part)) return false; const t = q.getBoundingClientRect(); return e.clientX > t.left - 26 && e.clientX < t.right + 26 && e.clientY > t.top - 14 && e.clientY < t.bottom + 30; });
     const first = el && el.firstElementChild.dataset.part;
     hudStage();
     if (first) {
@@ -298,18 +305,24 @@ async function screenHud() {
       drag.onto = { first, n: Math.max(0, Math.min(lines.length, Math.round((e.clientY - t.top) / (t.height / lines.length)))) };
       now.classList.add('drop');
     }
-    guide.hidden = !center || !!first;
+    stage.querySelector('.hd-panel').classList.toggle('drop', !!drag.panel);
+    guide.hidden = !center || !!first || !!drag.panel;
   });
   const drop = () => {
     if (drag && drag.moved) {
       const d = hd.d;
-      if (drag.onto) {
+      if (drag.panel) {
+        for (const id of drag.ids) Object.assign(d.parts[id], { place: 'p', row: drag.panel, size: drag.sizes[id] });
+      } else if (drag.onto) {
         const g = hudStackOf(d, drag.onto.first);
         g.ids = g.ids.filter((q) => !drag.ids.includes(q));
         drag.ids.forEach((id, i) => { hudJoin(d, id, g, drag.onto.n + i); g.ids = hudStackOf(d, id).ids; });
       } else if (hudStacks(d).length > HUD_PLACES) {
-        hd.d = JSON.parse(drag.keep);
-        toast(`The game has ${HUD_PLACES} places. Drop it on another number to stack them.`);
+        // no place left: into the stack that is closest
+        const me = d.parts[drag.ids[0]], gs = hudStacks(d).filter((g) => !drag.ids.includes(g.ids[0]));
+        const g = gs.sort((q, w) => Math.hypot(q.x - me.x, q.y - me.y) - Math.hypot(w.x - me.x, w.y - me.y))[0];
+        for (const id of drag.ids) { hudJoin(d, id, g, g.ids.length); g.ids = hudStackOf(d, id).ids; }
+        toast(`The game has ${HUD_PLACES} places, so it joined the closest one. You can put as many in a stack as you like.`);
       }
       hudStage(); hudSide(); hudChanged();
     }

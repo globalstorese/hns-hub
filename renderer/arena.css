@@ -696,7 +696,7 @@ a.acc-name { color: inherit; } a.acc-name:hover { color: var(--accent); }
 .hd-stage { container-type: size; position: relative; aspect-ratio: 16 / 9; border-radius: 22px; overflow: hidden; background: #1d2c42 url(img/hud-brick-world.jpg) center / cover; touch-action: none; user-select: none; -webkit-user-select: none; }
 .hd-guide { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: var(--accent); }
 .hd-panel { position: absolute; left: 50%; bottom: 17%; transform: translateX(-50%); display: grid; justify-items: center; padding: .8cqw 1.6cqw; border-radius: .6cqw; background: rgba(10, 12, 16, .62); }
-.hd-panel:empty { display: none; }
+.hd-panel:empty { display: none; } .hd-panel.drop { box-shadow: 0 0 0 3px var(--accent); }
 .hd-panel > div { display: flex; align-items: baseline; gap: 1cqw; }
 .hd-t { border: 0; padding: 0; background: none; color: #fff; cursor: grab; white-space: pre; font: 700 2cqw/1.25 Inter, Arial, sans-serif; font-variant-numeric: tabular-nums; border-radius: 4px; }
 .hd-t.sel { outline: 1px dashed rgba(255, 255, 255, .7); outline-offset: 3px; }
