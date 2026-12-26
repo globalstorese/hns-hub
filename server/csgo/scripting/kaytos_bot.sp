@@ -52,7 +52,7 @@ float g_G, g_OX, g_OY;
 float g_Z[MAXN];
 int g_Info[MAXN], g_Plat[MAXN], g_Nb[MAXN * 8], g_CellAt[MAXCELL + 1], g_FirstWay[MAXN], g_Heat[MAXN];
 int g_WA[MAXL], g_WB[MAXL], g_WT[MAXL], g_WX[MAXL], g_WNext[MAXL];
-float g_WV[MAXL], g_LadBox[MAXLAD][9];
+float g_WV[MAXL], g_LadBox[MAXLAD][8];     // low corner, high corner, the way it faces
 // ---- learned
 int g_Try[MAXL][VARIANTS], g_Ok[MAXL][VARIANTS];
 float g_Time[MAXL];            // average seconds, 0 = not known
@@ -104,6 +104,13 @@ int g_Want;                    // bots asked for by players
 bool g_Mix;
 int g_Caught;
 
+// ---- the Watch page on kaytos.xyz: positions of the last 2 seconds, twice a second, only while somebody watches
+#define FEED_MAX 80
+Database g_Db;
+int g_Watched, g_FeedN[MAXPLAYERS + 1], g_FeedHead[MAXPLAYERS + 1];
+float g_FeedS[MAXPLAYERS + 1][FEED_MAX][7], g_FeedLast;
+bool g_Self;
+
 // ---------------------------------------------------------------------------
 // start / files
 // ---------------------------------------------------------------------------
@@ -118,13 +125,14 @@ public APLRes AskPluginLoad2(Handle self, bool late, char[] err, int len)
 public void OnPluginStart()
 {
 	g_cvOn = CreateConVar("kt_bot", "1", "1 = players may add the HNS bot (!bot)", _, true, 0.0, true, 1.0);
-	g_cvPractice = CreateConVar("kt_bot_practice", "1", "How many bots practise alone while the server is empty (0 = none)", _, true, 0.0, true, 10.0);
+	g_cvPractice = CreateConVar("kt_bot_practice", "5", "How many bots practise alone while the server is empty (0 = none)", _, true, 0.0, true, 10.0);
 	g_cvSelf = CreateConVar("kt_bot_selfplay", "2", "Empty server: 0 = only practise ways, 1 = two bots play each other, 2 = take turns, 10 minutes each", _, true, 0.0, true, 2.0);
 	g_cvMax = CreateConVar("kt_bot_max", "3", "Most bots at the same time", _, true, 0.0, true, 8.0);
 	g_cvLearn = CreateConVar("kt_bot_learn", "1", "1 = learn ways and tricks from players", _, true, 0.0, true, 1.0);
 	g_cvDebug = CreateConVar("kt_bot_debug", "0", "1 = tell what the bot does in the server console", _, true, 0.0, true, 2.0);
 	g_cvBudget = CreateConVar("kt_bot_budget", "2500", "Spots the route search looks at per tick", _, true, 200.0, true, 20000.0);
 	g_cvTurn = CreateConVar("kt_bot_turn", "330", "How fast the bot turns in air strafes, degrees per second", _, true, 60.0, true, 1000.0);
+	g_cvPractice.SetBounds(ConVarBound_Upper, true, 10.0);      // an older version left 1 here
 	g_cvQuota = FindConVar("bot_quota");
 	RegConsoleCmd("sm_bot", Cmd_Bot, "!bot easy|normal|hard, !bot off, !bot stats");
 	RegServerCmd("kt_botinfo", Cmd_Info, "What the bot knows and does");
@@ -134,6 +142,9 @@ public void OnPluginStart()
 	HookEvent("player_spawn", Event_Spawn);
 	CreateTimer(1.0, Timer_Manage, _, TIMER_REPEAT);
 	CreateTimer(300.0, Timer_Save, _, TIMER_REPEAT);
+	if (SQL_CheckConfig("kaytos")) Database.Connect(OnDb, "kaytos");
+	CreateTimer(0.5, Timer_Feed, _, TIMER_REPEAT);
+	CreateTimer(2.5, Timer_Watched, _, TIMER_REPEAT);
 	g_Dt = GetTickInterval();
 	LoadMap();
 	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i)) OnClientPutInServer(i);
@@ -207,7 +218,7 @@ void LoadMap()
 		f.Read(w, 5, 4);
 		SetWay(l, w[0], w[1], w[2], w[3], view_as<float>(w[4]));
 	}
-	for (int l = 0; l < g_Lad; l++) for (int k = 0; k < 9; k++) { f.Read(w, 1, 4); g_LadBox[l][k] = view_as<float>(w[0]); }
+	for (int l = 0; l < g_Lad; l++) for (int k = 0; k < 8; k++) { f.Read(w, 1, 4); g_LadBox[l][k] = view_as<float>(w[0]); }
 	delete f;
 	g_BaseL = g_L;
 	g_FileSize = g_N * 100000 + g_L;
@@ -516,6 +527,7 @@ void StartSearch(int set, int src, int goal)
 
 public void OnGameFrame()
 {
+	FeedSample();
 	if (!g_Ready || !g_JobRun) return;
 	int budget = g_cvBudget.IntValue, set = g_JobSet;
 	static float step[8] = { 0.064, 0.0905, 0.064, 0.0905, 0.064, 0.0905, 0.064, 0.0905 };
@@ -620,7 +632,11 @@ public void OnClientPutInServer(int client)
 	g_Practice[client] = false;
 	ResetBot(client);
 	SDKHook(client, SDKHook_OnTakeDamage, Hook_Damage);
-	SetClientName(client, "KAYTOS Bot");
+	int no = 1;
+	for (int i = 1; i <= MaxClients; i++) if (i != client && g_Bot[i]) no++;
+	char name[32];
+	FormatEx(name, sizeof(name), no > 1 ? "KAYTOS Bot %d" : "KAYTOS Bot", no);
+	SetClientName(client, name);
 }
 
 public void OnClientDisconnect(int client) { g_Bot[client] = false; if (g_JobBot == client) g_JobRun = false; }
@@ -671,6 +687,7 @@ public Action Timer_Manage(Handle t)
 	bool self = practise && (g_cvSelf.IntValue == 1 || (g_cvSelf.IntValue == 2 && (GetTime() / 600) % 2 == 1));
 	int want = self ? 2 : practise ? g_cvPractice.IntValue : g_Want;
 	if (self) practise = false;
+	g_Self = self;
 	if (!practise && !self && want > g_cvMax.IntValue) want = g_cvMax.IntValue;
 	if (want > have) {
 		static ConVar stop, after, control, kick;
@@ -892,7 +909,7 @@ void StartWay(int c, int l)
 				r = a; r[0] -= x[0] * k; r[1] -= x[1] * k;
 				int n = NodeAt(r, 40.0, 40.0);
 				if (n < 0) break;
-				r[2] = g_Z[n];
+				NodePos(n, r);                         // exactly on a spot, never half over an edge
 				if (!WalkLine(r, a)) break;
 				got = k; at = r;
 			}
@@ -990,9 +1007,12 @@ void MoveBot(int c, int &buttons, float vel[3])
 		if (type == WAY_MOVE) { FollowMove(c, l, p, v, now, vel, buttons); return; }
 		float t = AirLeft(p[2], v[2], b[2] + 1.0 - (b[2] > a[2] + 40.0 ? DUCK_GAIN : 0.0)), left = Flat(p, aim);
 		if (t <= 0.02) t = 0.02;
-		float want = left / t;
+		// be there a moment early and stop above it: clears the edge he came from and lands from above
+		float ahead = g_Var[c] == 1 ? 0.0 : 0.24;
+		float want = left / (t - ahead > 0.08 ? t - ahead : 0.08);
+		if (left < 5.0) want = 0.0;
 		// a wall in front that is still too high: do not press into it, keep the speed for the top
-		AirMove(c, p, v, aim[0], aim[1], want < 30.0 ? 30.0 : want * 1.03, left > 120.0 && dist > 160.0 ? 5.0 : 2.0, vel, buttons);
+		AirMove(c, p, v, aim[0], aim[1], want < 30.0 && left >= 5.0 ? 30.0 : want * 1.03, left > 120.0 && dist > 160.0 ? 5.0 : 2.0, vel, buttons);
 		if (b[2] > a[2] - 30.0 && (t < 0.22 || b[2] - a[2] > 40.0 && v[2] < 200.0)) buttons |= IN_DUCK;
 		return;
 	}
@@ -1243,6 +1263,11 @@ void Practise(int c)
 	NodePos(g_WA[best], a);
 	a[2] += 1.0;
 	g_PracticeWay = best;
+	SetEntProp(c, Prop_Send, "m_CollisionGroup", 2);          // the others practising are not in the way
+	SetEntProp(c, Prop_Send, "m_bDucked", 0);
+	SetEntProp(c, Prop_Send, "m_bDucking", 0);
+	SetEntPropFloat(c, Prop_Send, "m_flDuckAmount", 0.0);
+	SetEntityFlags(c, GetEntityFlags(c) & ~FL_DUCKING);
 	TeleportEntity(c, a, ang, stop);
 	g_WasAir[c] = false;
 	// from the start of the run-up, like he would arrive there
@@ -1418,4 +1443,89 @@ void StoreMove(int q, int c, float t)
 	g_MoveTime[q] = t;
 	g_MoveVel[q] = g_PVel[c];
 	for (int k = 0; k < g_PN[c] * 3; k++) g_MovePt[q][k] = g_PPts[c][k];
+}
+
+// ---------------------------------------------------------------------------
+// Watch page (kaytos.xyz)
+// ---------------------------------------------------------------------------
+
+public void OnDb(Database db, const char[] error, any data)
+{
+	if (db == null) { LogError("Watch page: no database (%s)", error); return; }
+	g_Db = db;
+	g_Db.SetCharset("utf8mb4");
+	g_Db.Query(Q_Done, "CREATE TABLE IF NOT EXISTS cg_bot_feed (id TINYINT UNSIGNED NOT NULL PRIMARY KEY, updated INT UNSIGNED NOT NULL DEFAULT 0, map VARCHAR(64) NOT NULL DEFAULT '', data MEDIUMTEXT NOT NULL) DEFAULT CHARSET=utf8mb4");
+}
+
+public void Q_Done(Database db, DBResultSet rs, const char[] error, any data) { if (error[0]) LogError("Watch page: %s", error); }
+
+public Action Timer_Watched(Handle t)
+{
+	if (g_Db != null) g_Db.Query(Q_Watched, "SELECT UNIX_TIMESTAMP() - updated FROM cg_bot_feed WHERE id = 0", _, DBPrio_Low);
+	return Plugin_Continue;
+}
+
+public void Q_Watched(Database db, DBResultSet rs, const char[] error, any data)
+{
+	if (rs != null && rs.FetchRow() && rs.FetchInt(0) < 20) g_Watched = GetTime();
+}
+
+bool Watched() { return g_Db != null && GetTime() - g_Watched < 6 && !Blocked(); }
+
+void FeedSample()
+{
+	float now = GetGameTime();
+	if (now >= g_FeedLast && now - g_FeedLast < 0.031) return;
+	g_FeedLast = now;
+	if (!Watched()) return;
+	for (int i = 1; i <= MaxClients; i++) {
+		if (!IsClientInGame(i) || !IsPlayerAlive(i) || GetClientTeam(i) < 2) continue;
+		float o[3], a[3];
+		GetClientAbsOrigin(i, o);
+		GetClientEyeAngles(i, a);
+		int f = GetEntityFlags(i), n = g_FeedHead[i];
+		g_FeedS[i][n][0] = now;
+		for (int k = 0; k < 3; k++) g_FeedS[i][n][1 + k] = o[k];
+		g_FeedS[i][n][4] = a[0]; g_FeedS[i][n][5] = a[1];
+		g_FeedS[i][n][6] = float((f & FL_DUCKING ? 1 : 0) | (f & FL_ONGROUND ? 2 : 0));
+		g_FeedHead[i] = (n + 1) % FEED_MAX;
+		if (g_FeedN[i] < FEED_MAX) g_FeedN[i]++;
+	}
+}
+
+public Action Timer_Feed(Handle t)
+{
+	if (!Watched()) return Plugin_Continue;
+	float now = GetGameTime();
+	int tried, good, tries, oks, row = 1;
+	for (int l = 0; l < g_L; l++) { int n = WayTries(l); if (!n) continue; tried++; tries += n; oks += WayOks(l); if (WayRate(l) > 0.75) good++; }
+	bool humans = Humans() > 0;
+	static char q[9000], name[72], esc[150];
+	char head[160];
+	FormatEx(head, sizeof(head), "b1|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d", RoundToFloor(now * 1000.0), humans ? 2 : g_Self ? 1 : 0, g_L, tried, good, g_MoveN, g_Seen, tries, oks, g_Caught);
+	for (int i = 1; i <= MaxClients; i++) {
+		if (!IsClientInGame(i) || IsClientSourceTV(i) || GetClientTeam(i) < 2) continue;
+		GetClientName(i, name, sizeof(name));
+		for (int k = 0; name[k]; k++) if (name[k] == '|' || name[k] == ';' || name[k] == '\n') name[k] = ' ';
+		g_Db.Escape(name, esc, sizeof(esc));
+		int l = g_Bot[i] ? g_Way[i] : -1;
+		float b[3];
+		if (l >= 0) NodePos(g_WB[l], b);
+		int n = FormatEx(q, sizeof(q), "REPLACE INTO cg_bot_feed (id, updated, map, data) VALUES (%d, UNIX_TIMESTAMP(), '%s', '%s\nP|%d|%s|%d|%d|%d|%d|%d|%d|%d|%d,%d,%d|", row++, g_Map, head,
+			GetClientUserId(i), esc, GetClientTeam(i) == CS_TEAM_T ? 1 : 2, IsPlayerAlive(i), g_Bot[i], l >= 0 ? g_WT[l] : -1, l >= 0 ? RoundFloat(g_WV[l]) : 0, l >= 0 ? WayTries(l) : 0, l >= 0 ? WayOks(l) : 0,
+			RoundFloat(b[0]), RoundFloat(b[1]), RoundFloat(b[2]));
+		for (int j = 0; j < g_FeedN[i] && n < sizeof(q) - 90; j++) {
+			int k = (g_FeedHead[i] - g_FeedN[i] + j + FEED_MAX) % FEED_MAX;
+			if (g_FeedS[i][k][0] > now || now - g_FeedS[i][k][0] > 2.0) continue;
+			n += FormatEx(q[n], sizeof(q) - n, "%d,%d,%d,%d,%d,%d,%d;", RoundFloat(g_FeedS[i][k][0] * 1000.0), RoundFloat(g_FeedS[i][k][1] * 10.0), RoundFloat(g_FeedS[i][k][2] * 10.0),
+				RoundFloat(g_FeedS[i][k][3] * 10.0), RoundFloat(g_FeedS[i][k][4] * 10.0), RoundFloat(g_FeedS[i][k][5] * 10.0), RoundFloat(g_FeedS[i][k][6]));
+		}
+		StrCat(q, sizeof(q), "')");
+		g_Db.Query(Q_Done, q, _, DBPrio_Low);
+	}
+	if (row == 1) {
+		FormatEx(q, sizeof(q), "REPLACE INTO cg_bot_feed (id, updated, map, data) VALUES (1, UNIX_TIMESTAMP(), '%s', '%s')", g_Map, head);
+		g_Db.Query(Q_Done, q, _, DBPrio_Low);
+	}
+	return Plugin_Continue;
 }

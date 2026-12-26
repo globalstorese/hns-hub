@@ -20,7 +20,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Live (CS:GO)",
 	author = "KAYTOS",
 	description = "3D live view and round replays for kaytos.xyz",
-	version = "1.0.0",
+	version = "1.0.1",
 	url = "https://kaytos.xyz"
 };
 
@@ -224,6 +224,7 @@ public void OnGameFrame() {
 		GetClientAbsOrigin(id, o);
 		GetClientEyeAngles(id, a);
 		int flags = GetEntityFlags(id);
+		o[2] += (flags & FL_DUCKING) ? 18.0 : 36.0;      // the site draws from the middle of the body, like CS 1.6
 		float st = float(((flags & FL_DUCKING) ? ST_DUCK : 0) | ((flags & FL_ONGROUND) ? ST_GROUND : 0) | (WeaponCode(id) * ST_WSHIFT));
 		if (live) {
 			g_lvLast[id] = now;

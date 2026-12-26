@@ -2,4 +2,5 @@
 export { mount } from './viewer.mjs';
 export { mountLive } from './live.mjs';
 export { mountMixLive, mountMixReplay } from './mix.mjs';
+export { mountBots } from './bots.mjs';
 export { mountCreator } from './creator.mjs';

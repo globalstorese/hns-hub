@@ -19,7 +19,7 @@ const secs = (ms) => (ms / 1000).toFixed(1) + 's';
 // ------------------------------------------------------------------ tracks
 const hspeed = (a, b) => (b.t > a.t ? Math.hypot(b.x - a.x, b.y - a.y) / (b.t - a.t) : 0);
 const jump = (a, b) => b.t - a.t > 0.6 || Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / Math.max(0.01, b.t - a.t) > 3500;
-const toFrame = (v, base) => ({ t: (v[0] - base) / 1000, x: v[1] / 10, y: v[2] / 10, z: v[3] / 10, pitch: v[4] / 10, yaw: v[5] / 10, st: v[6] });
+export const toFrame = (v, base) => ({ t: (v[0] - base) / 1000, x: v[1] / 10, y: v[2] / 10, z: v[3] / 10, pitch: v[4] / 10, yaw: v[5] / 10, st: v[6] });
 
 // position at a moment: a smooth curve through the points, snapping over teleports
 function sample(f, time) {
@@ -123,7 +123,7 @@ function nameTag(text, side) {
 }
 
 // ------------------------------------------------------------------ the world: map + players
-function makeWorld() {
+export function makeWorld() {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x1d2c42);
   scene.fog = new THREE.Fog(0x5f7fa6, 4000, 14000);
@@ -361,7 +361,7 @@ function makeWorld() {
 }
 
 // ------------------------------------------------------------------ a window into the world
-function makeView(root, world, opts) {
+export function makeView(root, world, opts) {
   root.innerHTML = `
     <div class="rv-stage mx-stage">
       <canvas class="rv-canvas"></canvas>

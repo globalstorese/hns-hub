@@ -11,6 +11,7 @@ import * as queue from './queue.js';
 import * as friends from './friends.js';
 import * as items from './items.js';
 import * as mix from './mix.js';
+import * as bot from './bot.js';
 import * as prize from './prize.js';
 import * as hub from './hub.js';
 import * as profile from './profile.js';
@@ -341,7 +342,7 @@ async function liveCached(env, which = 'tj') {
   let db;
   try {
     db = await connect(env);
-    const body = JSON.stringify(which === 'mix' ? await mix.live(db) : await tj.liveFeed(db));
+    const body = JSON.stringify(which === 'mix' ? await mix.live(db) : which === 'bot' ? await bot.live(db) : await tj.liveFeed(db));
     const at = Date.now();
     liveMemos[which] = { at, body };
     if (cache) await cache.put(LIVE_KEY, new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=2', 'x-at': String(at) } })).catch(() => {});
@@ -353,7 +354,7 @@ async function liveCached(env, which = 'tj') {
 
 export default {
   async fetch(request, env) {
-    const livePath = request.method === 'GET' ? /^\/api\/(tj|mix)\/live\/?$/.exec(new URL(request.url).pathname) : null;
+    const livePath = request.method === 'GET' ? /^\/api\/(tj|mix|bot)\/live\/?$/.exec(new URL(request.url).pathname) : null;
     if (livePath) {
       try { return await liveCached(env, livePath[1]); } catch (err) { console.error(err); return json({ error: 'Could not load the live game.' }, 500); }
     }

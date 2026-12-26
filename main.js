@@ -335,6 +335,7 @@ ipcMain.handle('data:tjRanked', () => (dataSource().tjRanked ? dataSource().tjRa
 ipcMain.handle('data:tjTrick', (_e, id) => dataSource().tjTrick(String(id)));
 ipcMain.handle('data:tjReplay', (_e, id) => (dataSource().tjReplay ? dataSource().tjReplay(String(id)) : Promise.reject(new Error('Replays need the KAYTOS service.'))));
 ipcMain.handle('data:tjLive', () => (dataSource().tjLive ? dataSource().tjLive() : Promise.reject(new Error('Live gameplay needs the KAYTOS service.'))));
+ipcMain.handle('data:botLive', () => (dataSource().botLive ? dataSource().botLive() : Promise.reject(new Error('This needs the KAYTOS service.'))));
 ipcMain.handle('data:mixLive', () => (dataSource().mixLive ? dataSource().mixLive() : Promise.reject(new Error('Live gameplay needs the KAYTOS service.'))));
 ipcMain.handle('data:mixRecordings', () => (dataSource().mixRecordings ? dataSource().mixRecordings() : Promise.reject(new Error('Replays need the KAYTOS service.'))));
 ipcMain.handle('data:mixRound', (_e, key, no) => (dataSource().mixRound ? dataSource().mixRound(String(key), String(no)) : Promise.reject(new Error('Replays need the KAYTOS service.'))));

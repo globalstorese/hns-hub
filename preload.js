@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('hns', {
   tjTrick: (id) => ipcRenderer.invoke('data:tjTrick', id),
   tjReplay: (id) => ipcRenderer.invoke('data:tjReplay', id),
   tjLive: () => ipcRenderer.invoke('data:tjLive'),
+  botLive: () => ipcRenderer.invoke('data:botLive'),
   mixLive: () => ipcRenderer.invoke('data:mixLive'),
   mixRecordings: () => ipcRenderer.invoke('data:mixRecordings'),
   mixRound: (key, no) => ipcRenderer.invoke('data:mixRound', key, no),

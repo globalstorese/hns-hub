@@ -109,6 +109,7 @@
     tjReplay: (id) => get('/tj/replay/' + encodeURIComponent(id)),
     tjLive: () => get('/tj/live'),
     mixLive: () => get('/mix/live'),
+    botLive: () => get('/bot/live'),
     mixRecordings: () => get('/mix/recordings'),
     mixRound: (key, no) => get('/mix/round/' + encodeURIComponent(key) + '/' + encodeURIComponent(no)),
     tjRanked: () => get('/tj/ranked'),
