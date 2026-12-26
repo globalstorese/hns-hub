@@ -138,7 +138,7 @@ public APLRes AskPluginLoad2(Handle self, bool late, char[] err, int len)
 public void OnPluginStart()
 {
 	g_cvOn = CreateConVar("kt_bot", "1", "1 = players may add the HNS bot (!bot)", _, true, 0.0, true, 1.0);
-	g_cvPractice = CreateConVar("kt_bot_practice", "5", "How many bots practise alone while the server is empty (0 = none)", _, true, 0.0, true, 10.0);
+	g_cvPractice = CreateConVar("kt_bot_practice", "6", "How many bots practise alone while the server is empty (0 = none)", _, true, 0.0, true, 10.0);
 	g_cvSelf = CreateConVar("kt_bot_selfplay", "2", "Empty server: 0 = only practise ways, 1 = two bots play each other, 2 = take turns, 10 minutes each", _, true, 0.0, true, 2.0);
 	g_cvMax = CreateConVar("kt_bot_max", "3", "Most bots at the same time", _, true, 0.0, true, 8.0);
 	g_cvLearn = CreateConVar("kt_bot_learn", "1", "1 = learn ways and tricks from players", _, true, 0.0, true, 1.0);
