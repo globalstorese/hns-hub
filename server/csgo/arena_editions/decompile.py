@@ -50,8 +50,14 @@ def main(src, dst):
             mat = ti.mat if ti is not None else 'TOOLS/TOOLSNODRAW'
             # sides that never became a face carry a leftover texinfo: make them nodraw
             if mat.upper() == 'TOOLS/TOOLSINVISIBLELADDER' and not (br.contents.value & LADDER): mat = 'TOOLS/TOOLSNODRAW'
-            # 3 points: Hammer wants them clockwise seen from outside
-            p0, p1, p2 = pts[0], pts[1], pts[2]
+            # 3 well-spread points (avoid near-collinear triples -> 'bad normal'); clockwise from outside
+            P = np.array(pts)
+            if len(P) < 3: continue
+            p0 = P[0]
+            p1 = P[np.argmax(((P - p0) ** 2).sum(1))]
+            ar = np.linalg.norm(np.cross(P - p0, p1 - p0), axis=1)
+            if ar.max() < 1.0: continue          # degenerate side
+            p2 = P[np.argmax(ar)]
             n = planes[i][0]
             if np.dot(np.cross(p1 - p0, p2 - p0), n) > 0: p0, p2 = p2, p0
             def axis(o, shift):
