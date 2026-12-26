@@ -150,7 +150,7 @@ public Action Cmd_Dump(int args) {
 	strcopy(safe, sizeof(safe), path);
 	ReplaceString(safe, sizeof(safe), "/", "~");
 	int part = 0, total = 0;
-	int in[3];
+	int bt[3];
 	char line[1025];
 	File o = null;
 	int written = 0, ll = 0;
@@ -164,14 +164,14 @@ public Action Cmd_Dump(int args) {
 		int n = 0;
 		for (int i = 0; i < 3; i++) {
 			int b;
-			if (f.ReadUint8(b)) { in[i] = b; n++; } else { in[i] = 0; eof = true; }
+			if (f.ReadUint8(b)) { bt[i] = b; n++; } else { bt[i] = 0; eof = true; }
 		}
 		if (n == 0) break;
 		total += n;
-		line[ll++] = B64[in[0] >> 2];
-		line[ll++] = B64[((in[0] & 3) << 4) | (in[1] >> 4)];
-		line[ll++] = n > 1 ? B64[((in[1] & 15) << 2) | (in[2] >> 6)] : '=';
-		line[ll++] = n > 2 ? B64[in[2] & 63] : '=';
+		line[ll++] = B64[bt[0] >> 2];
+		line[ll++] = B64[((bt[0] & 3) << 4) | (bt[1] >> 4)];
+		line[ll++] = n > 1 ? B64[((bt[1] & 15) << 2) | (bt[2] >> 6)] : '=';
+		line[ll++] = n > 2 ? B64[bt[2] & 63] : '=';
 		if (ll >= 1020 || eof) {
 			line[ll] = 0;
 			o.WriteLine("%s", line);
