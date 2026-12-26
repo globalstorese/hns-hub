@@ -1475,10 +1475,10 @@ bool Lost(int c, int &buttons, float vel[3])
 	bool fine = GetVectorDistance(p, g_LostPos[c]) > 48.0 || g_LostAt[c] > now || (here >= 0 && (!g_Enemy[c] || GetClientTeam(c) == CS_TEAM_T));
 	if (fine) { g_LostAt[c] = now; g_LostPos[c] = p; return false; }
 	float t = now - g_LostAt[c];
-	if (t < 2.5) return false;
+	if (t < (here < 0 ? 0.6 : 2.5)) return false;
 	g_PathN[c] = 0;
 	g_Way[c] = -1;
-	if (t < 6.0) {
+	if (t < (here < 0 ? 2.2 : 6.0)) {
 		float a = RoundToFloor(t * 2.0) * 2.4;
 		g_Yaw[c] = Norm(RadToDeg(a));
 		Wish(c, Cosine(a), Sine(a), 450.0, vel, buttons);

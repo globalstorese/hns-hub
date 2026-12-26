@@ -2,16 +2,17 @@
 // The design is one line of text, see server/csgo/scripting/kaytos_hud.sp; the rules here are the same.
 import { HttpError } from './db.js';
 
-const IDS = ['sp', 'pr', 'ky', 'di', 'st', 'sy', 'mx', 'gs', 'bj'];
+const IDS = ['sp', 'pr', 'ky', 'di', 'st', 'sy', 'mx', 'gs', 'bj', 'hg', 'gn', 'bh', 'br', 'tp', 'cl', 'pg'];
 const FREE_MAX = 5;
-const PART = /^([a-z]{2}),([opf]),([1-3]),([1-5]),([0-9a-f]{6}),(\d{1,4}),(\d{1,4})$/;
+const PART = /^([a-z]{2}),([opf]),([1-3]),([1-5]),([0-9a-f]{6}),(\d{1,4}),(\d{1,4}),([A-Za-z0-9 .:+-]{0,10})$/;
+const HEAD = [/^2$/, /^L[01]$/, /^M[012]$/, /^K[012]$/, /^D[01]$/, /^S[01]$/];
 
 export function checkCode(code) {
   const parts = String(code || '').trim().split(';');
-  if (parts.length !== 3 + IDS.length || parts[0] !== '1' || !/^L[01]$/.test(parts[1]) || !/^M[01]$/.test(parts[2])) throw new HttpError(400, 'This is not a HUD code.');
+  if (parts.length !== HEAD.length + IDS.length || !HEAD.every((h, i) => h.test(parts[i]))) throw new HttpError(400, 'This is not a HUD code. Reload the page.');
   let free = 0;
   const seen = new Set();
-  for (const p of parts.slice(3)) {
+  for (const p of parts.slice(HEAD.length)) {
     const m = PART.exec(p);
     if (!m || !IDS.includes(m[1]) || seen.has(m[1]) || Number(m[6]) > 1000 || Number(m[7]) > 1000) throw new HttpError(400, 'This is not a HUD code.');
     seen.add(m[1]);
@@ -25,7 +26,8 @@ let ready = false;
 async function ensure(db) {
   if (ready) return;
   await db.query(`CREATE TABLE IF NOT EXISTS cg_hud (steamid VARCHAR(32) NOT NULL PRIMARY KEY, enabled TINYINT NOT NULL DEFAULT 1,
-    code VARCHAR(500) NOT NULL DEFAULT '', updated INT UNSIGNED NOT NULL DEFAULT 0, KEY updated (updated)) DEFAULT CHARSET=utf8mb4`);
+    code VARCHAR(1000) NOT NULL DEFAULT '', updated INT UNSIGNED NOT NULL DEFAULT 0, KEY updated (updated)) DEFAULT CHARSET=utf8mb4`);
+  await db.query("ALTER TABLE cg_hud MODIFY code VARCHAR(1000) NOT NULL DEFAULT ''").catch(() => {});      // made with 500 on the first day
   ready = true;
 }
 

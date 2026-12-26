@@ -12,58 +12,88 @@ const HUD_PARTS = [
   ['sy', 'Sync', 'How much of it gained speed'],
   ['mx', 'Max speed', 'Top speed of your last jump'],
   ['gs', 'Gstrafe', 'Hops in a row'],
-  ['bj', 'Best jump', 'Longest since you joined']
+  ['bj', 'Best jump', 'Longest since you joined'],
+  ['hg', 'Jump height', 'How high your last jump went'],
+  ['gn', 'Gain', 'Speed you won in your last jump'],
+  ['bh', 'Perfect bhops', 'Perfect bunny hops in a row'],
+  ['br', 'Speed bar', 'Fills up as you go faster'],
+  ['tp', 'Top speed', 'Fastest since you joined'],
+  ['cl', 'Clock', 'Swedish time'],
+  ['pg', 'Ping', 'Your connection to the server']
 ];
-const HUD_WORD = { pr: 'Pre', di: 'Jump', st: 'Strafes', sy: 'Sync', mx: 'Max', gs: 'GS', bj: 'Best' };
+const HUD_WORD = { pr: 'Pre', di: 'Jump', st: 'Strafes', sy: 'Sync', mx: 'Max', gs: 'GS', bj: 'Best', hg: 'Height', gn: 'Gain', bh: 'Bhop', tp: 'Top', pg: 'Ping' };
 const HUD_LOOKS = {
-  Clean: '1;L1;M1;sp,p,1,5,ffffff,500,700;pr,p,2,3,ffc94d,500,750;ky,o,3,2,ffffff,500,800;di,o,2,3,d6ff3d,30,480;st,o,2,2,ffffff,30,525;sy,o,2,2,ffffff,30,570;mx,o,2,2,ffffff,30,615;gs,o,2,3,5ac8ff,500,640;bj,o,2,2,ffffff,30,660',
-  Everything: '1;L1;M1;sp,p,1,5,ffffff,500,700;pr,p,2,3,ffc94d,500,750;ky,p,3,3,ffffff,500,800;di,f,2,3,d6ff3d,20,440;st,f,2,2,ffffff,20,485;sy,f,2,2,ffffff,20,530;mx,f,2,2,ffffff,20,575;gs,p,2,3,5ac8ff,500,640;bj,o,2,2,ffc94d,20,620',
-  Floating: '1;L1;M1;sp,f,1,5,ffffff,500,600;pr,f,2,3,ffc94d,500,645;ky,o,3,3,ffffff,500,800;di,f,2,3,d6ff3d,500,690;st,o,2,2,ffffff,20,485;sy,o,2,2,ffffff,20,530;mx,o,2,2,ffffff,20,575;gs,o,2,3,5ac8ff,500,640;bj,o,2,2,ffc94d,20,620',
-  Keys: '1;L0;M0;sp,p,2,4,ffffff,500,700;pr,o,2,3,ffc94d,500,750;ky,p,1,4,d6ff3d,500,800;di,o,2,3,d6ff3d,20,440;st,o,2,2,ffffff,20,485;sy,o,2,2,ffffff,20,530;mx,o,2,2,ffffff,20,575;gs,o,2,3,5ac8ff,500,640;bj,o,2,2,ffc94d,20,620'
+  Clean: '2;L1;M1;K0;D0;S1;sp,p,1,5,ffffff,500,700,;pr,p,2,3,ffc94d,500,750,;ky,o,3,2,ffffff,500,800,;di,o,2,3,d6ff3d,30,480,;st,o,2,2,ffffff,30,525,;sy,o,2,2,ffffff,30,570,;mx,o,2,2,ffffff,30,615,;gs,o,2,3,5ac8ff,500,640,;bj,o,2,2,ffffff,30,660,;hg,o,3,2,ffffff,20,665,;gn,o,2,2,7cf5b0,560,750,;bh,o,3,2,5ac8ff,500,660,;br,o,3,2,ffffff,500,810,;tp,o,2,2,ffc94d,20,710,;cl,o,3,2,ffffff,900,60,;pg,o,3,2,ffffff,900,100,',
+  Everything: '2;L1;M1;K0;D0;S1;sp,p,1,5,ffffff,500,700,;pr,p,2,3,ffc94d,500,750,;ky,p,3,3,ffffff,500,800,;di,f,2,3,d6ff3d,20,440,;st,f,2,2,ffffff,20,485,;sy,f,2,2,ffffff,20,530,;mx,f,2,2,ffffff,20,575,;gs,p,2,3,5ac8ff,500,640,;bj,o,2,2,ffc94d,20,620,;hg,p,3,2,ffffff,20,620,;gn,p,2,3,7cf5b0,560,750,;bh,o,3,2,5ac8ff,500,660,;br,o,3,2,ffffff,500,810,;tp,o,2,2,ffc94d,20,710,;cl,o,3,2,ffffff,900,60,;pg,o,3,2,ffffff,900,100,',
+  Floating: '2;L1;M1;K0;D0;S1;sp,f,1,5,ffffff,500,600,;pr,f,2,3,ffc94d,500,645,;ky,o,3,3,ffffff,500,800,;di,f,2,3,d6ff3d,500,690,;st,o,2,2,ffffff,20,485,;sy,o,2,2,ffffff,20,530,;mx,o,2,2,ffffff,20,575,;gs,o,2,3,5ac8ff,500,640,;bj,o,2,2,ffc94d,20,620,;hg,o,3,2,ffffff,20,665,;gn,o,2,2,7cf5b0,560,750,;bh,o,3,2,5ac8ff,500,660,;br,o,3,2,ffffff,500,810,;tp,o,2,2,ffc94d,20,710,;cl,o,3,2,ffffff,900,60,;pg,o,3,2,ffffff,900,100,',
+  Keys: '2;L0;M0;K0;D0;S1;sp,p,2,4,ffffff,500,700,;pr,o,2,3,ffc94d,500,750,;ky,p,1,4,d6ff3d,500,800,;di,o,2,3,d6ff3d,20,440,;st,o,2,2,ffffff,20,485,;sy,o,2,2,ffffff,20,530,;mx,o,2,2,ffffff,20,575,;gs,o,2,3,5ac8ff,500,640,;bj,o,2,2,ffc94d,20,620,;hg,o,3,2,ffffff,20,665,;gn,o,2,2,7cf5b0,560,750,;bh,o,3,2,5ac8ff,500,660,;br,o,3,2,ffffff,500,810,;tp,o,2,2,ffc94d,20,710,;cl,o,3,2,ffffff,900,60,;pg,o,3,2,ffffff,900,100,',
+  Jumper: '2;L1;M1;K0;D1;S1;sp,p,1,4,ffffff,500,700,;pr,p,1,3,ffc94d,500,750,;ky,o,3,2,ffffff,500,800,;di,p,2,5,d6ff3d,500,480,;st,p,3,2,ffffff,30,525,;sy,p,3,2,ffffff,30,570,;mx,p,3,2,ffffff,30,615,;gs,o,2,3,5ac8ff,500,640,;bj,f,2,2,ffc94d,20,480,;hg,p,3,2,ffffff,20,665,;gn,o,2,2,7cf5b0,560,750,;bh,o,3,2,5ac8ff,500,660,;br,o,3,2,ffffff,500,810,;tp,o,2,2,ffc94d,20,710,;cl,o,3,2,ffffff,900,60,;pg,o,3,2,ffffff,900,100,',
+  Speedo: '2;L1;M2;K0;D0;S1;sp,p,1,5,ffffff,500,700,;pr,p,3,2,ffc94d,500,750,;ky,o,3,2,ffffff,500,800,;di,o,2,3,d6ff3d,30,480,;st,o,2,2,ffffff,30,525,;sy,o,2,2,ffffff,30,570,;mx,o,2,2,ffffff,30,615,;gs,o,2,3,5ac8ff,500,640,;bj,o,2,2,ffffff,30,660,;hg,o,3,2,ffffff,20,665,;gn,o,2,2,7cf5b0,560,750,;bh,o,3,2,5ac8ff,500,660,;br,p,2,3,ffffff,500,810,;tp,p,3,2,b48cff,20,710,;cl,o,3,2,ffffff,900,60,;pg,o,3,2,ffffff,900,100,'
 };
 const HUD_COLORS = ['ffffff', 'd6ff3d', '2ae4f8', 'ffc94d', 'ff6a88', '7cf5b0', 'b48cff', 'ff8a3d'];
 const HUD_FREE = 5;
 const hd = { on: false, d: null, sel: 'sp', raf: 0, timer: 0, saved: '' };
 
+const HUD_WORD_OK = /[^A-Za-z0-9 .:+-]/g;
+// version 2; version 1 (first day) had fewer parts and settings
 function hudRead(code) {
   const p = String(code || '').trim().split(';');
-  if (p.length !== 12 || p[0] !== '1' || !/^L[01]$/.test(p[1]) || !/^M[01]$/.test(p[2])) return null;
-  const d = { labels: p[1] === 'L1', moving: p[2] === 'M1', parts: {} };
-  for (const x of p.slice(3)) {
-    const m = /^([a-z]{2}),([opf]),([1-3]),([1-5]),([0-9a-f]{6}),(\d{1,4}),(\d{1,4})$/.exec(x);
+  const two = p[0] === '2', first = two ? 6 : 3;
+  if ((!two && p[0] !== '1') || p.length < first + 1 || !/^L[01]$/.test(p[1]) || !/^M[012]$/.test(p[2])) return null;
+  if (two && (!/^K[012]$/.test(p[3]) || !/^D[01]$/.test(p[4]) || !/^S[01]$/.test(p[5]))) return null;
+  const d = { labels: p[1] === 'L1', moving: +p[2][1], keys: two ? +p[3][1] : 0, fade: two && p[4] === 'D1', watch: !two || p[5] === 'S1', parts: {} };
+  for (const x of p.slice(first)) {
+    const m = /^([a-z]{2}),([opf]),([1-3]),([1-5]),([0-9a-f]{6}),(\d{1,4}),(\d{1,4})(?:,([A-Za-z0-9 .:+-]{0,10}))?$/.exec(x);
     if (!m || !HUD_PARTS.some((q) => q[0] === m[1])) return null;
-    d.parts[m[1]] = { place: m[2], row: +m[3], size: +m[4], color: m[5], x: Math.min(1000, +m[6]), y: Math.min(1000, +m[7]) };
+    d.parts[m[1]] = { place: m[2], row: +m[3], size: +m[4], color: m[5], x: Math.min(1000, +m[6]), y: Math.min(1000, +m[7]), word: m[8] || '' };
   }
-  return HUD_PARTS.every((q) => d.parts[q[0]]) ? d : null;
+  if (two && !HUD_PARTS.every((q) => d.parts[q[0]])) return null;
+  const base = two ? null : hudRead(HUD_LOOKS.Clean);
+  for (const [id] of HUD_PARTS) if (!d.parts[id]) d.parts[id] = { ...base.parts[id], place: 'o' };
+  return d;
 }
-const hudWrite = (d) => `1;L${d.labels ? 1 : 0};M${d.moving ? 1 : 0};` + HUD_PARTS.map(([id]) => { const p = d.parts[id]; return [id, p.place, p.row, p.size, p.color, p.x, p.y].join(','); }).join(';');
+const hudWrite = (d) => `2;L${d.labels ? 1 : 0};M${d.moving};K${d.keys};D${d.fade ? 1 : 0};S${d.watch ? 1 : 0};` + HUD_PARTS.map(([id]) => { const p = d.parts[id]; return [id, p.place, p.row, p.size, p.color, p.x, p.y, p.word].join(','); }).join(';');
 
 // a made-up run for the picture: run up, long jump with strafes, land, two gstrafe hops
 function hudDemo(t) {
   t %= 6;
-  const w = { keys: ' W    ', pre: 276, dist: 247.3, strafes: 7, sync: 82, max: 338, best: 249.1, gs: 0, trend: 0 };
+  const w = { keys: ' W    ', pre: 276, dist: 247.3, strafes: 7, sync: 82, max: 338, best: 249.1, gs: 0, trend: 0, height: 57, gain: 62, bhop: 0, top: 352, jumped: t > 2.2 && t < 5.4 };
   if (t < 1.4) { w.speed = Math.min(276, 40 + t * 260); w.trend = w.speed < 276 ? 1 : 0; w.keys = t > 0.9 ? 'AW    ' : ' W    '; }
   else if (t < 2.2) { const k = (t - 1.4) / 0.8, left = Math.floor(k * 7) % 2 === 0; w.speed = 276 + k * 62; w.trend = 1; w.keys = (left ? 'A ' : '  ') + ' ' + (left ? ' ' : 'D') + (k > 0.7 ? 'C' : ' ') + (k < 0.1 ? 'J' : ' '); }
-  else if (t < 4.4) { const k = t - 2.2; w.speed = 338 - k * 28; w.trend = -1; w.gs = 1 + Math.floor(k / 0.45); w.keys = '    ' + (k % 0.45 < 0.12 ? 'C' : ' ') + ' '; }
+  else if (t < 4.4) { const k = t - 2.2; w.speed = 338 - k * 28; w.trend = -1; w.gs = 1 + Math.floor(k / 0.45); w.bhop = w.gs; w.keys = '    ' + (k % 0.45 < 0.12 ? 'C' : ' ') + ' '; }
   else { w.speed = Math.max(0, 276 - (t - 4.4) * 400); w.trend = w.speed ? -1 : 0; w.keys = '      '; }
   return w;
 }
 function hudText(id, w, panel) {
-  const lab = hd.d.labels && HUD_WORD[id] ? HUD_WORD[id] + ' ' : '';
-  const k = [...w.keys].map((c) => (c === ' ' ? '_' : c));
+  const own = hd.d.parts[id].word.trim(), lab = own ? own + ' ' : hd.d.labels && HUD_WORD[id] ? HUD_WORD[id] + ' ' : '';
+  if (hd.d.fade && !w.jumped && ['di', 'st', 'sy', 'mx', 'hg', 'gn'].includes(id)) return '';
+  const k = [...w.keys].map((c, i) => (c === ' ' ? (hd.d.keys === 2 ? ' ' : '_') : hd.d.keys === 1 ? '<^v>CJ'[i] : c));
   switch (id) {
-    case 'sp': return String(Math.round(w.speed));
+    case 'sp': return lab + Math.round(w.speed);
     case 'pr': return lab + w.pre;
     case 'di': return lab + w.dist.toFixed(1);
     case 'st': return lab + w.strafes;
     case 'sy': return lab + w.sync + '%';
     case 'mx': return lab + w.max;
     case 'bj': return lab + w.best.toFixed(1);
+    case 'hg': return lab + w.height.toFixed(1);
+    case 'gn': return lab + '+' + w.gain;
+    case 'bh': return lab + w.bhop;
+    case 'br': return lab + '|'.repeat(Math.min(10, Math.round(w.speed / 40))).padEnd(10, '.');
+    case 'tp': return lab + w.top;
+    case 'cl': return lab + new Date().toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Stockholm' });
+    case 'pg': return lab + 24;
     case 'gs': return w.gs ? lab + 'x' + w.gs : '';
-    default: return panel ? `${k[0]} ${k[1]} ${k[2]} ${k[3]}  ${k[4]} ${k[5]}` : `  ${k[1]}   ${k[5]}\n${k[0]} ${k[2]} ${k[3]}  ${k[4]}`;
+    default: return panel ? `${lab}${k[0]} ${k[1]} ${k[2]} ${k[3]}  ${k[4]} ${k[5]}` : `  ${k[1]}   ${k[5]}\n${k[0]} ${k[2]} ${k[3]}  ${k[4]}`;
   }
 }
-const hudColor = (id, w) => (id === 'sp' && hd.d.moving && w.trend ? (w.trend > 0 ? '7cf5b0' : 'ff6a6a') : hd.d.parts[id].color);
+function hudColor(id, w) {
+  if (id === 'sp' || id === 'br') {
+    if (hd.d.moving === 1 && w.trend) return w.trend > 0 ? '7cf5b0' : 'ff6a6a';
+    if (hd.d.moving === 2) return w.speed < 200 ? 'ffffff' : w.speed < 251 ? '5ac8ff' : w.speed < 300 ? '7cf5b0' : w.speed < 350 ? 'ffc94d' : 'ff6a88';
+  }
+  return hd.d.parts[id].color;
+}
 
 function hudStop() { cancelAnimationFrame(hd.raf); clearTimeout(hd.timer); hd.raf = 0; }
 
@@ -111,13 +141,15 @@ function hudSide() {
         ${p.place === 'p' ? `<label class="hd-line"><span>Size</span><input type="range" min="1" max="5" value="${p.size}" data-size></label>
           <div class="hd-line"><span>Row</span><div class="hd-seg small">${[1, 2, 3].map((r) => `<button type="button" data-row="${r}" class="${p.row === r ? 'on' : ''}">${r}</button>`).join('')}</div></div>`
           : `<p class="hd-tip">Drag it on the picture. ${free} of ${HUD_FREE} used.</p>`}
+        ${id === 'ky' ? '' : `<label class="hd-line"><span>Word</span><input type="text" maxlength="10" value="${esc(p.word)}" placeholder="${esc(HUD_WORD[id] || 'None')}" data-word></label>`}
         <div class="hd-line"><span>Colour</span><div class="hd-cols">${HUD_COLORS.map((c) => `<button type="button" style="background:#${c}" class="${p.color === c ? 'on' : ''}" data-color="${c}" aria-label="#${c}"></button>`).join('')}<label class="hd-any" title="Any colour" style="--c:#${p.color}"><input type="color" value="#${p.color}" data-anycolor aria-label="Any colour"></label></div></div>
       </div>` : ''}
     </div>`;
   }).join('');
   document.getElementById('hd-on').classList.toggle('on', hd.on);
   document.getElementById('hd-on').setAttribute('aria-checked', hd.on);
-  for (const k of ['moving', 'labels']) { const b = document.querySelector(`[data-opt="${k}"]`); b.classList.toggle('on', d[k]); b.setAttribute('aria-checked', d[k]); }
+  for (const b of document.querySelectorAll('[data-opt]')) { const on = !!d[b.dataset.opt]; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }
+  for (const b of document.querySelectorAll('[data-pick]')) { const [k, v] = b.dataset.pick.split(':'); b.classList.toggle('on', d[k] === +v); b.setAttribute('aria-pressed', d[k] === +v); }
 }
 
 function hudTick() {
@@ -126,7 +158,7 @@ function hudTick() {
   const w = hudDemo(performance.now() / 1000);
   for (const b of st.querySelectorAll('[data-part]')) {
     const id = b.dataset.part, p = hd.d.parts[id];
-    const t = hudText(id, w, p.place === 'p') || (hd.sel === id ? 'GS x1' : '');
+    const t = hudText(id, w, p.place === 'p') || (hd.sel === id ? (id === 'gs' ? 'GS x1' : '–') : '');
     if (b.textContent !== t) b.textContent = t;
     b.style.color = '#' + hudColor(id, w);
     b.classList.toggle('sel', hd.sel === id);
@@ -153,8 +185,13 @@ async function screenHud() {
       <div class="hd-right">
         <div class="hd-main"><div><b>HUD in the game</b><small id="hd-state">${play.account ? 'Changes are saved by themselves.' : 'Sign in through Steam to save it and see it in the game.'}</small></div><button type="button" class="hd-sw" id="hd-on" role="switch" aria-label="HUD in the game"><i></i></button></div>
         <div id="hd-parts"></div>
-        <div class="hd-opt"><span>Speed turns green and red as you gain and lose</span><button type="button" class="hd-sw" role="switch" data-opt="moving" aria-label="Green and red speed"><i></i></button></div>
-        <div class="hd-opt"><span>Words next to the numbers</span><button type="button" class="hd-sw" role="switch" data-opt="labels" aria-label="Words"><i></i></button></div>
+        <div class="hd-sets">
+          <div class="hd-set"><span>Speed colour</span><div class="hd-seg"><button type="button" data-pick="moving:0">Mine</button><button type="button" data-pick="moving:1">Gain / loss</button><button type="button" data-pick="moving:2">By speed</button></div></div>
+          <div class="hd-set"><span>Keys</span><div class="hd-seg"><button type="button" data-pick="keys:0">Letters</button><button type="button" data-pick="keys:1">Arrows</button><button type="button" data-pick="keys:2">Pressed only</button></div></div>
+          <div class="hd-opt"><span>Words next to the numbers</span><button type="button" class="hd-sw" role="switch" data-opt="labels" aria-label="Words next to the numbers"><i></i></button></div>
+          <div class="hd-opt"><span>Jump numbers disappear after 4 seconds</span><button type="button" class="hd-sw" role="switch" data-opt="fade" aria-label="Jump numbers disappear"><i></i></button></div>
+          <div class="hd-opt"><span>Also when I watch other players</span><button type="button" class="hd-sw" role="switch" data-opt="watch" aria-label="When watching others"><i></i></button></div>
+        </div>
         <div class="hd-share"><button type="button" class="btn ghost sm" data-hd="copy">Copy my HUD</button><button type="button" class="btn ghost sm" data-hd="paste">Use a friend's</button></div>
       </div>
     </div>`;
@@ -176,6 +213,7 @@ async function screenHud() {
     else if ((b = q('[data-row]'))) { p.row = +b.dataset.row; redo(); }
     else if ((b = q('[data-color]'))) { p.color = b.dataset.color; redo(); }
     else if ((b = q('[data-opt]'))) { hd.d[b.dataset.opt] = !hd.d[b.dataset.opt]; redo(); }
+    else if ((b = q('[data-pick]'))) { const [k, v] = b.dataset.pick.split(':'); hd.d[k] = +v; redo(); }
     else if (q('#hd-on')) { hd.on = !hd.on; redo(true); }
     else if ((b = q('[data-look]'))) { hd.d = hudRead(HUD_LOOKS[b.dataset.look]); hd.sel = 'sp'; hd.on = true; redo(); }
     else if (q('[data-hd="copy"]')) { const c = hudWrite(hd.d); try { await navigator.clipboard.writeText(c); toast('Copied. Send it to a friend.', 'ok'); } catch { toast(c); } }
@@ -190,6 +228,7 @@ async function screenHud() {
   root.addEventListener('input', (e) => {
     const p = hd.d.parts[hd.sel];
     if (e.target.matches('[data-size]')) { p.size = +e.target.value; hudStage(); hudChanged(); }
+    if (e.target.matches('[data-word]')) { const w = e.target.value.replace(HUD_WORD_OK, '').slice(0, 10); if (w !== e.target.value) e.target.value = w; p.word = w; hudChanged(); }
     if (e.target.matches('[data-anycolor]')) { p.color = e.target.value.slice(1).toLowerCase(); e.target.parentNode.style.setProperty('--c', '#' + p.color); hudChanged(); }
   });
   // drag a part anywhere; close to the middle it snaps, and stays in the middle when its numbers get longer
