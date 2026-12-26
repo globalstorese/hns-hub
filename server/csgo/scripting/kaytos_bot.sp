@@ -28,7 +28,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Bot (CS:GO)",
 	author = "KAYTOS",
 	description = "Learning Hide'n'Seek bot",
-	version = "0.2.0",
+	version = "0.2.1",
 	url = "https://kaytos.xyz"
 };
 
@@ -168,7 +168,7 @@ public void OnPluginStart()
 	g_Want = g_cvKeep.IntValue;
 	g_cvKeep.IntValue = 0;
 	g_cvQuota = FindConVar("bot_quota");
-	RegConsoleCmd("sm_bot", Cmd_Bot, "!bot easy|normal|hard, !bot off, !bot stats");
+	RegConsoleCmd("sm_bot", Cmd_Bot, "!bot, !bot off, !bot stats");
 	RegServerCmd("kt_botinfo", Cmd_Info, "What the bot knows and does");
 	RegServerCmd("kt_bottest", Cmd_Test, "Practise one way: kt_bottest <way|-1>");
 	RegServerCmd("kt_botways", Cmd_Ways, "Ways with tries: kt_botways [from]");
@@ -980,11 +980,11 @@ public Action Cmd_Bot(int client, int args)
 	if (Blocked()) { ReplyToCommand(client, " \x04[KAYTOS]\x01 No bots during a match."); return Plugin_Handled; }
 	if (!g_cvOn.BoolValue) { ReplyToCommand(client, " \x04[KAYTOS]\x01 The bot is switched off."); return Plugin_Handled; }
 	if (StrEqual(a, "off") || StrEqual(a, "0")) { g_Want = 0; PrintToChatAll(" \x04[KAYTOS]\x01 Bot off."); return Plugin_Handled; }
-	int skill = StrEqual(a, "easy") ? 1 : StrEqual(a, "normal") ? 2 : StrEqual(a, "hard") ? 3 : 0;
-	if (skill) for (int i = 1; i <= MaxClients; i++) g_Skill[i] = skill;
-	if (g_Want && skill) { PrintToChatAll(" \x04[KAYTOS]\x01 Bot: \x03%s\x01.", a); return Plugin_Handled; }
+	// always at his best: there are no easier levels any more
+	bool level = StrEqual(a, "easy") || StrEqual(a, "normal") || StrEqual(a, "hard");
+	if (g_Want && level) { PrintToChatAll(" \x04[KAYTOS]\x01 The bots always play at their best."); return Plugin_Handled; }
 	if (g_Want < g_cvMax.IntValue) g_Want++;
-	PrintToChatAll(" \x04[KAYTOS]\x01 Bot on (\x03%s\x01). \x03!bot easy|normal|hard\x01, \x03!bot off\x01, \x03!bot stats\x01.", g_Skill[1] == 1 ? "easy" : g_Skill[1] == 2 ? "normal" : "hard");
+	PrintToChatAll(" \x04[KAYTOS]\x01 Bot on, always at its best. \x03!bot off\x01, \x03!bot stats\x01.");
 	return Plugin_Handled;
 }
 
