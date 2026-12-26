@@ -23,6 +23,7 @@ bool g_ArenaFound;                // a place for the arena was found on this map
 float g_ArenaPos[3];              // floor centre (top of the floor)
 float g_ArenaHalf = ARENA_HALF;
 bool g_ArenaUp;                   // built right now
+bool g_ArenaInMap;                // the map has the arena built in (KAYTOS arena editions)
 ArrayList g_ArenaCrowd;           // audience figures in the stands (entity refs)
 ConVar g_cvCrowd, g_cvCrowdAnim;
 
@@ -66,6 +67,20 @@ public bool Arena_TraceWorld(int entity, int mask) {
 // down from the top of the world until the point is inside the map (just under the sky), then
 // measure down to the ground. The arena floats ARENA_HEADROOM under the sky there.
 public Action Timer_ArenaFind(Handle t) {
+	// KAYTOS arena editions have the knife arena built into the map: an info_target marks its floor
+	g_ArenaInMap = false;
+	int mark = -1;
+	char tn[64];
+	while ((mark = FindEntityByClassname(mark, "info_target")) != -1) {
+		GetEntPropString(mark, Prop_Data, "m_iName", tn, sizeof(tn));
+		if (!StrEqual(tn, "kaytos_knife_arena")) continue;
+		GetEntPropVector(mark, Prop_Data, "m_vecOrigin", g_ArenaPos);
+		g_ArenaHalf = 384.0;
+		g_ArenaFound = true;
+		g_ArenaInMap = true;
+		LogMessage("[KAYTOS] Knife arena built into this map at %.0f %.0f %.0f.", g_ArenaPos[0], g_ArenaPos[1], g_ArenaPos[2]);
+		return Plugin_Stop;
+	}
 	float wmin[3], wmax[3], p[3], down[3];
 	GetEntPropVector(0, Prop_Data, "m_WorldMins", wmin);
 	GetEntPropVector(0, Prop_Data, "m_WorldMaxs", wmax);
@@ -169,6 +184,13 @@ int ArenaBox(float x0, float y0, float z0, float x1, float y1, float z1) {
 
 void ArenaBuild() {
 	if (g_ArenaUp || !g_ArenaFound) return;
+	if (g_ArenaInMap) {
+		// the map already has the floor, walls and lights
+		g_ArenaUp = true;
+		delete g_hArenaDraw;
+		g_hArenaDraw = CreateTimer(1.0, Timer_ArenaDraw, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
+		return;
+	}
 	float x = g_ArenaPos[0], y = g_ArenaPos[1], z = g_ArenaPos[2], h = g_ArenaHalf, w = 16.0;
 	// collision: an invisible floor and walls (the stone you see is decoration)
 	g_ArenaEnts[0] = ArenaBox(x - h, y - h, z - 16.0, x + h, y + h, z);
