@@ -5,8 +5,12 @@
   "name": "kaytos-fastdl",
   "compatibility_date": "2026-09-01",
   "workers_dev": true,
+  // CS:GO maps (/csgo/...) are streamed from the repo by src/index.js; the rest is public/.
+  "main": "src/index.js",
   "assets": {
     "directory": "./public",
-    "not_found_handling": "none"
+    "binding": "ASSETS",
+    "not_found_handling": "none",
+    "run_worker_first": ["/csgo/*"]
   }
 }

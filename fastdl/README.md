@@ -8,3 +8,10 @@ on the server. Pushing to `main` deploys it (Deploy FastDL workflow).
 
 On the servers: `sv_downloadurl "https://kaytos-fastdl.kevinerza1999.workers.dev/"`
 (Trick Jump: `addons/amxmodx/configs/trickjump.cfg`; HNS: `server.cfg`).
+
+## CS:GO
+
+CS:GO maps are bigger than the 25 MB a static file may be here, so they live on the
+`csgo-maps` branch of this repo (`maps/<map>.bsp` for the game server, `maps/<map>.bsp.bz2`
+for players) and `src/index.js` streams `/csgo/maps/<file>` from there. On the CS:GO server:
+`sv_downloadurl "https://kaytos-fastdl.kevinerza1999.workers.dev/csgo"`.
