@@ -142,6 +142,7 @@ async function screenPlayer(id) {
         <button class="btn ghost pf-more" type="button" data-pf-more${first.next == null ? ' hidden' : ''}>Show more</button>
       </div>
       <aside class="pf-aside">
+        <div id="pf-fair"></div>
         ${last ? `<a class="pf-last" href="#/match/${encodeURIComponent(last.id)}" style="--img:url(${mapImg(last.map)})">
           <span class="pf-sk">LAST MAP</span><b class="ellipsis">${esc(last.map)}</b>
           <span>${(PF_RESULT[last.result] || PF_RESULT.none)[1].toLowerCase().replace(/^./, (c) => c.toUpperCase())} · ${esc(when(last.date))}</span></a>` : ''}
@@ -152,6 +153,7 @@ async function screenPlayer(id) {
     </div>
     ${tjProfileCard(p.tj)}
     <div class="pf-mod" id="pf-mod"></div>`;
+  fairInto(document.getElementById('pf-fair'), p.steam);
   if (!mine && p.profile && (p.profile.bio || p.profile.links.length)) pfModButton(p.steam);
 }
 

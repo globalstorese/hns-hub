@@ -209,7 +209,8 @@ async function route(request, env, db) {
   if (a === 'scan') {
     if (method === 'POST' && b === 'begin' && !c) return scan.begin(db, await scan.body(request, 4000));
     if (method === 'POST' && b === 'end' && !c) return scan.end(db, await scan.body(request, 260000));
-    if (method === 'GET' && !b) return scan.list(db, url.searchParams.get('q'), url.searchParams.get('page'));
+    if (method === 'GET' && !b) return scan.list(db, url.searchParams.get('q'), url.searchParams.get('page'), await player.authPlayer(db, env, request).catch(() => null));
+    if (method === 'GET' && b === 'player' && c) return scan.ofPlayer(db, decodeURIComponent(c));
     if (method === 'GET' && /^\d+$/.test(b) && !c) return scan.one(db, await player.authPlayer(db, env, request).catch(() => null), b);
     const me = await player.authPlayer(db, env, request);
     if (method === 'POST' && b === 'code' && !c) return scan.newCode(db, me);

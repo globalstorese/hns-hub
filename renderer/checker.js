@@ -89,5 +89,6 @@ async function screenChecker(id) {
       <div class="ck-verdict"><strong>${esc(o.label)}</strong><p>${esc(o.text)}</p></div></section>
     <div class="ck-key"><span class="you">Player</span><span class="bot">Bots</span></div>
     <div class="ck-cards">${ckMoves('bhop', d.bhop)}${ckMoves('gs', d.gs)}${ckStabs(d.stab)}</div>
-    <p class="ck-foot">This is a hint, not a proof, and it still has to learn from real players what the best ones can do. CS:GO server only.</p>`;
+    <div id="ck-fair"></div><p class="ck-foot">This is a hint, not a proof, and it still has to learn from real players what the best ones can do. CS:GO server only.</p>`;
+  fairInto(document.getElementById('ck-fair'), p.id);
 }
