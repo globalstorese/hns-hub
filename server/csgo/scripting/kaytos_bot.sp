@@ -208,7 +208,7 @@ public void OnPluginStart()
 	g_cvFive = CreateConVar("kt_five", "0", "Set by the plugin: a game of five against five with bots runs");
 	RegConsoleCmd("sm_5v5", Cmd_Five, "Fill both teams to five with bots: !5v5, !5v5 off");
 	g_cvTune = CreateConVar("kt_bot_tune", "0", "Learn tactics while playing among themselves");
-	g_cvFast = CreateConVar("kt_bot_fast", "4", "Nobody here: the bots practise at this many times the normal speed (1 = off)", _, true, 1.0, true, 10.0);
+	g_cvFast = CreateConVar("kt_bot_fast", "1", "Nobody here: the bots practise at this many times the normal speed (1 = off)", _, true, 1.0, true, 10.0);
 	g_cvBrain = CreateConVar("kt_bot_brain", "3", "Use what the simulation learned: 1 hiders, 2 seekers, 3 both, 0 off", _, true, 0.0, true, 3.0);
 	g_cvBox = CreateConVar("kt_bot_box", "1", "1 = the hunter of a team waits at a distance until the ways out are closed", _, true, 0.0, true, 1.0);
 	RegConsoleCmd("sm_teach", Cmd_Teach, "Show the bots a run: !teach, do it, !teach");

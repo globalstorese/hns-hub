@@ -58,6 +58,7 @@ Long jumps: `/lj` (messages on/off), `/mylj`, `/ljtop`.
 
 `compiled/kaytos_planner.ext.so` goes to `addons/sourcemod/extensions/` together with a file `kaytos_planner.autoload`; `tools/botmap/<map>.kpn` goes to `data/kt_bots/`.
 Every bot plays 32 short plans forward (0.8 s, 16 times a second) in a copy of the game's movement and takes the best. Source and tests: `tools/train` (`bext.sh` builds it, the map is built in through `world_data.h`, so another map needs a new build).
+Keep `kt_bot_fast` at 1 with it: five times the speed took the server down to 2 frames a second.
 `kt_bot_plan` 1 hiders, 2 seekers, 3 both, 0 the old way. `kt_planinfo` shows cost, speed and bumps.
 Measured 27 Dec 2026, bots five against five, seconds to catch all five: old/old 32, planning seekers 17, planning hiders 78 (against old seekers), both 31.
 Copying the planner with a small net was tried first and did not work (the net cannot guess the search).
