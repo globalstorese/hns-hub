@@ -682,6 +682,16 @@ a.acc-name { color: inherit; } a.acc-name:hover { color: var(--accent); }
 .bw-stat small { font-size: 14px; opacity: .7; }
 .bw-stat span { font-size: 13px; opacity: .75; }
 .bw-list { display: grid; gap: 8px; }
+.bw-follow { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.bw-follow button { min-height: 48px; border-radius: 14px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.05); color: inherit; font: 700 16px var(--head); cursor: pointer; }
+.bw-follow button:hover { border-color: rgba(var(--acc-rgb), .45); }
+.bw-follow button.on { border-color: var(--accent); background: rgba(var(--acc-rgb), .18); }
+.bw-hint { margin: 0; font-size: 14px; line-height: 1.45; opacity: .8; }
+.bw-hint:empty { display: none; }
+.bw-team { margin: 6px 0 0; font: 700 14px var(--head); }
+.bw-team.t { color: #ffb469; }
+.bw-team.ct { color: #8cc8ff; }
+.bw-pl.out { opacity: .55; }
 .bw-pl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; text-align: left; padding: 11px 14px; border-radius: 14px; border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.03); color: inherit; cursor: pointer; }
 .bw-pl b { grid-column: 1 / -1; font-weight: 700; }
 .bw-pl span, .bw-pl i { font-size: 13px; font-style: normal; opacity: .8; }

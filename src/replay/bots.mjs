@@ -1,54 +1,69 @@
-// Watch the learning bot: every bot (and player with it) on the CS:GO server, live in 3D.
-import * as THREE from 'three';
-import { toThree } from './common.mjs';
+// Watch the bots: every bot (and player with it) on the CS:GO server, live in 3D.
 // CS:GO sends the feet, the viewer draws from the middle of the body (1.6): + 36, crouched + 18
 import { makeWorld, makeView, toFrame } from './mix.mjs';
 
 const POLL_MS = 600, MARGIN = 0.6, KEEP = 8;
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const TEAM = { 1: 'Terrorists', 2: 'Counter-Terrorists' };
 const num = (n) => Number(n || 0).toLocaleString('en-US');
 
-// what a bot is doing, in words
+// what somebody is doing, in words
 function doing(p, mode) {
-  if (!p.alive) return 'Waiting to spawn';
+  if (!p.alive) return mode === 'practice' ? 'Waiting to spawn' : p.side === 1 ? 'Caught, back next round' : 'Waiting to spawn';
   if (!p.bot) return p.side === 1 ? 'Player, hiding' : 'Player, seeking';
-  const w = p.way;
-  if (!w) return mode === 'practice' ? 'Next one' : p.side === 1 ? 'Running away' : 'Chasing';
-  const what = w.type === 0 ? 'Drop' : w.type === 2 ? 'Climbing a ladder' : w.type === 3 ? 'Down a ladder' : w.type === 4 ? 'Copying a player\'s move'
-    : w.speed > 277 ? 'Long jump' : w.speed > 250 ? 'Jump with pre' : w.speed > 200 ? 'Running jump' : 'Jump';
-  return what;
+  if (mode === 'practice') return 'Practising';
+  return p.side === 1 ? 'Running away' : 'Chasing';
 }
-const score = (w) => (!w ? '' : w.tries ? `made ${w.made} of ${w.tries}` : 'first try');
 
 export async function mountBots(root, opts) {
   root.innerHTML = `
     <div class="bw">
       <section class="card rv mx-view bw-view"></section>
       <div class="bw-side">
+        <div class="bw-follow" role="group" aria-label="Who to follow"><button type="button" data-team="1">T view</button><button type="button" data-team="2">CT view</button></div>
+        <p class="bw-hint"></p>
         <div class="bw-stats"></div>
         <div class="bw-list" role="group" aria-label="Bots"></div>
       </div>
     </div>`;
   const $ = (s) => root.querySelector(s);
   const world = makeWorld();
-  const view = makeView($('.bw-view'), world, { badge: 'Training', camKey: 'kt_bot_cam', pickLabel: 'Bot to watch', extraButton: '<button type="button" class="mx-closest on" title="Switch to another bot now and then">Auto</button>' });
-  const autoBtn = view.$('.mx-closest');
-  // where the bot wants to land
-  const mark = new THREE.Group();
-  const ring = new THREE.Mesh(new THREE.RingGeometry(13, 17, 32), new THREE.MeshBasicMaterial({ color: 0x2ae4f8, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthTest: false }));
-  ring.rotation.x = -Math.PI / 2; ring.renderOrder = 8;
-  const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 70, 8, 1, true), new THREE.MeshBasicMaterial({ color: 0x2ae4f8, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false }));
-  beam.position.y = 35;
-  mark.add(ring); mark.add(beam); mark.visible = false;
-
-  let auto = true, watch = null, state = null, renderT = null, newest = 0, lastServer = 0, lag = null, lags = [], switched = 0;
-  let timer = 0, raf = 0, dead = false, last = performance.now(), walk = 0, listHtml = '', statHtml = '', optKey = '', tried = 0;
+  const view = makeView($('.bw-view'), world, { badge: 'Training', camKey: 'kt_bot_cam', pickLabel: 'Who to watch' });
+  let watch = null, team = 0, want = null, gone = 0, caughtAt = 0, state = null, renderT = null, newest = 0, lastServer = 0, lag = null, lags = [];
+  let timer = 0, raf = 0, dead = false, last = performance.now(), walk = 0, listHtml = '', statHtml = '', statAt = 0, optKey = '', hintTxt = '', tried = 0;
   const hist = new Map();                 // key -> what it was doing when, so text and picture match
-  const setAuto = (on) => { auto = on; autoBtn.classList.toggle('on', on); switched = performance.now(); };
-  autoBtn.addEventListener('click', () => setAuto(!auto));
-  const pick = (key) => { watch = key; setAuto(false); };
-  view.select.addEventListener('change', () => pick(view.select.value || null));
+  // the camera only moves to somebody else when you say so: one player you picked, or "T view" / "CT view" (somebody of
+  // that team who is still in the round; the next one when he is caught)
+  const remember = () => { try { localStorage.setItem('kt_bot_watch', JSON.stringify({ team, name: want })); } catch { /* fine */ } };
+  try { const o = JSON.parse(localStorage.getItem('kt_bot_watch') || 'null'); if (o) { team = o.team === 1 || o.team === 2 ? o.team : 0; want = typeof o.name === 'string' ? o.name : null; } } catch { /* fine */ }
+  const showTeam = () => root.querySelectorAll('[data-team]').forEach((b) => { const on = Number(b.dataset.team) === team; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  const pick = (key) => { const p = world.players.get(key); if (!p) return; watch = key; want = p.name; team = 0; gone = 0; showTeam(); remember(); };
+  root.querySelectorAll('[data-team]').forEach((b) => b.addEventListener('click', () => { team = Number(b.dataset.team); want = null; watch = null; showTeam(); remember(); }));
+  showTeam();
+  view.select.addEventListener('change', () => pick(view.select.value));
   $('.bw-list').addEventListener('click', (e) => { const b = e.target.closest('[data-key]'); if (b) pick(b.dataset.key); });
+  const sideOf = (p) => (p.info ? p.info.side : p.side);
+  // who is on the screen now
+  function choose(all) {
+    const now = performance.now();
+    if (team) {
+      const cur = watch && world.players.get(watch), mine = all.filter((p) => sideOf(p) === team), up = mine.filter((p) => p.cur);
+      if (cur && sideOf(cur) === team && cur.cur) { caughtAt = 0; return; }
+      if (cur && sideOf(cur) === team) { if (!caughtAt) caughtAt = now; if (now - caughtAt < 1500 || !up.length) return; }
+      caughtAt = 0;
+      watch = (up[0] || mine[0] || {}).key || null;
+      return;
+    }
+    if (watch && world.players.has(watch)) { gone = 0; return; }
+    if (want) {                                   // came back under a new number, or is away for a moment
+      const back = all.find((p) => p.name === want);
+      if (back) { watch = back.key; gone = 0; return; }
+      if (!gone) gone = now;
+      if (now - gone < 10000) return;
+    }
+    watch = (all[0] || {}).key || null; gone = 0;
+    if (watch && !want) want = world.players.get(watch).name;
+  }
 
   const reset = () => { for (const k of [...world.players.keys()]) world.drop(k); hist.clear(); renderT = null; newest = 0; lags = []; lag = null; };
 
@@ -57,7 +72,7 @@ export async function mountBots(root, opts) {
     if (!feed.online) { tried++; reset(); return; }
     if (world.map !== feed.map) {
       try { await world.setMap(feed.map, view.renderer); } catch (err) { state = { ...feed, mapError: err.message }; reset(); return; }
-      world.scene.add(mark); reset();
+      reset();
     }
     const st = feed.serverMs / 1000;
     if (st + 2 < lastServer) reset();
@@ -67,14 +82,14 @@ export async function mountBots(root, opts) {
       const key = 'u' + info.uid;
       seen.add(key);
       const p = world.player(key, info.name, info.side);
-      p.info = info; p.alive = info.alive;
+      p.info = info; p.alive = info.alive; p.seenAt = performance.now();
       if (info.side !== p.feedSide) { p.sides.push({ t: st, side: info.side }); p.feedSide = info.side; while (p.sides.length > 3) p.sides.shift(); }
       const lastT = p.frames.length ? p.frames[p.frames.length - 1].t : -1;
       for (const v of info.s) { const f = toFrame(v, 0); f.z += f.st & 1 ? 18 : 36; if (f.t > lastT + 0.001) { p.frames.push(f); if (f.t > newest) newest = f.t; } }
       while (p.frames.length > 2 && p.frames[0].t < newest - KEEP) p.frames.shift();
       const h = hist.get(key) || []; h.push({ t: st, info }); while (h.length > 24) h.shift(); hist.set(key, h);
     }
-    for (const k of [...world.players.keys()]) if (!seen.has(k)) { world.drop(k); hist.delete(k); }
+    for (const k of [...world.players.keys()]) if (!seen.has(k) && performance.now() - (world.players.get(k).seenAt || 0) > 5000) { world.drop(k); hist.delete(k); }
     if (newest > 0) {
       lags.push(performance.now() / 1000 - newest); if (lags.length > 16) lags.shift();
       const worst = Math.max(...lags);
@@ -95,29 +110,25 @@ export async function mountBots(root, opts) {
     }
     walk = (walk + dt * 1.6) % 1;
     world.pose(renderT, dt, walk, []);
-    const all = [...world.players.values()], bots = all.filter((p) => p.info && p.info.bot);
-    if (!watch || !world.players.has(watch)) { watch = (bots[0] || all[0] || {}).key || null; switched = performance.now(); }
-    if (auto && bots.length > 1 && performance.now() - switched > 12000) {
-      watch = bots[(bots.findIndex((p) => p.key === watch) + 1) % bots.length].key; switched = performance.now();
-    }
+    const all = [...world.players.values()].sort((x, y) => sideOf(x) - sideOf(y) || x.name.localeCompare(y.name, 'en', { numeric: true }));
+    choose(all);
     const info = watch && at(watch), mode = state && state.mode;
-    mark.visible = !!(info && info.alive && info.way);
-    if (mark.visible) {
-      const o = toThree(info.way.to[0], info.way.to[1], info.way.to[2] + 1);
-      mark.position.copy(o); ring.scale.setScalar(1 + Math.sin(performance.now() / 220) * 0.08);
-    }
-    view.render(watch, dt, info ? doing(info, mode) + (info.way ? ' · ' + score(info.way) : '') : '');
+    view.render(watch, dt, info ? doing(info, mode) : '');
 
-    const key = all.map((p) => p.key + p.name).join('|') + watch;
-    if (key !== optKey) { optKey = key; view.select.innerHTML = all.length ? all.map((p) => `<option value="${p.key}"${p.key === watch ? ' selected' : ''}>${esc(p.name)}</option>`).join('') : '<option value="">Nobody</option>'; }
+    const key = all.map((p) => p.key + p.name + sideOf(p)).join('|') + watch;
+    if (key !== optKey) { optKey = key; view.select.innerHTML = all.length ? [1, 2].map((t) => { const l = all.filter((p) => sideOf(p) === t); return l.length ? `<optgroup label="${TEAM[t]}">${l.map((p) => `<option value="${p.key}"${p.key === watch ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</optgroup>` : ''; }).join('') : '<option value="">Nobody</option>'; }
     if (state && state.online) {
-      const s = state.stats, pct = s.tries ? Math.round(100 * s.made / s.tries) : 0;
+      const of = (t) => all.filter((p) => sideOf(p) === t), up = (t) => of(t).filter((p) => p.cur), fast = (t) => { const l = up(t); return l.length ? Math.round(l.reduce((n, p) => n + p.cur.speed, 0) / l.length / 10) * 10 : 0; };
       view.$('.mx-badge').textContent = mode === 'players' ? 'Playing' : mode === 'self' ? 'Bot against bot' : 'Practising';
-      const sh = [[`${num(s.mastered)} <small>of ${num(s.ways)}</small>`, 'ways mastered'], [`${pct}%`, 'of all tries made'], [num(s.tries), 'tries'], [num(s.learned), 'moves learned from players']]
-        .map(([v, l]) => `<div class="bw-stat"><b>${v}</b><span>${l}</span></div>`).join('');
-      if (sh !== statHtml) { statHtml = sh; $('.bw-stats').innerHTML = sh; }
-      const lh = all.map((p) => { const i = at(p.key) || p.info; return `<button type="button" class="bw-pl${p.key === watch ? ' on' : ''}" data-key="${p.key}"><b>${esc(p.name)}</b><span>${esc(doing(i, mode))}</span><i>${i.way ? esc(score(i.way)) : ''}</i></button>`; }).join('');
+      if (performance.now() - statAt > 500) {
+        statAt = performance.now();
+        const sh = [[`${up(1).length} <small>of ${of(1).length}</small>`, 'terrorists left'], [num(state.stats.caught), 'caught since the start'], [fast(1), 'T speed now'], [fast(2), 'CT speed now']].map(([v, l]) => `<div class="bw-stat"><b>${v}</b><span>${l}</span></div>`).join('');
+        if (sh !== statHtml) { statHtml = sh; $('.bw-stats').innerHTML = sh; }
+      }
+      const lh = [1, 2].map((t) => { const l = of(t); return l.length ? `<h3 class="bw-team ${t === 1 ? 't' : 'ct'}">${TEAM[t]}</h3>` + l.map((p) => { const i = at(p.key) || p.info; return `<button type="button" class="bw-pl${p.key === watch ? ' on' : ''}${i.alive ? '' : ' out'}" data-key="${p.key}"><b>${esc(p.name)}</b><span>${esc(doing(i, mode))}</span></button>`; }).join('') : ''; }).join('');
       if (lh !== listHtml) { listHtml = lh; $('.bw-list').innerHTML = lh; }
+      const ht = team ? `You follow a ${team === 1 ? 'T' : 'CT'}. When he is caught, the camera goes to the next ${team === 1 ? 'T' : 'CT'}.` : want ? `You follow ${want}. The camera stays on him until you pick somebody else.` : '';
+      if (ht !== hintTxt) { hintTxt = ht; $('.bw-hint').textContent = ht; }
     }
     let msg = '';
     if (!state) msg = 'Loading…';

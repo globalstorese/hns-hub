@@ -1301,7 +1301,7 @@ function mapImg(map) {
 async function screenBot() {
   view.innerHTML = `
     <div class="lvx-head"><div class="pzx-tags"><span class="pzx-livetag">● LIVE</span></div>
-      <h1>Watch the bot train</h1><p class="lvx-sub">Our CS:GO Hide'n'Seek bot learns brick world by itself and from real players. Type !bot on the server to play it.</p></div>
+      <h1>Watch the bots</h1><p class="lvx-sub">Our CS:GO Hide'n'Seek bots play five against five on brick world. Pick a player or a team to follow. Type !5v5 on the server to play against them.</p></div>
     <div id="bot-live"><div class="card loading">Loading…</div></div>`;
   if (window.friendsMakeRoom) window.friendsMakeRoom(true);
   document.body.classList.add('lv-wide');

@@ -22,10 +22,13 @@ export async function live(db) {
   const first = rows.find((r) => Number(r.id) === 1);
   if (!first || Number(first.age) > STALE) return { online: false, players: [] };
   const head = String(first.data).split('\n')[0], h = head.split('|').map(Number);
-  const players = [];
+  const players = [], seen = new Set();
   for (const r of rows) {
     const [top, line] = String(r.data).split('\n');
-    if (top !== head || !line) continue;                 // left over from an earlier write
+    // the server writes the rows one after another: some may still be the previous ones (half a second older). Only what
+    // is really old, or from another map, is left over from an earlier time
+    if (!line || !top.startsWith('b1|') || r.map !== first.map || Math.abs(Number(top.split('|')[1]) - h[1]) > 3000 || seen.has(line.split('|')[1])) continue;
+    seen.add(line.split('|')[1]);
     const f = line.split('|');
     if (f[0] !== 'P' || f.length < 12) continue;
     players.push({
