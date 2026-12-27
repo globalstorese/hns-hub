@@ -130,7 +130,9 @@ export async function list(db, query) {
   // known on the site, but nothing counted yet
   if (q && found.length < 8) {
     const [more] = await db.query('SELECT steamid, name FROM cg_players WHERE name LIKE ? OR steamid = ? ORDER BY last_seen DESC LIMIT 8', [like, id || '-']).catch(NONE);
-    for (const r of more) if (!found.some((f) => f.id === r.steamid)) found.push({ id: r.steamid, name: r.name || 'Player', n: 0 });
+    const [acc] = await db.query("SELECT steamid, name FROM kt_accounts WHERE name <> '' AND (name LIKE ? OR steamid = ?) ORDER BY last_login DESC LIMIT 8", [like, id || '-']).catch(NONE);
+    for (const r of [...more, ...acc]) if (!found.some((f) => f.id === r.steamid)) found.push({ id: r.steamid, name: r.name || 'Player', n: 0 });
+    found.length = Math.min(found.length, 12);
   }
   const pics = await avatarsFor(db, found.map((f) => f.id), 6).catch(() => ({}));
   for (const f of found) f.avatar = pics instanceof Map ? pics.get(f.id) || '' : pics[f.id] || '';
