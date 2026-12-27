@@ -1,8 +1,8 @@
 // the planner that plays: keeps its best plan and looks for a better one
 // everything that can be learned by playing: name, start
-#define NPV 31
-static const char *PN[NPV] = { "ct_speed", "ct_bump", "ct_lead", "ct_reach", "ct_catch", "ct_shut_first", "ct_shut_help", "ct_far", "ct_near", "ct_keep", "ct_pair", "t_speed", "t_bump", "t_refuge", "t_foe", "t_room", "t_safe", "t_wait", "t_open", "t_turn", "ct_guess", "ct_stay", "t_mix", "ct_blockmin", "ct_blockin", "ct_trapwait", "ct_trapnear", "ct_high", "ct_hide", "ct_group", "ct_hunters" };
-static const float PD[NPV] = { .0012f, .22f, .8f, 260, 1.6f, .004f, .004f, 1, .6f, .6f, .25f, .0012f, .22f, .35f, .12f, .5f, 1.2f, .35f, .10f, .7f, .15f, .02f, .6f, .20f, .5f, .001f, .9f, .001f, .001f, 5, 3 };
+#define NPV 39
+static const char *PN[NPV] = { "ct_speed", "ct_bump", "ct_lead", "ct_reach", "ct_catch", "ct_shut_first", "ct_shut_help", "ct_far", "ct_near", "ct_keep", "ct_pair", "t_speed", "t_bump", "t_refuge", "t_foe", "t_room", "t_safe", "t_wait", "t_open", "t_turn", "ct_guess", "ct_stay", "t_mix", "ct_blockmin", "ct_blockin", "ct_trapwait", "ct_trapnear", "ct_high", "ct_hide", "ct_group", "ct_hunters", "ct_boxin", "ct_box", "ct_boxwait", "ct_area", "ct_areanear", "ct_areaahead", "ct_areafar", "ct_areaway" };
+static const float PD[NPV] = { .0012f, .22f, .8f, 260, 1.6f, .004f, .004f, 1, .6f, .6f, .25f, .0012f, .22f, .35f, .12f, .5f, 1.2f, .35f, .10f, .7f, .15f, .02f, .6f, .20f, .5f, .001f, .9f, .001f, .001f, 5, 3, 0, 0, 6, 0, .3f, .7f, 3.2f, .5f };
 typedef struct { float v[NPV]; } Parm; static Parm P0; static void parm_default(Parm *p) { memcpy(p->v, PD, sizeof PD); }
 static int parm_load(Parm *p, const char *path) { parm_default(p); FILE *f = fopen(path, "r"); if (!f) return 0; char n[64]; float x; int c = 0; while (fscanf(f, "%63s %f", n, &x) == 2) for (int i = 0; i < NPV; i++) if (!strcmp(n, PN[i]) && x == x) { p->v[i] = x; c++; } fclose(f); return c; }
 static void parm_save(const Parm *p, const char *path) { FILE *f = fopen(path, "w"); if (!f) return; for (int i = 0; i < NPV; i++) fprintf(f, "%s %.6g\n", PN[i], p->v[i]); fclose(f); }

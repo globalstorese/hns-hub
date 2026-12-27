@@ -110,9 +110,9 @@ static float tpot(const Pm *m, int z, int g) {
 static float potc(Env *e, int i) {          // seekers: time to their hider, smooth between the zones
 	Ag *a = &e->a[i]; int g = e->nav ? a->tgt : e->a[a->tgt].z; float b = tpot(&a->m, a->z, g); return b > 12 ? 12 : b; }
 static float pott(Env *e, int j) { float m = 4; for (int i = 0; i < e->nc; i++) { float q = DD(e->a[i].z, e->a[j].z); if (q < m) m = q; } float s = 0; for (int k = 0; k < 8; k++) s += cl(e->lead[j][k], 0, 2); return m * .5f + s * .12f; }
-static float TMix = .6f, BlV = .35f, BlIn = .7f, BlN = 1, GrN = 2, HuN = 0, TrW = 0, TrD = .9f, HiW = 0, HdW = 0, AsK = .6f, AsP = .25f, RfA = 1.2f, RfW = .35f;
+static float TMix = .6f, BlV = .35f, BlIn = .7f, BlN = 1, GrN = 2, HuN = 0, TrW = 0, TrD = .9f, HiW = 0, HdW = 0, BxL = 0, BxR = 0, BxT = 6, BxA = 0, BxD = .3f, BxH = .7f, BxF = 3.2f, BxM = .5f, AsK = .6f, AsP = .25f, RfA = 1.2f, RfW = .35f;
 #ifdef TUNE
-static __thread float tAsK, tAsP, tRfA, tRfW, tTMix, tBlV, tBlIn, tBlN, tGrN, tHuN, tTrW, tTrD, tHiW, tHdW;
+static __thread float tAsK, tAsP, tRfA, tRfW, tTMix, tBlV, tBlIn, tBlN, tGrN, tHuN, tTrW, tTrD, tHiW, tHdW, tBxL, tBxR, tBxT, tBxA, tBxD, tBxH, tBxF, tBxM;
 #define AsK tAsK
 #define AsP tAsP
 #define RfA tRfA
@@ -127,6 +127,14 @@ static __thread float tAsK, tAsP, tRfA, tRfW, tTMix, tBlV, tBlIn, tBlN, tGrN, tH
 #define TrD tTrD
 #define HiW tHiW
 #define HdW tHdW
+#define BxL tBxL
+#define BxR tBxR
+#define BxT tBxT
+#define BxA tBxA
+#define BxD tBxD
+#define BxH tBxH
+#define BxF tBxF
+#define BxM tBxM
 #endif
 static void assign(Env *e) {                 // they agree: GrN of them on one hider, the next GrN on the next one. 2 = pairs, 5 = all on one
 	int tk[MAXA] = { 0 }, used[MAXA] = { 0 }, left = e->nc, K = (int)(GrN + .5f), last = -1; if (K < 1) K = 1;
@@ -148,23 +156,56 @@ static float (*HabitP)(int j, int z);        // how likely this hider goes to sp
 static float (*PlaceP)(int j, int z);        // how often players who seek stand there when he is here (0..1)
 static int hidden(const Ag *t, int z) { V a = t->m.p, b = ZP[z]; a.z += 60; b.z += 46; return trace(a, b, v3(-1, -1, -1), v3(1, 1, 1)).f < 1; }
 static int place_for(Env *e, int j, const Ag *c, const short *o, const float *d, int lim, int step, const int *E, const float *w, int ne, float all, float nearest, float *got) {
-	const Ag *t = &e->a[j]; int bz[6], n = 0; float bv[6]; for (int k = 0; k < lim; k += (step > 2 ? 2 : 1)) { int z = o[k]; float dt = d[z], me = DD(c->z, z); if (dt < nearest || me > dt + .15f || me > 3.5f) continue; float s = 0, hi = 0; const float *dz = ZD + (size_t)z * ZN;
-		for (int q = 0; q < ne; q++) { float g = d[E[q]] - dz[E[q]]; if (g > 0) s += w[q] * (g > .4f ? 1 : g * 2.5f); if (HiW > 0) { float dh = ZP[z].z - ZP[E[q]].z; if (dh > 80 && dh < 430) { float x = ZP[z].x - ZP[E[q]].x, y = ZP[z].y - ZP[E[q]].y; if (x * x + y * y < 230 * 230) hi += w[q]; } } }
-		s = (s + (HiW > 0 ? HiW * hi : 0)) / (all + .01f) - me * .06f - dt * .04f + (z == c->blk ? .10f : 0); if (PlaceP) s += .22f * PlaceP(j, z); int p; if (n < 6) p = n++; else { if (s <= bv[5]) continue; p = 5; } while (p > 0 && bv[p - 1] < s) { bv[p] = bv[p - 1]; bz[p] = bz[p - 1]; p--; } bv[p] = s; bz[p] = z; }
+	const Ag *t = &e->a[j]; int bz[6], n = 0; float bv[6]; for (int k = 0; k < lim; k += (step > 2 ? 2 : 1)) { int z = o[k]; float dt = d[z], me = DD(c->z, z); float lt = me - dt - .15f; if (dt < nearest || lt > BxL || me > 3.5f + BxL) continue; if (lt < 0) lt = 0; float s = 0, hi = 0; const float *dz = ZD + (size_t)z * ZN;
+		for (int q = 0; q < ne; q++) { float g = d[E[q]] - dz[E[q]] - lt; if (g > 0) s += w[q] * (g > .4f ? 1 : g * 2.5f); if (HiW > 0) { float dh = ZP[z].z - ZP[E[q]].z; if (dh > 80 && dh < 430) { float x = ZP[z].x - ZP[E[q]].x, y = ZP[z].y - ZP[E[q]].y; if (x * x + y * y < 230 * 230) hi += w[q]; } } }
+		s = (s + (HiW > 0 ? HiW * hi : 0)) / (all + .01f) - me * .06f - dt * .04f - lt * .12f + (z == c->blk ? .10f : 0); if (PlaceP) s += .22f * PlaceP(j, z); int p; if (n < 6) p = n++; else { if (s <= bv[5]) continue; p = 5; } while (p > 0 && bv[p - 1] < s) { bv[p] = bv[p - 1]; bz[p] = bz[p - 1]; p--; } bv[p] = s; bz[p] = z; }
 	int b = -1; float bs = -1e9; for (int k = 0; k < n; k++) { float s = bv[k] + (HdW > 0 && hidden(t, bz[k]) ? HdW : 0); if (s > bs) { bs = s; b = bz[k]; } } *got = bs; return b; }
+// the box: whoever can shut nothing any more does not run after him but goes to the side where nobody is yet
+static int flank(Env *e, int j, const Ag *c, const short *o, const float *d, int lim, int step) { const Ag *t = &e->a[j]; int b = -1; float bs = -1e9; for (int k = 1; k < lim; k += step) { int z = o[k]; float dt = d[z]; if (dt < .7f || dt > 2.6f) continue; float me = DD(c->z, z); if (me > 4) continue; float ax = ZP[z].x - t->m.p.x, ay = ZP[z].y - t->m.p.y, l = sqrtf(ax * ax + ay * ay) + 1, s = -me * .35f - fabsf(dt - 1.3f) * .3f + (z == c->blk ? .3f : 0); float vl = len2(t->m.v) + 60; s += .5f * (ax * t->m.v.x + ay * t->m.v.y) / (l * vl);
+		for (int i = 0; i < e->nc; i++) { const Ag *q = &e->a[i]; if (q == c || q->tgt != j) continue; V p = q->role == 1 && q->blk >= 0 ? ZP[q->blk] : q->m.p; float bx = p.x - t->m.p.x, by = p.y - t->m.p.y, m = sqrtf(bx * bx + by * by) + 1, co = (ax * bx + ay * by) / (l * m); if (co > .2f) s -= (co - .2f) * 1.1f; } if (s > bs) { bs = s; b = z; } } return b; }
+// BxR > 0, the box: as long as nobody is close they do not run at him. Everybody takes his own side of him, BxR seconds away,
+// the way there not past him. When he is shut in (or BxT seconds are over) all of them go in together.
+static float biggap(Env *e, int j, const int *id, int n) { float an[MAXA]; int m = 0; for (int a = 0; a < n; a++) { V d = sub(e->a[id[a]].m.p, e->a[j].m.p); float x = atan2f(d.y, d.x); int q = m++; while (q > 0 && an[q - 1] > x) { an[q] = an[q - 1]; q--; } an[q] = x; } if (m < 2) return 6.28f; float g = an[0] + 2 * PI - an[m - 1]; for (int q = 1; q < m; q++) if (an[q] - an[q - 1] > g) g = an[q] - an[q - 1]; return g; }
+static int ring(Env *e, int j, const int *id, int n) {
+	Ag *t = &e->a[j]; if (n > 5) n = 5; if (n < 3) return 0; const short *o = ZO + (size_t)t->z * ZN; const float *d = ZD + (size_t)t->z * ZN; float near = 9; for (int a = 0; a < n; a++) { float q = DD(e->a[id[a]].z, t->z); if (q < near) near = q; }
+	if (t->trap > e->t + 30 || t->trap < -e->t - 30) t->trap = 0; if (t->trap < 0 && -t->trap < e->t) t->trap = 0; if (t->trap < 0) return 0;
+	float gap = biggap(e, j, id, n), far = 0; for (int a = 0; a < n; a++) { float q = DD(e->a[id[a]].z, t->z); if (q > far) far = q; }
+	if (t->trap == 0) { if (near < BxR * .55f) return 0; t->trap = e->t + .001f; }
+	if (gap < 2.5f && far < BxR * 1.7f || near < BxR * .45f || e->t - t->trap > BxT) { t->trap = -(e->t + 3.5f); return 0; }
+	V c0 = sub(e->a[id[0]].m.p, t->m.p); float base = atan2f(c0.y, c0.x), S[5][5]; int Z[5][5]; for (int a = 0; a < n; a++) for (int k = 0; k < n; k++) S[a][k] = -1e9f, Z[a][k] = -1;
+	int lim = 1; while (lim < ZN && d[o[lim]] < BxR * 1.5f) lim++; int st = lim / 90 + 1; for (int q = 1; q < lim; q += st) { int z = o[q]; float dt = d[z]; if (dt < BxR * .65f) continue; float an = atan2f(ZP[z].y - t->m.p.y, ZP[z].x - t->m.p.x);
+		for (int a = 0; a < n; a++) { const Ag *c = &e->a[id[a]]; float me = DD(c->z, z), via = DD(c->z, t->z) + dt - me, b = -me * .45f - fabsf(dt - BxR) * .3f - (via < .5f ? (.5f - via) * 2.f : 0) + (z == c->blk ? .12f : 0); for (int k = 0; k < n; k++) { float x = fabsf(wrap(an - base - k * 2 * PI / n)), v = b - (x > .25f ? x - .25f : 0) * 1.5f; if (v > S[a][k]) { S[a][k] = v; Z[a][k] = z; } } } }
+	int p[5] = { 0, 1, 2, 3, 4 }, bp[5] = { 0, 1, 2, 3, 4 }, c[5] = { 0 }; float bs = -1e9f; for (int i = 0;;) { float v = 0, w = 0; for (int a = 0; a < n; a++) { v += S[a][p[a]]; if (S[a][p[a]] < w) w = S[a][p[a]]; } v += w; if (v > bs) { bs = v; memcpy(bp, p, sizeof p); } while (i < n && c[i] >= i) c[i++] = 0; if (i >= n) break; int x = i & 1 ? c[i] : 0, y = p[x]; p[x] = p[i]; p[i] = y; c[i]++; i = 0; }
+	for (int a = 0; a < n; a++) { Ag *q = &e->a[id[a]]; if (Z[a][bp[a]] < 0) return 0; q->role = 1; q->blk = Z[a][bp[a]]; } return 1; }
+// BxA > 0: some chase, the others make his area smaller. His area is every place he reaches before any of them. Those who do
+// not chase share it out: each takes the piece where he shuts most of it, not past him and not where a mate goes. What is
+// left gets smaller all the time, and when nothing is left they all go in.
+static int areaof(const Env *e, int j, const int *id, int n, short *F, float *w, int max, float *part) { const Ag *t = &e->a[j]; const short *o = ZO + (size_t)t->z * ZN; const float *d = ZD + (size_t)t->z * ZN; int lim = 1; while (lim < ZN && d[o[lim]] < 8) lim++; int st = lim / max + 1, m = 0, all = 0; float vl = len2(t->m.v) + 60;
+	for (int q = st / 2; q < lim; q += st) { int z = o[q]; float dt = d[z], h = 9; all++; for (int a = 0; a < n; a++) { float x = DD(e->a[id[a]].z, z); if (x < h) h = x; } if (h <= dt || m >= max) continue; float ax = ZP[z].x - t->m.p.x, ay = ZP[z].y - t->m.p.y, l = sqrtf(ax * ax + ay * ay) + 60; F[m] = z; w[m++] = expf(-BxD * dt) * (1 + BxH * (ax * t->m.v.x + ay * t->m.v.y) / (l * vl)); } if (part) *part = all ? (float)m / all : 0; return m; }
+static int squeeze(Env *e, int j, const int *id, int n, int hn) {
+	Ag *t = &e->a[j]; const float *d = ZD + (size_t)t->z * ZN; short F[96]; float w[96]; int m = areaof(e, j, id, n, F, w, 90, 0); if (m < 3) return 0; int done[MAXA] = { 0 };
+	for (int a = 0; a < hn; a++) { e->a[id[a]].role = 0; e->a[id[a]].blk = -1; done[a] = 1; }
+	for (int a = hn; a < n; a++) { Ag *c = &e->a[id[a]]; if (DD(c->z, t->z) < BlIn) { c->role = 0; c->blk = -1; done[a] = 1; } }
+	for (int k = hn; k < n; k++) { int ba = -1, bz = -1; float bs = -1e9f; for (int q = 0; q < m; q++) { int z = F[q]; float dt = d[z]; if (dt < .5f || dt > BxF) continue; const float *dz = ZD + (size_t)z * ZN; float cov = 0; for (int i = 0; i < m; i++) { float x = 1 - dz[F[i]] / BxA; if (x > 0) cov += w[i] * x; }
+			for (int a = hn; a < n; a++) if (!done[a]) { const Ag *c = &e->a[id[a]]; float me = DD(c->z, z), via = DD(c->z, t->z) + dt - me, late = me - dt, v = cov - me * BxM - (late > 0 ? late * BxM : 0) - (via < .35f ? (.35f - via) * 5 : 0) + (z == c->blk ? .5f : c->blk >= 0 && DD(c->blk, z) < .5f ? .3f : 0); if (v > bs) { bs = v; ba = a; bz = z; } } }
+		if (ba < 0) break; done[ba] = 1; Ag *c = &e->a[id[ba]]; c->role = 1; c->blk = bz; const float *dz = ZD + (size_t)bz * ZN; for (int i = 0; i < m; i++) { float x = 1 - dz[F[i]] / BxA; if (x > 0) w[i] *= 1 - x; } }
+	for (int a = hn; a < n; a++) if (!done[a]) { e->a[id[a]].role = 0; e->a[id[a]].blk = -1; }
+	return 1; }
 static void roles(Env *e) {
 	for (int j = e->nc; j < e->n; j++) {
 		int id[MAXA], n = 0; for (int i = 0; i < e->nc; i++) if (e->a[i].tgt == j) id[n++] = i; for (int a = 0; a < n; a++) for (int b = a + 1; b < n; b++) if (DD(e->a[id[b]].z, e->a[j].z) - (e->a[id[b]].role ? 0 : .25f) < DD(e->a[id[a]].z, e->a[j].z) - (e->a[id[a]].role ? 0 : .25f)) { int t = id[a]; id[a] = id[b]; id[b] = t; }
+		if (BxR > 0 && ring(e, j, id, n)) continue;
 		int hn = HuN > .5f ? (int)(HuN + .5f) : n > 3 ? 2 : 1; for (int a = 0; a < n && a < hn; a++) e->a[id[a]].role = 0; if (n <= hn) { for (int a = 0; a < n; a++) e->a[id[a]].blk = -1; continue; }
+		if (BxA > 0 && n > hn) { if (!squeeze(e, j, id, n, hn)) for (int a = 0; a < n; a++) { e->a[id[a]].role = 0; e->a[id[a]].blk = -1; } continue; }
 		Ag *t = &e->a[j]; const short *o = ZO + (size_t)t->z * ZN; const float *d = ZD + (size_t)t->z * ZN; int E[64], ne = 0; float w[64]; float vx = t->m.v.x, vy = t->m.v.y, sp = len2(t->m.v) + 60;
 		int lim = 1; while (lim < ZN && d[o[lim]] < 4.f) lim++; int step = lim / 60 + 1;
 		for (int k = 1 + (step > 1 ? 1 : 0); k < lim && ne < 64; k += step) { int z = o[k]; float dt = d[z]; if (dt < 1.f) continue; float h = 9; for (int c = 0; c < e->nc; c++) { if (e->a[c].tgt == j) { int in = 0; for (int a = TrW > 0 ? 0 : hn; a < n; a++) in |= id[a] == c; if (in) continue; } float q = DD(e->a[c].z, z); if (q < h) h = q; } if (h < dt) continue; float dx = ZP[z].x - t->m.p.x, dy = ZP[z].y - t->m.p.y, r = sqrtf(dx * dx + dy * dy) + 1; E[ne] = z; w[ne] = 1 + .7f * (dx * vx + dy * vy) / (r * sp); if (HabitP) w[ne] *= 1 + 5 * HabitP(j, z); ne++; }
 		float all = 0; for (int k = 0; k < ne; k++) all += w[k]; float all0 = all + .01f; int blocks = 0, there = 1;
 		if (TrW > 0) { const Ag *h = &e->a[id[0]]; const float *dh = ZD + (size_t)h->z * ZN; int m = 0; for (int q = 0; q < ne; q++) if (dh[E[q]] >= d[E[q]]) { E[m] = E[q]; w[m++] = w[q]; } if (m > 2) { ne = m; all = 0; for (int q = 0; q < ne; q++) all += w[q]; } }      // what the hunter himself shuts from where he is
 		for (int a = hn; a < n; a++) { Ag *c = &e->a[id[a]]; float own = DD(c->z, t->z), dx = c->m.p.x - t->m.p.x, dy = c->m.p.y - t->m.p.y, up = c->m.p.z - t->m.p.z; if (own < BlIn || ne < 3 || (HiW > 0 && up > 60 && up < 460 && dx * dx + dy * dy < 270 * 270)) { c->role = 0; c->blk = -1; continue; }
-			float s; int b = place_for(e, j, c, o, d, lim, step, E, w, ne, all, .55f, &s); if (b < 0 || s < BlV) { c->role = 0; c->blk = -1; continue; }
+			float s; int b = place_for(e, j, c, o, d, lim, step, E, w, ne, all, .55f, &s); if (b < 0 || s < BlV) { int f = BxL > 0 && own > .8f ? flank(e, j, c, o, d, lim, step) : -1; if (f < 0) { c->role = 0; c->blk = -1; continue; } c->role = 1; c->blk = f; continue; }
 			c->role = 1; c->blk = b; blocks++; there &= DD(c->z, b) < .5f; int m = 0; for (int q = 0; q < ne; q++) if (DD(b, E[q]) >= d[E[q]]) { E[m] = E[q]; w[m++] = w[q]; } ne = m; all = 0; for (int q = 0; q < ne; q++) all += w[q]; }
-		if (TrW <= 0) continue; if (t->trap > e->t + 30 || t->trap < -e->t - 30) t->trap = 0;
+		if (TrW <= 0 || BxR > 0) continue; if (t->trap > e->t + 30 || t->trap < -e->t - 30) t->trap = 0;
 		// trap: 0 none, > 0 since when they build it, < 0 all in until -trap
 		if (t->trap < 0 && -t->trap < e->t) t->trap = 0; if (!blocks) { if (t->trap > 0) t->trap = 0; continue; } Ag *h = &e->a[id[0]]; float hd = DD(h->z, t->z); if (t->trap < 0) continue; if (t->trap == 0) t->trap = e->t + .001f;
 		if (hd < TrD || there || all / all0 < .12f || e->t - t->trap > TrW) { t->trap = -(e->t + 4); continue; }

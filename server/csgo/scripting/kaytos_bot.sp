@@ -28,7 +28,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Bot (CS:GO)",
 	author = "KAYTOS",
 	description = "Learning Hide'n'Seek bot",
-	version = "0.17.0",
+	version = "0.18.0",
 	url = "https://kaytos.xyz"
 };
 
@@ -182,7 +182,7 @@ public void OnPluginStart()
 {
 	g_cvOn = CreateConVar("kt_bot", "1", "1 = players may add the HNS bot (!bot)", _, true, 0.0, true, 1.0);
 	g_cvPractice = CreateConVar("kt_bot_practice", "6", "How many bots practise alone while the server is empty (0 = none)", _, true, 0.0, true, 10.0);
-	g_cvSelf = CreateConVar("kt_bot_selfplay", "2", "Empty server: 0 = only practise ways, 1 = two against two, 2 = practise, two against two and three after one in turns of 10 minutes, 3 = three after one, 4 = five against five; 2 plays that too", _, true, 0.0, true, 4.0);
+	g_cvSelf = CreateConVar("kt_bot_selfplay", "4", "Empty server: 0 = only practise ways, 1 = two against two, 2 = practise, two against two and three after one in turns of 10 minutes, 3 = three after one, 4 = five against five; 2 plays that too", _, true, 0.0, true, 4.0);
 	g_cvSelf.SetBounds(ConVarBound_Upper, true, 3.0);
 	g_cvSelf.SetBounds(ConVarBound_Upper, true, 4.0);          // a reload keeps the old limits
 	g_cvMax = CreateConVar("kt_bot_max", "3", "Most bots at the same time", _, true, 0.0, true, 8.0);
@@ -786,6 +786,31 @@ void CheckMap()
 float g_FrameAt, g_FrameSum, g_FrameMax, g_WorkSum, g_WorkMax;
 int g_FrameN, g_FrameLate;
 
+// Two players inside each other can not move any more (a spawn, a change of teams, a step up or a duck at the wrong moment).
+// A bot that is inside somebody is not solid until they are apart again, so nobody gets stuck in it.
+bool g_Ghost[MAXPLAYERS + 1];
+int g_Stuck;
+void NoStick()
+{
+	float a[3], b[3];
+	for (int i = 1; i <= MaxClients; i++) {
+		if (!IsMine(i) || g_Practice[i] || !IsPlayerAlive(i)) { g_Ghost[i] = false; continue; }
+		GetClientAbsOrigin(i, a);
+		float grow = g_Ghost[i] ? 1.5 : -0.2, ha = GetClientTall(i);
+		bool inside = false;
+		for (int j = 1; j <= MaxClients && !inside; j++) {
+			if (j == i || !IsClientInGame(j) || !IsPlayerAlive(j) || GetClientTeam(j) == GetClientTeam(i) || GetClientTeam(j) < 2) continue;
+			GetClientAbsOrigin(j, b);
+			if (FloatAbs(a[0] - b[0]) < 32.0 + grow && FloatAbs(a[1] - b[1]) < 32.0 + grow && a[2] < b[2] + GetClientTall(j) + grow && b[2] < a[2] + ha + grow) inside = true;
+		}
+		if (inside == g_Ghost[i]) continue;
+		g_Ghost[i] = inside;
+		SetEntProp(i, Prop_Send, "m_CollisionGroup", inside ? 2 : 5);
+		if (inside) { g_Stuck++; LogToFileEx("addons/sourcemod/logs/kt_bot.log", "inside somebody: %N at %.0f %.0f %.0f, life %.1f s", i, a[0], a[1], a[2], GetGameTime() - g_HnFrom[i]); }
+	}
+}
+float GetClientTall(int c) { float m[3]; GetClientMaxs(c, m); return m[2]; }
+
 public void OnGameFrame()
 {
 	float t0 = GetEngineTime(), gap = t0 - g_FrameAt;
@@ -793,6 +818,7 @@ public void OnGameFrame()
 	if (gap < 1.0) { g_FrameSum += gap; g_FrameN++; if (gap > g_FrameMax) g_FrameMax = gap; if (gap > g_Dt * 1.6) g_FrameLate++; }
 	Frame();
 	PlanFrame();
+	NoStick();
 	float work = GetEngineTime() - t0;
 	g_WorkSum += work;
 	if (work > g_WorkMax) g_WorkMax = work;
@@ -1455,7 +1481,7 @@ void GsHop(int c, const float p[3], const float v[3])
 	float a[3], w[3], lo[3], hi[3], up = g_cvGsUp.FloatValue, sp = SquareRoot(v[0] * v[0] + v[1] * v[1]);
 	a = p; a[2] += up; w = v;
 	GetClientMins(c, lo); GetClientMaxs(c, hi);
-	if (up > 0.0) { TR_TraceHullFilter(p, a, lo, hi, MASK_PLAYERSOLID, Filter_World, c); up = TR_StartSolid() ? 0.0 : up * TR_GetFraction() - 0.1; }
+	if (up > 0.0) { TR_TraceHullFilter(p, a, lo, hi, MASK_PLAYERSOLID, Filter_Lift, c); up = TR_StartSolid() ? 0.0 : up * TR_GetFraction() - 0.1; }
 	if (sp >= 140.0) {
 		float gain = g_cvGsGain.FloatValue, limit = g_cvGsMax.FloatValue / sp;
 		if (limit < gain) gain = limit < 0.945 ? 0.945 : limit;
@@ -1486,6 +1512,8 @@ float RunOut(int n, float x, float y, float most)
 	return got;
 }
 
+// also the players he can not walk through
+public bool Filter_Lift(int ent, int mask, int me) { return ent != me && (ent == 0 || ent > MaxClients || (IsClientInGame(ent) && GetClientTeam(ent) != GetClientTeam(me))); }
 public bool Filter_World(int ent, int mask, int me) { return ent != me && (ent == 0 || ent > MaxClients); }
 
 bool GroundAt(int c, float x, float y, float z, float depth = 20.0)

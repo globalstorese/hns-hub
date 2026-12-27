@@ -28,7 +28,7 @@ void PlanStart()
 	g_cvPlan = CreateConVar("kt_bot_plan", "3", "Bots that plan ahead: 1 hiders, 2 seekers, 3 both, 0 off", _, true, 0.0, true, 3.0);
 	g_cvPlanN = CreateConVar("kt_bot_plans", "32", "How many plans a bot tries, 16 times a second", _, true, 4.0, true, 200.0);
 	g_cvGroup = CreateConVar("kt_bot_group", "5", "How many seekers agree on one hider before the next one gets a group: 5 = all on one, 2 = pairs", _, true, 1.0, true, 5.0);
-	g_cvHunters = CreateConVar("kt_bot_hunters", "3", "How many of a group chase; the others cut him off", _, true, 1.0, true, 5.0);
+	g_cvHunters = CreateConVar("kt_bot_hunters", "2", "How many of a group chase; the others cut him off", _, true, 1.0, true, 5.0);
 	g_cvGroup.AddChangeHook(PlanTeam); g_cvHunters.AddChangeHook(PlanTeam);
 	RegServerCmd("kt_planwho", Cmd_PlanWho, "Who goes for whom");
 	RegServerCmd("kt_plandiag", Cmd_PlanDiag, "Tests: the copy against the real thing");

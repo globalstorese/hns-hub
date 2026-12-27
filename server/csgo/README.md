@@ -75,6 +75,11 @@ What the real server does and the copy has to: speed is cut to 250 on the second
 
 ### Planner 1.3: team play (27 Dec 2026)
 Seekers agree on one hider (`kt_bot_group` 5 = all on one, 3 = three and two, 2 = pairs; `kt_bot_hunters` how many of a group chase, the others cut him off). A player in the team counts: the bots go for the hider he is after. Human seekers are watched too: where they stand for every part of the map the hider is in, more when it ends in a catch (number 1 in `<map>.who`). `kt_planwho` lists who goes for whom.
+
+Boxing (`ct_area*`, `squeeze()` in tools/train/env.h): two chase, each of the others takes the place where he shuts off most of what the hider can still reach. Simulation, one hider against five: caught in 8.5 s +-0.3 instead of 10.1 +-0.5, room left 19% instead of 32%; five against five no worse (41.3 +-1.9 against 42.3 +-1.8). `tools/train/bx.c` measures it.
+
+A bot that ends up inside a player of the other team (one lands on the other, a gstrafe lifts it into him, a respawn) is not solid until they are apart (`NoStick`), so nobody gets stuck in it.
+
 Tested in the copy (`cmp.c`): against a very good hider alone, three chasing and two cutting off 12.7 s, five chasing 15.0 s. All five hiders: pairs 47 s, three and two 49 s, all on one 78 s. Trap (`ct_trapwait`), jumping down (`ct_high`) and hiding (`ct_hide`) are built but bring nothing yet or cost time: off.
 
 ## Checker (kaytos_check)
