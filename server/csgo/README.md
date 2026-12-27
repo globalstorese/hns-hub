@@ -62,3 +62,9 @@ Keep `kt_bot_fast` at 1 with it: five times the speed took the server down to 2 
 `kt_bot_plan` 1 hiders, 2 seekers, 3 both, 0 the old way. `kt_planinfo` shows cost, speed and bumps.
 Measured 27 Dec 2026, bots five against five, seconds to catch all five: old/old 32, planning seekers 17, planning hiders 78 (against old seekers), both 31.
 Copying the planner with a small net was tried first and did not work (the net cannot guess the search).
+
+### Planner 1.1 (27 Dec 2026)
+Seekers have roles (`roles()` in `tools/train/env.h`): one hunts, the others get to a place that shuts the ways out before the hider and wait there. Hiders have their own taste in ways (changes every 12-20 s) and keep away from where team mates run. New: surfing (style 4), ladders up and sideways (380 a second), ways across a drop count while he is in the air.
+Players: what each one does as a hider (from which part of the map to which, how often he turns back) is kept by account number in `data/kt_bots/<map>.who`, on the server only. `kt_planinfo` lists the ones who are on.
+Learning: `tools/train/tune.c` (built by `btune.sh`) plays games of five against five in the copy with other numbers and keeps the better ones: `best_ct.par`, `best_t.par`. The `ct_` lines of the first and the `t_` lines of the second go to `data/kt_bots/<map>.kpn.par`, then `kt_planinfo 1` loads them. Try them against the old ones on the server first.
+A new `.so` only after `sm plugins unload kaytos_bot` and `sm exts unload <number>`.

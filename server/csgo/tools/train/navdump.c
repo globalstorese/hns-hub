@@ -53,7 +53,7 @@ static void load(const char *ktb, const char *mv, const char *bad) {
 		int r[5]; float v; if (fread(r, 4, 5, f) != 5) exit(1); memcpy(&v, r + 4, 4);
 		int a = r[0], q = r[1], t = r[2]; float dz = Z[q] - Z[a], c = 1;
 		if (t < 2) { c = airt(Z[a], t ? 302.f : 0, Z[q]) + (t ? v > 200 ? 0.5f : 0.15f : 0) + 0.3f; if (dz < -190) c += 2 + (-190 - dz) * 0.02f; if (dz < -430) continue; }
-		else if (t == 2) c = 0.8f + dz / 235.f; else c = 1.f - dz / 260.f;
+		else if (t == 2) c = 0.5f + dz / 365.f; else c = 1.f - dz / 260.f;
 		if (no[l]) continue;
 		WA[L] = a; WB[L] = q; WC[L] = c; Next[L] = First[a]; First[a] = L++;
 	}

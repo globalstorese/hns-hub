@@ -1,24 +1,48 @@
 // the planner that plays: keeps its best plan and looks for a better one
+// everything that can be learned by playing: name, start
+#define NPV 25
+static const char *PN[NPV] = { "ct_speed", "ct_bump", "ct_lead", "ct_reach", "ct_catch", "ct_shut_first", "ct_shut_help", "ct_far", "ct_near", "ct_keep", "ct_pair", "t_speed", "t_bump", "t_refuge", "t_foe", "t_room", "t_safe", "t_wait", "t_open", "t_turn", "ct_guess", "ct_stay", "t_mix", "ct_blockmin", "ct_blockin" };
+static const float PD[NPV] = { .0012f, .22f, .8f, 260, 1.6f, .004f, .004f, 1, .6f, .6f, .25f, .0012f, .22f, .35f, .12f, .5f, 1.2f, .35f, .10f, .7f, .15f, .02f, .6f, .35f, .7f };
+typedef struct { float v[NPV]; } Parm; static Parm P0; static void parm_default(Parm *p) { memcpy(p->v, PD, sizeof PD); }
+static int parm_load(Parm *p, const char *path) { parm_default(p); FILE *f = fopen(path, "r"); if (!f) return 0; char n[64]; float x; int c = 0; while (fscanf(f, "%63s %f", n, &x) == 2) for (int i = 0; i < NPV; i++) if (!strcmp(n, PN[i]) && x == x) { p->v[i] = x; c++; } fclose(f); return c; }
+static void parm_save(const Parm *p, const char *path) { FILE *f = fopen(path, "w"); if (!f) return; for (int i = 0; i < NPV; i++) fprintf(f, "%s %.6g\n", PN[i], p->v[i]); fclose(f); }
+#define NESC 10
+typedef struct { int n, z[NESC]; float t[NESC], w[NESC]; } Esc;      // the ways out of a hider that nobody shuts yet
 typedef struct { int c0[4], c1[4], sw, has; float s; } Mem;
 static float bumps_(float v0, float v1, int g0, int g1) { return v0 - v1 > 55 && v0 > 150 && g0 != ON_LADDER && g1 != ON_LADDER && !(g0 == ON_GROUND && g1 == ON_AIR); }
-typedef struct { int n; const Pm *m[MAXA]; float w; } Foes;
-static float PWv = .0012f, PWb = .22f, PWt = .35f; static int HOR = 26;
-static float proll(const Ag *a, const int *c0, const int *c1, int sw, const V *W, int g, const Pm *en, const Foes *fo, float worst) {
-	Pm m = a->m; float yaw = a->yaw, bad = 0, early = 0; int side = a->side, z = a->z; (void)worst;
-	for (int k = 0; k < HOR; k++) { const int *c = k < sw ? c0 : c1; for (int q = 0; q < SKIP; q++) { float v0 = len2(m.v); int g0 = m.state; Keys K = hands(&m, yaw, &side, W, c); yaw += K.turn * PI / 180; if (yaw > PI) yaw -= 2 * PI; if (yaw < -PI) yaw += 2 * PI; tick(&m, yaw, m.state == ON_LADDER ? -.7f : 0, K.f, K.s, K.j, K.d, K.g); if (bumps_(v0, len2(m.v), g0, m.state)) bad += PWb * (1 - k * .6f / HOR); if (m.fell < -620) bad += .5f; m.fell = 0; }
-		if (m.water) bad += .05f; if (k % 3 == 2 || en) { int zz = zone_at(m.p); if (zz >= 0) z = zz; }
-		if (en) { V d = sub(add(en->p, mul(v3(en->v.x, en->v.y, 0), (k + 1) * SKIP * DT * .8f)), m.p); if (len2(d) < 52 && fabsf(d.z) < 60) { early = (HOR - k) * SKIP * DT * 1.6f + .5f; break; } }
-		else if (fo && fo->n) { for (int i = 0; i < fo->n; i++) { const Pm *f = fo->m[i]; float t = (k + 1) * SKIP * DT; V d = sub(m.p, add(f->p, mul(v3(f->v.x, f->v.y, 0), t * .7f))); float r = len2(d) + fabsf(d.z) * .7f - t * 60; if (r < 150) bad += fo->w * (150 - (r < 0 ? 0 : r)) / 150 * (1 - k * .5f / HOR); } }
-		else if (z == g && len2(sub(m.p, ZP[g])) < 90) { early = (HOR - k) * SKIP * DT * 1.2f; break; } }
-	{ int zz = zone_at(m.p); if (zz >= 0) z = zz; } float pt = tpot(&m, z, g); if (en) { V d = sub(add(en->p, mul(v3(en->v.x, en->v.y, 0), HOR * SKIP * DT * .6f)), m.p); float q = len2(d) / 260 + fabsf(d.z) / 120; if (q < 1.3f && q < pt) pt = q; }
-	float s = -pt + early - bad + PWv * len2(m.v); if (fo && fo->n) { float mn = 3; for (int i = 0; i < fo->n; i++) { const Pm *f = fo->m[i]; int fz = zone_at(f->p); if (fz >= 0) { float q = DD(fz, z); if (q < mn) mn = q; } } s = -pt * PWt - bad + PWv * len2(m.v) + mn * .5f; } return s; }
-static void plan(const Env *e, int i, Rng *r, int *act, Mem *mm, int N, int step) {
-	const Ag *a = &e->a[i]; V W[4]; int g; ways(e, i, W, &g); const Pm *en = !e->nav && i < e->nc ? &e->a[a->tgt].m : 0; Foes fo = { 0 }; if (!e->nav && i >= e->nc) { fo.w = .12f; for (int k = 0; k < e->nc; k++) if (len2(sub(e->a[k].m.p, a->m.p)) < 1100) fo.m[fo.n++] = &e->a[k].m; }
+typedef struct { int n, z[MAXA]; const Pm *m[MAXA]; int no, oz[16]; float ot[16]; } Foes;       // seekers near a hider, and places he could run to with how soon the first of them is there
+static int HOR = 26;
+static float proll(const Ag *a, const int *c0, const int *c1, int sw, const V *W, int g, const Pm *en, const Foes *fo, const Esc *es, const float *pv) {
+	Pm m = a->m; float yaw = a->yaw, bad = 0, early = 0; int side = a->side, z = a->z, gz = a->gz, hz = a->hz; int bl = a->role == 1; float PWv = bl ? 0 : pv[en ? 0 : 11], PWb = pv[en || bl ? 1 : 12];
+	for (int k = 0; k < HOR; k++) { const int *c = k < sw ? c0 : c1; for (int q = 0; q < SKIP; q++) { float v0 = len2(m.v); int g0 = m.state; Keys K = hands(&m, yaw, &side, W, c); yaw += K.turn * PI / 180; if (yaw > PI) yaw -= 2 * PI; if (yaw < -PI) yaw += 2 * PI; tick(&m, yaw, m.state == ON_LADDER ? LPITCH : 0, K.f, K.s, K.j, K.d, K.g); if (bumps_(v0, len2(m.v), g0, m.state)) bad += PWb * (1 - k * .6f / HOR); if (m.fell < -620) bad += .5f; m.fell = 0; }
+		if (m.water) bad += .05f; if (k % 3 == 2 || en) { int zz = zone_at(m.p); if (zz >= 0) z = zz; if (m.state != ON_AIR && zz >= 0) { gz = zz; hz = ZH[(size_t)zz * ZN + g]; } }
+		if (en) { V d = sub(add(en->p, mul(v3(en->v.x, en->v.y, 0), (k + 1) * SKIP * DT * pv[2])), m.p); if (len2(d) < 52 && fabsf(d.z) < 60) { early = (HOR - k) * SKIP * DT * pv[4] + .5f; break; } }
+		else if (fo && fo->n) { for (int i = 0; i < fo->n; i++) { const Pm *f = fo->m[i]; float t = (k + 1) * SKIP * DT; V d = sub(m.p, add(f->p, mul(v3(f->v.x, f->v.y, 0), t * pv[19]))); float r = len2(d) + fabsf(d.z) * .7f - t * 60; if (r < 150) bad += pv[14] * (150 - (r < 0 ? 0 : r)) / 150 * (1 - k * .5f / HOR); } }
+		else if (!bl && z == g && len2(sub(m.p, ZP[g])) < 90) { early = (HOR - k) * SKIP * DT * 1.2f; break; } }
+	if (m.state != ON_AIR) { int zz = zone_at(m.p); if (zz >= 0) z = zz; } else { int zz = zone_at(m.p); if (zz >= 0) z = zz; } float pt = tpot(&m, z, g); if (m.state == ON_AIR) { float ap = airpot(&m, gz, hz, g); if (ap < pt) pt = ap; } if (en) { V d = sub(add(en->p, mul(v3(en->v.x, en->v.y, 0), HOR * SKIP * DT * pv[8])), m.p); float q = len2(d) / pv[3] + fabsf(d.z) / 120; if (q < 1.3f && q < pt) pt = q; }
+	float sh = 0; if (es) for (int i = 0; i < es->n; i++) { float l = DD(z, es->z[i]) - es->t[i]; if (l > -.3f) sh += es->w[i] * cl(l + .3f, 0, 2); }
+	if (bl) { V d = sub(m.p, ZP[g]); float l = len2(d); if (z == g && l < 60) pt = 0; pt += len2(m.v) * .0006f * (pt < .4f); }
+	float s = -pt * (en ? pv[7] : 1) - sh + early - bad + PWv * len2(m.v); if (fo && fo->n) { float mn = 3; for (int i = 0; i < fo->n; i++) { const Pm *f = fo->m[i]; (void)f; float q = DD(fo->z[i], z); if (q < mn) mn = q; } float op = 0; for (int i = 0; i < fo->no; i++) { float l = fo->ot[i] - HOR * SKIP * DT - DD(z, fo->oz[i]); if (l > 0) op += l > 1.5f ? 1.5f : l; } s = pv[18] * op - pt * pv[13] - bad + PWv * len2(m.v) + mn * pv[15]; } return s; }
+static int (*HabitGo)(int j); static float (*HabitTurn)(int j);      // where he mostly goes from here (-1 not known), how often he turns back
+static void escapes(const Env *e, int i, Esc *x, const float *pv) {
+	const Ag *a = &e->a[i], *t = &e->a[a->tgt]; x->n = 0; int first = 1; for (int k = 0; k < e->nc; k++) if (k != i && e->a[k].tgt == a->tgt && DD(e->a[k].z, t->z) < DD(a->z, t->z) - (k > i ? .05f : 0)) first = 0; float W = pv[first ? 5 : 6]; if (W < .005f || DD(a->z, t->z) > 6) return;
+	const short *o = ZO + (size_t)t->z * ZN; const float *d = ZD + (size_t)t->z * ZN; float best[8]; int bz[8]; for (int k = 0; k < 8; k++) best[k] = 0; float vx = t->m.v.x, vy = t->m.v.y, sp = len2(t->m.v) + 1;
+	for (int k = 1; k < ZN; k++) { int z = o[k]; float dt = d[z]; if (dt > 2.4f) break; if (dt < .9f) continue; float he = 9; for (int c = 0; c < e->nc; c++) if (c != i) { float q = DD(e->a[c].z, z); if (q < he) he = q; } float l = he - dt; if (l < 0) continue; if (l > 2) l = 2; float dx = ZP[z].x - t->m.p.x, dy = ZP[z].y - t->m.p.y, r = sqrtf(dx * dx + dy * dy) + 1; l *= 1 + .5f * (dx * vx + dy * vy) / (r * sp); int b = (int)((atan2f(dy, dx) + PI) / (2 * PI) * 8) & 7; if (l > best[b]) { best[b] = l; bz[b] = z; } }
+	float sum = 0; for (int b = 0; b < 8; b++) sum += best[b]; for (int b = 0; b < 8; b++) if (best[b] > 0) { x->z[x->n] = bz[b]; x->t[x->n] = d[bz[b]]; x->w[x->n++] = W * best[b] / (sum + .5f) * 2; } }
+static void plan(const Env *e, int i, Rng *r, int *act, Mem *mm, int N, int step, const Parm *pm) {
+	const float *pv = pm->v; Esc es; es.n = 0; if (!e->nav && i < e->nc && e->a[i].role != 1) escapes(e, i, &es, pv);
+	const Ag *a = &e->a[i]; V W[4]; int g; ways(e, i, W, &g); int blk = !e->nav && i < e->nc && a->role == 1; const Pm *en = !e->nav && i < e->nc && !blk ? &e->a[a->tgt].m : 0; Foes fo = { 0 }; if (!e->nav && i >= e->nc) { for (int k = 0; k < e->nc; k++) if (len2(sub(e->a[k].m.p, a->m.p)) < 1100) { fo.z[fo.n] = e->a[k].z; fo.m[fo.n++] = &e->a[k].m; } }
+	Pm gm; if (en && pv[20] > .02f) { gm = *en; int rz = refuge((Env *)e, a->tgt); if (HabitGo) { int h = HabitGo(a->tgt); if (h >= 0) rz = h; } float dx = ZP[rz].x - gm.p.x, dy = ZP[rz].y - gm.p.y, r = sqrtf(dx * dx + dy * dy) + 1, sp = len2(gm.v), w = pv[20] * cl(DD(a->z, e->a[a->tgt].z) / .8f, .2f, 1); if (sp < 200) sp = 200; if (gm.state != ON_AIR || r > 200) { gm.v.x += (dx / r * sp - gm.v.x) * w; gm.v.y += (dy / r * sp - gm.v.y) * w; } { float f = HabitTurn ? 1 - .7f * HabitTurn(a->tgt) : 1; gm.v.x *= f; gm.v.y *= f; } en = &gm; }
+	if (fo.n && pv[18] > .005f) { const short *o = ZO + (size_t)a->z * ZN; const float *d = ZD + (size_t)a->z * ZN; float b[16]; for (int k = 0; k < 16; k++) b[k] = -1; int bz[16]; for (int k = 1; k < ZN; k++) { int z = o[k]; float dt = d[z]; if (dt > 3.5f) break; if (dt < .9f) continue; float he = 9; for (int c = 0; c < e->nc; c++) { float q = DD(e->a[c].z, z); if (q < he) he = q; } float l = he - dt; if (l < .1f) continue; int q = ((int)((atan2f(ZP[z].y - a->m.p.y, ZP[z].x - a->m.p.x) + PI) / (2 * PI) * 8) & 7) + (dt > 2 ? 8 : 0); if (l > b[q]) { b[q] = l; bz[q] = z; } } for (int k = 0; k < 16; k++) if (b[k] > 0) { int z = bz[k]; float he = 9; for (int c = 0; c < e->nc; c++) { float q = DD(e->a[c].z, z); if (q < he) he = q; } fo.oz[fo.no] = z; fo.ot[fo.no++] = he; } }
 	float bs = -1e9; Mem best = { 0 }; int lad = W[3].z > -9000;
+	V rn; int onr = ramp(&a->m, &rn); float ps = onr ? .55f : a->m.state == ON_AIR ? .16f : .10f;
 	for (int n = 0; n < N; n++) { Mem q = { 0 }; float u = rnd(r);
 		if (n == 0 && mm->has) { q = *mm; q.sw -= step; if (q.sw <= 0) { memcpy(q.c0, q.c1, 16); q.sw = HOR; } }
+		else if (blk && n < 4) { q.c0[0] = n == 1 ? 0 : 0; q.c0[1] = n == 2 ? 1 : n == 1 ? 3 : 0; q.c0[2] = n == 2 ? 3 : 0; memcpy(q.c1, q.c0, 16); q.c1[1] = 3; q.c1[2] = 0; q.sw = n == 1 ? 1 : 2 + (int)(rnd(r) * 18); }
 		else if (n < 5) { q.c0[1] = n % 3 == 0 ? 1 : n % 3 == 1 ? 2 : 0; q.c0[2] = n < 3 ? 3 : n == 3 ? 0 : 1; memcpy(q.c1, q.c0, 16); q.sw = HOR; }
 		else if (mm->has && u < .4f) { q = best; if (!best.has) q = *mm; float w = rnd(r); if (w < .3f) q.c0[0] = (int)(rnd(r) * 7); else if (w < .45f) q.c0[1] = (int)(rnd(r) * 3); else if (w < .6f) q.c0[2] = (int)(rnd(r) * 5); else if (w < .75f) q.sw = 1 + (int)(rnd(r) * 14); else if (w < .9f) q.c1[0] = rnd(r) < .5f ? (int)(rnd(r) * 7) : 8 + (int)(rnd(r) * 2); else q.c1[2] = (int)(rnd(r) * 4); }
 		else { u = rnd(r); q.c0[0] = u < .5f ? (int)(rnd(r) * 7) : u < .53f ? 7 : u < .7f ? 8 : u < .85f || !lad ? 9 : 10; q.c0[1] = (int)(rnd(r) * 3); u = rnd(r); q.c0[2] = u < .22f ? 0 : u < .45f ? 1 : u < .65f ? 2 : u < .92f ? 3 : 4; q.sw = 1 + (int)(rnd(r) * 12); memcpy(q.c1, q.c0, 16); u = rnd(r); q.c1[0] = u < .55f ? 0 : u < .8f ? 8 : u < .95f || !lad ? 9 : 10; if (rnd(r) < .4f) q.c1[1] = (int)(rnd(r) * 3); if (rnd(r) < .4f) q.c1[2] = (int)(rnd(r) * 4); if (lad && n < 9) { q.c0[0] = q.c1[0] = 10; q.c0[2] = n & 1; q.c1[2] = 0; if (n > 7) { q.c0[0] = 0; q.c0[1] = 1; } } }
-		q.has = 1; q.s = proll(a, q.c0, q.c1, q.sw, W, g, en, fo.n ? &fo : 0, bs) + (n == 0 && mm->has ? .02f : 0); if (q.s > bs) { bs = q.s; best = q; } }
+		if (n >= 5 && rnd(r) < ps) { q.c1[1] = 4; if (onr || rnd(r) < .4f) q.c0[1] = 4; if (rnd(r) < .5f) q.c1[0] = rnd(r) < .5f ? 0 : 8; }
+		if (blk && n >= 5 && rnd(r) < .5f) { q.c1[1] = 3; q.c1[2] = 0; q.sw = 2 + (int)(rnd(r) * 20); }
+		q.has = 1; q.s = proll(a, q.c0, q.c1, q.sw, W, g, en, fo.n ? &fo : 0, es.n ? &es : 0, pv) + (n == 0 && mm->has ? pv[21] : 0); if (q.s > bs) { bs = q.s; best = q; } }
 	*mm = best; memcpy(act, best.c0, 16); }

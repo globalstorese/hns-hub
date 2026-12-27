@@ -28,7 +28,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Bot (CS:GO)",
 	author = "KAYTOS",
 	description = "Learning Hide'n'Seek bot",
-	version = "0.13.0",
+	version = "0.14.0",
 	url = "https://kaytos.xyz"
 };
 
@@ -174,7 +174,7 @@ public APLRes AskPluginLoad2(Handle self, bool late, char[] err, int len)
 	MarkNativeAsOptional("KMix_InHideTime");
 	MarkNativeAsOptional("KGs_On");
 	MarkNativeAsOptional("KGs_Run");
-	MarkNativeAsOptional("KPlan_Load"); MarkNativeAsOptional("KPlan_State"); MarkNativeAsOptional("KPlan_Run"); MarkNativeAsOptional("KPlan_Gone"); MarkNativeAsOptional("KPlan_Info");
+	MarkNativeAsOptional("KPlan_Load"); MarkNativeAsOptional("KPlan_State"); MarkNativeAsOptional("KPlan_Run"); MarkNativeAsOptional("KPlan_Gone"); MarkNativeAsOptional("KPlan_Info"); MarkNativeAsOptional("KPlan_Who"); MarkNativeAsOptional("KPlan_WhoSave"); MarkNativeAsOptional("KPlan_WhoLoad"); MarkNativeAsOptional("KPlan_WhoInfo");
 	return APLRes_Success;
 }
 
@@ -420,6 +420,7 @@ void LoadLearned()
 
 void Save()
 {
+	PlanSave();
 	SaveTune();
 	if (!g_Ready || !g_Dirty) return;
 	g_Dirty = false;
@@ -2722,7 +2723,7 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 		GetClientAbsOrigin(client, bp); GetEntPropVector(client, Prop_Data, "m_vecAbsVelocity", bv);
 		Bump(client, bp, bv);
 	} else g_WasV[client][0] = g_WasV[client][1] = 0.0;
-	bool lost, planned = PlanFor(client) && !(lost = Lost(client, buttons, vel)) && PlanRun(client, buttons, vel);
+	bool lost, planned = PlanFor(client) && (g_PlHold[client] || !(lost = Lost(client, buttons, vel))) && PlanRun(client, buttons, vel);
 	if (!g_Practice[client]) PlanCount(client, planned);
 	if (planned) { }
 	else if (g_Practice[client]) Practise(client);

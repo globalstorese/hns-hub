@@ -6,12 +6,17 @@
 
 native bool KPlan_Load(const char[] path);
 native void KPlan_State(int client, int team, const float p[3], const float v[3], float yaw, int flags, const float ladder[3], float now);
-native bool KPlan_Run(int client, int every, int plans, float o[8]);
+native int KPlan_Run(int client, int every, int plans, float o[8]);
 native void KPlan_Gone(int client);
 native bool KPlan_Info(int client, float o[8]);
+native void KPlan_Who(int client, int account);
+native int KPlan_WhoSave(const char[] path);
+native int KPlan_WhoLoad(const char[] path);
+native bool KPlan_WhoInfo(int client, float o[4]);
 
 ConVar g_cvPlan, g_cvPlanN;
-bool g_PlanOk;
+bool g_PlanOk, g_PlanWho, g_PlHold[MAXPLAYERS + 1];
+int g_WhoN;
 int g_PlanTk, g_PlanUsed[2], g_PlanNot;
 float g_PlanSum, g_PlanMax, g_PlSp[4];
 int g_PlSpN[4], g_PlBump[4];
@@ -31,11 +36,25 @@ void PlanMap()
 	DataPath(path, sizeof(path), "kpn");
 	if (!FileExists(path)) return;
 	g_PlanOk = KPlan_Load(path);
+	// what each player does as a hider (kept on the server only)
+	g_PlanWho = GetFeatureStatus(FeatureType_Native, "KPlan_Who") == FeatureStatus_Available;
+	if (g_PlanWho) { DataPath(path, sizeof(path), "who"); g_WhoN = KPlan_WhoLoad(path); }
+}
+
+void PlanSave()
+{
+	if (!g_PlanOk || !g_PlanWho) return;
+	char path[PLATFORM_MAX_PATH];
+	DataPath(path, sizeof(path), "who");
+	g_WhoN = KPlan_WhoSave(path);
 }
 
 public Action Cmd_PlanInfo(int args)
 {
 	if (args) PlanMap();
+	int hold; for (int i = 1; i <= MaxClients; i++) if (g_PlHold[i] && IsClientInGame(i)) hold++;
+	PrintToServer("holding a way out now %d | players known %d", hold, g_WhoN);
+	for (int i = 1; g_PlanWho && i <= MaxClients; i++) if (IsClientInGame(i) && !IsFakeClient(i)) { float w[4]; if (KPlan_WhoInfo(i, w)) PrintToServer("  %N: %.0f habits, near %.0f, turned back %.0f", i, w[1], w[2], w[3]); }
 	PrintToServer("planner ok %d on %d | plans %d not %d | %.2f ms a tick, most %.1f | speed old T %.0f CT %.0f, planner T %.0f CT %.0f | bumps/min old %.1f %.1f planner %.1f %.1f", g_PlanOk, g_cvPlan.IntValue, g_PlanUsed[0] + g_PlanUsed[1], g_PlanNot, g_PlanTk ? g_PlanSum * 1000.0 / g_PlanTk : 0.0, g_PlanMax * 1000.0,
 		PSp(0), PSp(1), PSp(2), PSp(3), PBu(0), PBu(1), PBu(2), PBu(3));
 	g_PlanUsed[0] = g_PlanUsed[1] = g_PlanNot = g_PlanTk = 0; g_PlanSum = g_PlanMax = 0.0;
@@ -59,6 +78,7 @@ void PlanFrame()
 	for (int i = 1; i <= MaxClients; i++) {
 		if (!IsClientInGame(i) || GetClientTeam(i) < 2) continue;
 		if (!IsPlayerAlive(i) || g_Practice[i]) { KPlan_Gone(i); continue; }
+		if (g_PlanWho) KPlan_Who(i, IsFakeClient(i) ? 0 : GetSteamAccountID(i));
 		MoveType mt = GetEntityMoveType(i);
 		GetClientAbsOrigin(i, p); GetEntPropVector(i, Prop_Data, "m_vecAbsVelocity", v);
 		if (g_Bot[i]) a[1] = g_Yaw[i]; else GetClientEyeAngles(i, a);
@@ -83,9 +103,10 @@ void PlanCount(int c, bool planned)
 bool PlanRun(int c, int &buttons, float vel[3])
 {
 	float o[8], t = GetEngineTime();
-	bool ok = KPlan_Run(c, 2, g_cvPlanN.IntValue, o);
+	int ok = KPlan_Run(c, 2, g_cvPlanN.IntValue, o);
 	t = GetEngineTime() - t;
 	g_PlanSum += t; if (t > g_PlanMax) g_PlanMax = t;
+	g_PlHold[c] = ok == 2;
 	if (!ok) { g_PlanNot++; return false; }
 	g_PlanUsed[GetClientTeam(c) == CS_TEAM_CT ? 1 : 0]++;
 	// he presses what the planner says; the old way of thinking starts afresh when it is needed again
