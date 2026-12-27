@@ -28,7 +28,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Bot (CS:GO)",
 	author = "KAYTOS",
 	description = "Learning Hide'n'Seek bot",
-	version = "0.11.1",
+	version = "0.12.0",
 	url = "https://kaytos.xyz"
 };
 
@@ -159,6 +159,7 @@ float g_LostAt[MAXPLAYERS + 1], g_LostPos[MAXPLAYERS + 1][3];
 #include "kaytos_bot_takes.inc"
 #include "kaytos_bot_hunts.inc"
 #include "kaytos_bot_teach.inc"
+#include "kaytos_bot_five.inc"
 #include "kaytos_bot_tune.inc"
 #include "kaytos_bot_avoid.inc"
 
@@ -179,8 +180,9 @@ public void OnPluginStart()
 {
 	g_cvOn = CreateConVar("kt_bot", "1", "1 = players may add the HNS bot (!bot)", _, true, 0.0, true, 1.0);
 	g_cvPractice = CreateConVar("kt_bot_practice", "6", "How many bots practise alone while the server is empty (0 = none)", _, true, 0.0, true, 10.0);
-	g_cvSelf = CreateConVar("kt_bot_selfplay", "2", "Empty server: 0 = only practise ways, 1 = two against two, 2 = practise, two against two and three after one in turns of 10 minutes, 3 = three after one", _, true, 0.0, true, 3.0);
+	g_cvSelf = CreateConVar("kt_bot_selfplay", "2", "Empty server: 0 = only practise ways, 1 = two against two, 2 = practise, two against two and three after one in turns of 10 minutes, 3 = three after one, 4 = five against five; 2 plays that too", _, true, 0.0, true, 4.0);
 	g_cvSelf.SetBounds(ConVarBound_Upper, true, 3.0);
+	g_cvSelf.SetBounds(ConVarBound_Upper, true, 4.0);          // a reload keeps the old limits
 	g_cvMax = CreateConVar("kt_bot_max", "3", "Most bots at the same time", _, true, 0.0, true, 8.0);
 	g_cvLearn = CreateConVar("kt_bot_learn", "1", "1 = learn ways and tricks from players", _, true, 0.0, true, 1.0);
 	g_cvDebug = CreateConVar("kt_bot_debug", "0", "1 = tell what the bot does in the server console", _, true, 0.0, true, 2.0);
@@ -199,6 +201,10 @@ public void OnPluginStart()
 	RegServerCmd("kt_botstudy", Cmd_Study, "Learn from a recording: kt_botstudy <file in data/kt_moves>");
 	g_cvBrTest = CreateConVar("kt_bot_braintest", "0", "Tests: bots among themselves use another setting every life, times in logs/kt_brain.log");
 	g_cvAvoid = CreateConVar("kt_bot_avoid", "1", "Look ahead all the time and go round what is in the way");
+	g_cvSplit = CreateConVar("kt_bot_split", "-1", "Seekers go for hiders in groups of this many, 0 = all for one, -1 = what they found best");
+	g_cvSplit.SetBounds(ConVarBound_Lower, false); g_cvSplit.IntValue = -1;
+	g_cvFive = CreateConVar("kt_five", "0", "Set by the plugin: a game of five against five with bots runs");
+	RegConsoleCmd("sm_5v5", Cmd_Five, "Fill both teams to five with bots: !5v5, !5v5 off");
 	g_cvTune = CreateConVar("kt_bot_tune", "1", "Learn tactics while playing among themselves");
 	g_cvFast = CreateConVar("kt_bot_fast", "4", "Nobody here: the bots practise at this many times the normal speed (1 = off)", _, true, 1.0, true, 10.0);
 	g_cvBrain = CreateConVar("kt_bot_brain", "3", "Use what the simulation learned: 1 hiders, 2 seekers, 3 both, 0 off", _, true, 0.0, true, 3.0);
@@ -308,6 +314,7 @@ void LoadMap()
 	LoadLessons();
 	LoadBrain();
 	LoadTune();
+	LoadPlans();
 	WriteNav();
 	g_CheckAt = g_Blocked = 0;
 	g_Ready = true;
@@ -829,7 +836,7 @@ void Frame()
 	if (g_Ready) { StudyFrame(); LookTakes(); }
 	if (g_Ready && g_CheckAt < g_N) CheckMap();
 	if (!g_Ready || !g_JobRun) return;
-	int budget = g_cvBudget.IntValue, set = g_JobSet;
+	int budget = g_Match || g_FiveOn ? g_cvBudget.IntValue * 2 : g_cvBudget.IntValue, set = g_JobSet;
 	static float step[8] = { 0.064, 0.0905, 0.064, 0.0905, 0.064, 0.0905, 0.064, 0.0905 };
 	bool found = false;
 	while (g_HeapN > 0 && budget-- > 0) {
@@ -950,6 +957,14 @@ int Nearest(int goal, int self)
 // A seeker's search is done. First how long he needs to the hider; if that is long, where the hider can be in the
 // next seconds, and from that a place to cut him off. With two seekers one hunts and the other closes the way out.
 bool ChaseDone(int bot, int set)
+{
+	UseTeam(bot);
+	bool done = ChaseDo(bot, set);
+	StoreTeam();
+	return done;
+}
+
+bool ChaseDo(int bot, int set)
 {
 	int e = g_Enemy[bot], en = set ? g_ChaseTo[bot] : g_JobGoal;             // he runs on while this is worked out
 	if (!e || en < 0 || !IsClientInGame(e) || !IsPlayerAlive(e)) return false;
@@ -1109,7 +1124,7 @@ public void OnClientPutInServer(int client)
 	SetClientName(client, name);
 }
 
-public void OnClientDisconnect(int client) { g_Bot[client] = false; if (g_Hunter == client) g_Hunter = 0; if (g_Target == client) g_Target = 0; for (int i = 1; i <= MaxClients; i++) if (g_Enemy[i] == client) g_Enemy[i] = 0; if (g_JobBot == client) g_JobRun = false; }
+public void OnClientDisconnect(int client) { g_Bot[client] = false; g_TgOf[client] = g_TmHunter[client] = 0; for (int i = 1; i <= MaxClients; i++) { if (g_TmHunter[i] == client) g_TmHunter[i] = 0; if (g_TgOf[i] == client) g_TgOf[i] = 0; } if (g_Hunter == client) g_Hunter = 0; if (g_Target == client) g_Target = 0; for (int i = 1; i <= MaxClients; i++) if (g_Enemy[i] == client) g_Enemy[i] = 0; if (g_JobBot == client) g_JobRun = false; }
 
 public Action Hook_Damage(int victim, int &attacker, int &inflictor, float &damage, int &type)
 {
@@ -1148,7 +1163,7 @@ public void Event_Death(Event e, const char[] n, bool d)
 	int c = GetClientOfUserId(e.GetInt("userid")), by = GetClientOfUserId(e.GetInt("attacker"));
 	if (c && by && by != c && IsClientInGame(by)) HuntEnd(c, by);
 	if (c && by && by != c && IsClientInGame(c) && g_Ready) { float at[3]; GetClientAbsOrigin(c, at); g_HideCaught[BoxOf(at)]++; g_Dirty = true; }
-	if (IsMine(by) && by != c) { g_Caught++; BrTest(true); TuneEnd(); g_StabHit++; if (g_cvDebug.IntValue) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "caught %N", c); }
+	if (IsMine(by) && by != c) { g_Caught++; BrTest(true); TuneEnd(); FiveDeath(c); g_StabHit++; if (g_cvDebug.IntValue) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "caught %N", c); }
 	else if (IsMine(c) && g_cvDebug.IntValue) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "bot died by %d", by);
 	if (IsMine(c)) { if (g_Way[c] >= 0 && g_State[c] == ST_AIR && !GetClientOfUserId(e.GetInt("attacker"))) Result(c, false, "died"); ResetBot(c); }
 }
@@ -1187,18 +1202,20 @@ public Action Timer_Manage(Handle t)
 	if (!g_cvOn.BoolValue || !g_Ready || Blocked()) g_Want = 0;
 	if (!humans && g_Want > 0) g_Want = 0;
 	bool practise = g_Ready && !humans && g_cvPractice.BoolValue && !Blocked();
-	bool self = practise && (g_cvSelf.IntValue == 1 || g_cvSelf.IntValue == 3 || (g_cvSelf.IntValue == 2 && (GetTime() / 600) % 3 > 0));
+	bool self = practise && (g_cvSelf.IntValue == 1 || g_cvSelf.IntValue >= 3 || (g_cvSelf.IntValue == 2 && (GetTime() / 600) % 3 > 0));
 	Hurry(!humans && (practise || self) && !Blocked() && !Watched());       // the Watch page wants to see them as they are
 	HuntKeep();
 	TeachKeep();
 	BrTest(false);
 	TuneKeep();
 	if (g_TcStage >= 2) self = false;
-	int want = self ? 4 : practise ? g_cvPractice.IntValue : g_Want;
+	bool five = self && (g_cvSelf.IntValue == 4 || (g_cvSelf.IntValue == 2 && (GetTime() / 600) % 3 == 1));
+	FiveKeep(five || g_FiveOn);
+	int want = five ? 10 : self ? 4 : g_FiveOn ? FiveWant() : practise ? g_cvPractice.IntValue : g_Want;
 	if (self) practise = false;
 	if (g_TcStage && want < 3) want = 3;          // more of them learn faster
 	g_Self = self;
-	if (!practise && !self && want > g_cvMax.IntValue) want = g_cvMax.IntValue;
+	if (!practise && !self && !g_FiveOn && want > g_cvMax.IntValue) want = g_cvMax.IntValue;
 	if (want > have) {
 		static ConVar stop, after, control, kick;
 		if (stop == null) {
@@ -1228,6 +1245,7 @@ public Action Timer_Manage(Handle t)
 		if (g_Practice[i] != learns) { g_Practice[i] = learns; ResetBot(i); g_PracticeWay = -1; }
 		int team = GetClientTeam(i);
 		if (team != CS_TEAM_T && team != CS_TEAM_CT) CS_SwitchTeam(i, CS_TEAM_CT);
+		if (g_Match) { g_DeadFor[i] = 0; continue; }           // five against five: out is out until the next game
 		// a bot that joins a running game has to be put in; rounds (public) let him wait for the next one
 		if (IsPlayerAlive(i)) g_DeadFor[i] = 0;
 		else if (++g_DeadFor[i] >= 2 && (learns || !g_Mix || KMix_GetMode() == KMODE_TRAINING || KMix_GetMode() == KMODE_DM)) CS_RespawnPlayer(i);
@@ -1243,7 +1261,7 @@ public Action Cmd_Bot(int client, int args)
 	if (!g_Ready) { ReplyToCommand(client, " \x04[KAYTOS]\x01 The bot does not know this map yet. It plays on queue_brick-world2."); return Plugin_Handled; }
 	if (Blocked()) { ReplyToCommand(client, " \x04[KAYTOS]\x01 No bots during a match."); return Plugin_Handled; }
 	if (!g_cvOn.BoolValue) { ReplyToCommand(client, " \x04[KAYTOS]\x01 The bot is switched off."); return Plugin_Handled; }
-	if (StrEqual(a, "off") || StrEqual(a, "0")) { g_Want = 0; PrintToChatAll(" \x04[KAYTOS]\x01 Bot off."); return Plugin_Handled; }
+	if (StrEqual(a, "off") || StrEqual(a, "0")) { g_Want = 0; g_FiveOn = false; PrintToChatAll(" \x04[KAYTOS]\x01 Bot off."); return Plugin_Handled; }
 	// always at his best: there are no easier levels any more
 	bool level = StrEqual(a, "easy") || StrEqual(a, "normal") || StrEqual(a, "hard");
 	if (g_Want && level) { PrintToChatAll(" \x04[KAYTOS]\x01 The bots always play at their best."); return Plugin_Handled; }
@@ -1263,7 +1281,7 @@ void Stats(int client)
 
 public Action Cmd_Info(int args)
 {
-	int t[5], tr[5], good[5], bad[5], low[4], lown[4];
+	int t[6], tr[6], good[6], bad[6], low[4], lown[4];
 	for (int l = 0; l < g_L; l++) {
 		int k = g_WT[l], n = WayTries(l);
 		t[k]++;
@@ -2436,6 +2454,7 @@ int FindEnemy(int c)
 	if (team == CS_TEAM_CT && g_Skill[c] >= 3) {
 		// all of them on one; only somebody right next to him is taken along
 		PickTarget();
+		UseTeam(c);
 		if (g_Target) {
 			float a[3], b[3];
 			GetClientAbsOrigin(c, a);

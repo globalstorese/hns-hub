@@ -109,7 +109,7 @@ void HuntEnd(int c, int by)
 	GetEntPropVector(by, Prop_Data, "m_vecAbsVelocity", w);
 	Doing(c, what, sizeof(what)); Doing(by, his, sizeof(his));
 	FormatEx(line, sizeof(line), "%d,%s,%s,%s,%.1f,%d,%.0f,%.1f,%d,%.0f,%.0f,%.0f,%.0f,%.0f,%d,%s,%s,%.2f,%d", GetTime(), g_Map, Person(c) ? "player" : "bot", Person(by) ? "player" : "bot", secs, g_HnMost[c], g_HnNear[c], g_HnClose[c], g_HnJukes[c], p[0], p[1], p[2],
-		SquareRoot(v[0] * v[0] + v[1] * v[1]), SquareRoot(w[0] * w[0] + w[1] * w[1]), !(GetEntityFlags(c) & FL_ONGROUND), what, his, g_Cover, GetEntityMoveType(c) == MOVETYPE_LADDER);
+		SquareRoot(v[0] * v[0] + v[1] * v[1]), SquareRoot(w[0] * w[0] + w[1] * w[1]), !(GetEntityFlags(c) & FL_ONGROUND), what, his, g_TmCover[c], GetEntityMoveType(c) == MOVETYPE_LADDER);
 	f.WriteLine("%s", line);
 	delete f;
 	g_HnSaved++;

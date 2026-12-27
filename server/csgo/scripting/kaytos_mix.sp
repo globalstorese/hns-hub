@@ -883,6 +883,10 @@ void DmKilled(int victim, int killer) {
 		CreateTimer(g_cvDmRespawn.FloatValue, Timer_Respawn, GetClientUserId(victim), TIMER_FLAG_NO_MAPCHANGE);
 		return;
 	}
+	// !5v5 (kaytos_bot): no changing sides, and out until that game is over
+	static ConVar five;
+	if (five == null) five = FindConVar("kt_five");
+	if (five != null && five.IntValue) return;
 	if (killer != victim && IsValidPlayer(killer)) {
 		if (GetClientTeam(killer) == CS_TEAM_CT) {
 			CS_SwitchTeam(killer, CS_TEAM_T);

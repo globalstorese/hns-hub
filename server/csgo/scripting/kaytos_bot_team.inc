@@ -16,9 +16,97 @@ int g_CoverN, g_Holds;
 ConVar g_cvBox;
 float g_Cover;                                  // how much of his ways out is closed, 0 - 1
 int g_Target, g_Hunter, g_BoxedN;
-float g_TargetAt;
 int g_HabAcc[PEOPLE], g_HabCount;
 int g_Hab[PEOPLE][HABITS];
+
+// one team for every hider they are after: who hunts him, how much of his ways out is closed
+int g_Swaps, g_TgOf[MAXPLAYERS + 1], g_TmHunter[MAXPLAYERS + 1];
+float g_TmCover[MAXPLAYERS + 1], g_TmCoverAt[MAXPLAYERS + 1], g_TmPress[MAXPLAYERS + 1], g_TmHold[MAXPLAYERS + 1];
+int g_Split = 2, g_BoxOn = 1;               // what is used now; matches among themselves try others
+ConVar g_cvSplit;
+
+// the numbers of this seeker's team, for the functions below - and back again
+void UseTeam(int c)
+{
+	int t = g_TgOf[c];
+	if (t && (!IsClientInGame(t) || !IsPlayerAlive(t) || GetClientTeam(t) != CS_TEAM_T)) t = 0;
+	g_Target = t; g_Hunter = t ? g_TmHunter[t] : 0;
+	if (g_Hunter && (!IsClientInGame(g_Hunter) || !IsPlayerAlive(g_Hunter))) g_Hunter = 0;
+	g_Cover = g_TmCover[t]; g_CoverAt = g_TmCoverAt[t]; g_PressTill = g_TmPress[t]; g_HoldFrom = g_TmHold[t];
+}
+void StoreTeam() { int t = g_Target; g_TmCover[t] = g_Cover; g_TmCoverAt[t] = g_CoverAt; g_TmPress[t] = g_PressTill; g_TmHold[t] = g_HoldFrom; }
+
+// how long from one player to another
+float TeamWay(int a, int b)
+{
+	float p[3], q[3];
+	GetClientAbsOrigin(a, p); GetClientAbsOrigin(b, q);
+	float d = (Flat(p, q) + FloatAbs(p[2] - q[2]) * 1.5) / 265.0;
+	if (g_BrN < 1) return d;
+	int x = BrZone(a), y = BrZone(b);
+	if (x < 0 || y < 0) return d + 1.0;
+	float w = BrD(x, y);
+	return w > 10.0 ? 10.0 + d : w > d ? w : d;
+}
+
+// Who takes whom. In a simulated five against five the whole team after one hider caught all five in 43% of the
+// games, in pairs (with the odd one out helping) in 86%. Real players in the team count where they are chasing already.
+void PickTarget()
+{
+	static float next;
+	float now = GetGameTime();
+	if (now < next && now > next - 1.0) return;
+	next = now + 0.4;
+	int ct[16], t[16], nc, nt, to[16];
+	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i) && IsPlayerAlive(i)) {
+		if (GetClientTeam(i) == CS_TEAM_CT && nc < 16) { to[nc] = -1; ct[nc++] = i; }
+		else if (GetClientTeam(i) == CS_TEAM_T && nt < 16) t[nt++] = i;
+	}
+	if (!nc || !nt) return;
+	static float d[16][16];
+	int used[16], left = nc, last = -1, size = g_Split < 1 ? nc : g_Split;
+	for (int i = 0; i < nc; i++) for (int j = 0; j < nt; j++) { d[i][j] = TeamWay(ct[i], t[j]); if (g_TgOf[ct[i]] == t[j]) d[i][j] *= 0.6; }
+	// a person decides himself: he is after the one nearest to him
+	for (int i = 0; i < nc; i++) if (!IsMine(ct[i])) { int b; for (int j = 1; j < nt; j++) if (d[i][j] < d[i][b]) b = j; to[i] = b; used[b]++; left--; }
+	while (left > 0) {
+		bool open;
+		for (int j = 0; j < nt; j++) if (used[j] < size) open = true;
+		if (last >= 0 && left < size && size > 1) { for (int i = 0; i < nc; i++) if (to[i] < 0) to[i] = last; break; }      // the odd one out helps
+		float bs = FAR;
+		int bj = -1, pick[16], bn;
+		for (int j = 0; j < nt; j++) {
+			if (open && used[j] >= size) continue;
+			int need = open ? size - used[j] : 1, n, tmp[16];
+			bool tk[16];
+			float sum, near = FAR;
+			if (need > left) need = left;
+			for (int q = 0; q < need; q++) {
+				int b = -1;
+				for (int i = 0; i < nc; i++) if (to[i] < 0 && !tk[i] && (b < 0 || d[i][j] < d[b][j])) b = i;
+				if (b < 0) break;
+				tk[b] = true; tmp[n++] = b; sum += d[b][j];
+				if (d[b][j] < near) near = d[b][j];
+			}
+			if (!n) continue;
+			sum = near + sum / n * 0.5;
+			if (sum < bs) { bs = sum; bj = j; bn = n; for (int q = 0; q < n; q++) pick[q] = tmp[q]; }
+		}
+		if (bj < 0) break;
+		for (int q = 0; q < bn; q++) to[pick[q]] = bj;
+		used[bj] += bn; left -= bn; last = bj;
+	}
+	for (int i = 0; i < nc; i++) if (to[i] >= 0) {
+		int c = ct[i], was = g_TgOf[c];
+		if (was != t[to[i]]) { g_TgOf[c] = t[to[i]]; g_CutTo[c] = -1; g_Swaps++; }
+	}
+	// in every team the nearest hunts; no swapping back and forth
+	for (int j = 0; j < nt; j++) {
+		float bs = FAR;
+		int h;
+		for (int i = 0; i < nc; i++) if (to[i] == j) { float w = TeamWay(ct[i], t[j]) * (g_TmHunter[t[j]] == ct[i] ? 0.7 : 1.0); if (w < bs) { bs = w; h = ct[i]; } }
+		g_TmHunter[t[j]] = h;
+	}
+}
 
 int HabitBox(const float p[3])
 {
@@ -110,59 +198,6 @@ void LoadHabits()
 	delete f;
 }
 
-// The hider they all go for now: the one they reach soonest together. They stay on him until he is caught or it
-// has taken too long.
-void PickTarget()
-{
-	float now = GetGameTime(), bs = FAR, p[3], q[3];
-	int best;
-	static float next;
-	if (now < next && now > next - 1.0 && g_Target && IsClientInGame(g_Target) && IsPlayerAlive(g_Target) && GetClientTeam(g_Target) == CS_TEAM_T) return;
-	next = now + 0.4;
-	for (int t = 1; t <= MaxClients; t++) {
-		if (!IsClientInGame(t) || !IsPlayerAlive(t) || GetClientTeam(t) != CS_TEAM_T) continue;
-		GetClientAbsOrigin(t, q);
-		float near = FAR, sum;
-		int n;
-		for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i) && IsPlayerAlive(i) && GetClientTeam(i) == CS_TEAM_CT) {
-			GetClientAbsOrigin(i, p);
-			float d = Flat(p, q) + FloatAbs(p[2] - q[2]) * 1.5;
-			if (d < near) near = d;
-			sum += d; n++;
-		}
-		if (!n) continue;
-		float s = near + sum / n * 0.5;
-		if (t == g_Target && now - g_TargetAt < 20.0) s = s * 0.5 - 100.0;
-		if (s < bs) { bs = s; best = t; }
-	}
-	if (best != g_Target || now - g_TargetAt > 20.0) { g_Target = best; g_TargetAt = now; g_Hunter = 0; }
-	if (!best) return;
-	// the nearest hunts; no swapping back and forth
-	GetClientAbsOrigin(best, q);
-	bs = FAR;
-	int h;
-	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i) && IsPlayerAlive(i) && GetClientTeam(i) == CS_TEAM_CT) {
-		GetClientAbsOrigin(i, p);
-		float d = Flat(p, q) + FloatAbs(p[2] - q[2]) * 1.5;
-		if (i == g_Hunter) d *= 0.7;
-		if (d < bs) { bs = d; h = i; }
-	}
-	g_Hunter = h;
-	if (g_cvDebug.IntValue) {
-		static float said;
-		if (now - said > 1.0 || now < said) {
-			said = now;
-			float x[3];
-			GetClientAbsOrigin(h, x);
-			for (int i = 1; i <= MaxClients; i++) if (i != h && IsClientInGame(i) && IsPlayerAlive(i) && GetClientTeam(i) == CS_TEAM_CT) {
-				GetClientAbsOrigin(i, p);
-				float a1 = RadToDeg(ArcTangent2(x[1] - q[1], x[0] - q[0])), a2 = RadToDeg(ArcTangent2(p[1] - q[1], p[0] - q[0]));
-				LogToFileEx("addons/sourcemod/logs/kt_bot.log", "BOX hunter %.0f blocker %.0f angle %.0f", Flat(x, q), Flat(p, q), FloatAbs(Norm(a1 - a2)));
-			}
-		}
-	}
-}
-
 // Both searches are done (his own, and the one round the hider): the way out that is worth most to close, of those
 // nobody else closes. -1 if there is none he can reach in time.
 int CloseExit(int bot, int e)
@@ -172,7 +207,7 @@ int CloseExit(int bot, int e)
 	int mates;
 	GetClientAbsOrigin(e, ep);
 	for (int i = 1; i <= MaxClients && mates < 8; i++) if (i != bot && IsClientInGame(i) && IsPlayerAlive(i) && GetClientTeam(i) == CS_TEAM_CT) {
-		hunts[mates] = i == g_Hunter || !IsMine(i);
+		hunts[mates] = i == g_Hunter || !IsMine(i) || g_TgOf[i] != g_Target;
 		if (!hunts[mates] && g_CutTo[i] >= 0) NodePos(g_CutTo[i], pos[mates++]); else { hunts[mates] = true; GetClientAbsOrigin(i, pos[mates++]); }
 	}
 	float hx, hy, hl;
@@ -230,7 +265,7 @@ int Shadow(int bot, int e)
 {
 	float now = GetGameTime(), T0 = g_Far0[bot];
 	bool brain = Brain(2);
-	if (!g_cvBox.BoolValue || T0 < (brain ? g_BrC[10] : 0.9) || T0 > (brain ? g_BrC[11] : 2.8) || now < g_PressTill || now - g_CoverAt > 1.5) return -1;
+	if (!g_cvBox.BoolValue || !g_BoxOn || T0 < (brain ? g_BrC[10] : 0.9) || T0 > (brain ? g_BrC[11] : 2.8) || now < g_PressTill || now - g_CoverAt > 1.5) return -1;
 	if (g_HoldFrom <= 0.0 || now - g_HoldFrom > 12.0) g_HoldFrom = now;
 	if (g_Cover > (brain ? g_BrC[8] : 0.68) || now - g_HoldFrom > (brain ? g_BrC[9] : 6.0)) { g_PressTill = now + 4.0; g_HoldFrom = 0.0; return -1; }
 	float ep[3], bp[3], q[3], hx, hy, hl;

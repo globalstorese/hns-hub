@@ -44,8 +44,8 @@ void TuneKeep()
 	if (!g_BrN) return;
 	int t, ts, cts;
 	for (int i = 1; i <= MaxClients; i++) if (IsMine(i) && IsPlayerAlive(i)) { if (GetClientTeam(i) == CS_TEAM_T) { t = i; ts++; } else cts++; }
-	if (!g_cvTune.BoolValue || !g_Self || g_People) {
-		if (g_TuKind != -2) { g_TuKind = -2; TuneSet(1, TuneWon(1), false); TuneSet(2, TuneWon(2), false); }
+	if (!g_cvTune.BoolValue || !g_Self || g_People || g_FiveTime) {
+		if (g_TuKind != -2) { g_TuKind = -2; TuneSet(1, TuneWon(1), false); SetPlan(BestPlan()); }
 		return;
 	}
 	float now = GetGameTime();
