@@ -192,6 +192,7 @@ public void OnPluginStart() {
 	AddNormalSoundHook(Hook_Sound);
 
 	RegConsoleCmd("sm_mix", Cmd_Console_Mix, "Hide'n'Seek match menu");
+	RegServerCmd("kt_dm", Cmd_ServerDm, "Training to deathmatch (the bots ask for it: nobody can be hurt in training)");
 
 	g_fwMatchStarted = new GlobalForward("KMix_OnMatchStarted", ET_Ignore);
 	g_fwKnifeStart = new GlobalForward("KMix_OnKnifeRoundStart", ET_Ignore);
@@ -1587,6 +1588,11 @@ public void Cmd_PubMode(int client, const char[] args) {
 	if (g_Mode != KMODE_TRAINING && g_Mode != KMODE_DM) { Chat(client, "Please, disable other mode to enable public mode."); return; }
 	ChatAll("\x0B%N\x01 has activated \x0Bpublic\x01 mode.", client);
 	PubStart();
+}
+
+public Action Cmd_ServerDm(int args) {
+	if (g_Mode == KMODE_TRAINING) DmStart();
+	return Plugin_Handled;
 }
 
 public void Cmd_DmMode(int client, const char[] args) {

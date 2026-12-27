@@ -182,6 +182,9 @@ public Action Cmd_Hunt(int c, int args)
 	return Plugin_Handled;
 }
 
+// after a start of the server the mode is training, where nobody can be hurt: deathmatch it is (does nothing in any other mode)
+void NeedDm() { if (CommandExists("kt_dm")) ServerCommand("kt_dm"); }
+
 void HuntOn(int c, int want)
 {
 	g_HuntT = GetClientUserId(c);
@@ -189,6 +192,7 @@ void HuntOn(int c, int want)
 	g_HuntN = want; g_Want = want + (g_HuntTest ? 1 : 0);
 	g_HnBest = 0.0; g_HnTries = 0; g_HnBorn = 0.0; g_HnGo = GetGameTime() + HEADSTART;
 	if (GetClientTeam(c) != CS_TEAM_T) { if (GetClientTeam(c) < 2) ChangeClientTeam(c, CS_TEAM_T); else CS_SwitchTeam(c, CS_TEAM_T); }
+	NeedDm();
 	CS_RespawnPlayer(c);
 }
 
