@@ -5,12 +5,12 @@ let ckToken = 0;
 const ckCall = (path) => hns.account.call('GET', path);
 const ckNum = (n) => Number(n || 0).toLocaleString('en-US');
 
-function ckRing(you, bot, id) {
+function ckRing(you, bot, id, who = 'bots') {
   const R = 74, r = 56, C = 2 * Math.PI * R, c = 2 * Math.PI * r;
   const arc = (rad, len, p, cls) => `<circle class="${cls}" cx="90" cy="90" r="${rad}" stroke-dasharray="${(len * Math.min(100, p) / 100).toFixed(1)} ${len.toFixed(1)}" transform="rotate(-90 90 90)"/>`;
-  return `<svg class="ck-ring ${id}" viewBox="0 0 180 180" role="img" aria-label="Player ${you}%, bots ${bot}%">
+  return `<svg class="ck-ring ${id}" viewBox="0 0 180 180" role="img" aria-label="Player ${you}%, ${who} ${bot}%">
     <circle class="tr" cx="90" cy="90" r="${R}"/><circle class="tr" cx="90" cy="90" r="${r}"/>${arc(R, C, bot, 'bot')}${arc(r, c, you, 'you')}
-    <text x="90" y="92" class="big">${you}%</text><text x="90" y="112" class="sub">bots ${bot}%</text></svg>`;
+    <text x="90" y="92" class="big">${you}%</text><text x="90" y="112" class="sub">${who} ${bot}%</text></svg>`;
 }
 // two rows of bars on one scale: him and the bots
 function ckBars(title, labels, you, bot, note) {
@@ -37,14 +37,14 @@ function ckMoves(kind, d) {
   </section>`;
 }
 function ckStabs(d) {
-  const y = d.you, b = d.bot;
+  const y = d.you;
   return `<section class="card ck-card"><header><h2>Knife stabs</h2>${ckTag(d.judge)}</header>
-    <div class="ck-top">${ckRing(y.fastPct, b.fastPct || 0, d.judge.id)}
+    <div class="ck-top">${ckRing(y.fastPct, 100, d.judge.id, 'knife bot')}
       <div class="ck-side"><p class="ck-lead"><b>${y.fastPct}%</b> of the stabs come within 16 ms after the enemy is in reach</p>
       ${ckFacts([['Stabs near an enemy', ckNum(y.n), null], ['Hits', ckNum(y.hits), null], ['Too early', ckNum(y.early), null], ['View snapped and back', ckNum(y.back), null]])}</div></div>
     ${ckScore(d.judge)}
     <h3>Why</h3>${ckWhy(d.judge.reasons)}
-    ${y.fresh ? ckBars('Ticks from "in reach" to the stab', ['0', '1', '2', '3-4', '5-8', '9-16', '17-32', '33+'], y.react, b.react, 'One tick is 7.8 ms. The enemy counts where he was on the player\'s screen, so ping is already taken out.') : ''}
+    ${y.fresh ? ckBars('Ticks from "in reach" to the stab', ['0', '1', '2', '3-4', '5-8', '9-16', '17-32', '33+'], y.react, [1, 0, 0, 0, 0, 0, 0, 0], 'Grey is a knife bot that stabs the moment somebody is in reach. One tick is 7.8 ms. The enemy counts where he was on the player\'s screen, so ping is already taken out.') : ''}
   </section>`;
 }
 
@@ -76,7 +76,7 @@ async function screenChecker(id) {
     try { const st = await hns.account.status(); mine = st && st.account; } catch { mine = null; }
     if (!alive()) return;
     body.innerHTML = `${mine ? `<a class="card ck-mine" href="#/checker/${encodeURIComponent(mine.steamid)}">${avatar(mine.name, 'sm', mine.avatar)}<span><b>Check yourself</b><small>${esc(mine.name)}</small></span></a>` : ''}<h2 class="ck-h">Played last</h2><div class="ck-grid" id="ck-last"><p class="muted">Loading…</p></div>
-      <section class="card ck-how"><h2>How it works</h2><p>The CS:GO server counts every landing, every tapped duck and every stab in ticks of 7.8 ms. The bots go through the same counting, so they show what a machine does. The Checker looks at how often a player is perfect, how his presses are spaced and how he misses.</p><p>It is a hint, not a proof. Nobody is banned by it.</p></section>`;
+      <section class="card ck-how"><h2>How it works</h2><p>The CS:GO server counts every landing, every tapped duck and every stab in ticks of 7.8 ms. The bots on the server go through the same counting, so they show what a machine does with bhops and gstrafes. Stabs are compared with a knife bot that stabs the moment somebody is in reach. The Checker looks at how often a player is perfect, how his presses are spaced and how he misses.</p><p>It is a hint, not a proof. Nobody is banned by it.</p></section>`;
     try { const r = await ckCall('/check'); if (!alive()) return; document.getElementById('ck-last').innerHTML = r.players.length ? r.players.map(ckRow).join('') : '<p class="muted">Nobody has been counted yet. Play on the CS:GO server and you are the first.</p>'; } catch (err) { if (alive()) document.getElementById('ck-last').innerHTML = `<p class="muted">${esc(cleanError(err))}</p>`; }
     return;
   }
