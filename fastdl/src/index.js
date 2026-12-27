@@ -19,6 +19,8 @@ export default {
         }
       });
     }
+    // models and pictures of the CS:GO server (KAYTOS shirts) are small: public/csgo/
+    if (/^\/csgo\/(models|materials)\//.test(url.pathname)) return env.ASSETS.fetch(request);
     if (url.pathname.startsWith('/csgo/')) return new Response('Not found', { status: 404 });
     return env.ASSETS.fetch(request);
   }

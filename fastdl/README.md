@@ -15,3 +15,5 @@ CS:GO maps are bigger than the 25 MB a static file may be here, so they live on 
 `csgo-maps` branch of this repo (`maps/<map>.bsp` for the game server, `maps/<map>.bsp.bz2`
 for players) and `src/index.js` streams `/csgo/maps/<file>` from there. On the CS:GO server:
 `sv_downloadurl "https://kaytos-fastdl.kevinerza1999.workers.dev/csgo"`.
+
+Small CS:GO files (the KAYTOS shirts) are in `public/csgo/models` and `public/csgo/materials`, each with a `.bz2` next to it.

@@ -91,3 +91,6 @@ The judging is in `api/src/check.js`. The limits are thought out, not measured y
 
 ## !1v5
 `!1v5`: you alone as T against five CT bots at their best (`!1v5 off` ends it, `!hunt` is the same with three). You stay T whatever happens. Every try starts from the spawns, the bots stand still for 5 seconds, and when you are caught the chat says how long you lasted and your longest time. Never during a match. Who is alone on the server is told about it. `kt_hunt_test 1` in the server console lets a bot play the hunted one on an empty server and prints the times.
+
+## Shirts
+`kaytos_shirts.sp`: everybody wears the KAYTOS shirt, CT blue and T red, logo on the back (`kt_shirts 0` switches it off, `kt_shirts_info` shows who wears what). The models are the game's hoodie body with our picture on it, hitboxes equal to the normal T model; made by `tools/shirts/build.py` (paint.py draws the shirt, mdl.py and rend.py read a model and draw a preview). Files are in `fastdl/public/csgo/`, the same ones go into the server's `csgo` folder. A changed file needs a new version in its name (`_v2`), players keep a file they already have. The plugin needs a map change to switch on: players get the files while joining.
