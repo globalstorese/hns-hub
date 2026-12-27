@@ -35,16 +35,17 @@ void RingPut(int c, const float p[3], float yaw, int keys, bool ground)
 void KeepTake(int c, int l)
 {
 	int q = g_WX[l];
-	if (l < g_BaseL || g_WT[l] != WAY_MOVE || g_WV[l] > 300.0) return;
+	bool shown = Teaching(c);
+	if (l < g_BaseL || g_WT[l] != WAY_MOVE || (g_WV[l] > 300.0 && !shown)) return;
 	int tries = WayTries(l), have = g_TakeOf[q];
-	if (g_WV[l] < 235.0 && (tries < 3 || WayRate(l) > 0.6)) return;
-	if (have >= 0 && !(g_Try[l][0] >= 8 && g_Ok[l][0] * 3 < g_Try[l][0])) return;            // the old one works, or is not tried yet
+	if (!shown && g_WV[l] < 235.0 && (tries < 3 || WayRate(l) > 0.6)) return;
+	if (!shown && have >= 0 && !(g_Try[l][0] >= 8 && g_Ok[l][0] * 3 < g_Try[l][0])) return;            // the old one works, or is not tried yet
 	// back from the landing: the flight, then the run on the ground before it
 	int n = g_RgN[c], k = 1, air, run;
 	while (k < n && !(g_RgD[c][((g_RgAt[c] - 1 - k + RING * 2) % RING) * 5 + 4] & 1024)) { k++; air++; }
 	// with the hops before it, back to where he ran on the ground no faster than one can run
 	int calm;
-	while (k < n && run < RUNUP && calm < 26) {
+	while (k < n && run < (shown ? TAKE_LEN - air - 2 : RUNUP) && calm < 26) {
 		int o = ((g_RgAt[c] - 1 - k + RING * 2) % RING) * 5, b = ((g_RgAt[c] - 2 - k + RING * 2) % RING) * 5;
 		float dx = float(g_RgD[c][o] - g_RgD[c][b]) / 16.0 / g_Dt, dy = float(g_RgD[c][o + 1] - g_RgD[c][b + 1]) / 16.0 / g_Dt;
 		calm = g_RgD[c][o + 4] & 1024 && dx * dx + dy * dy < 70000.0 ? calm + 1 : 0;
@@ -162,6 +163,29 @@ bool TakeStart(int c, int l)
 	int i;
 	for (i = 0; i < g_TkOff[t] - 14; i++) { if (!(g_TkD[t][i * 5 + 4] & 1024) || !(g_TkD[t][(i + 5) * 5 + 4] & 1024)) continue; TakeVel(t, i, v); float w[3]; TakeVel(t, i + 6, w); if (w[0] * w[0] + w[1] * w[1] < 900.0) continue; if (SquareRoot(v[0] * v[0] + v[1] * v[1]) < 262.0) break; }     // not the part where he stood still
 	if (i >= g_TkOff[t] - 14) return false;                             // he came in faster than one can run
+	if (!g_Practice[c]) {
+		// In a game: get into his run-up at a point that lies ahead, the way he runs anyway. None there: no copy.
+		float at[3], cv[3], w[3], bs = 170.0;
+		GetClientAbsOrigin(c, at); GetEntPropVector(c, Prop_Data, "m_vecAbsVelocity", cv);
+		float cs = SquareRoot(cv[0] * cv[0] + cv[1] * cv[1]);
+		int best = -1;
+		for (int k = i; k < g_TkOff[t] - 14; k += 2) {
+			if (!(g_TkD[t][k * 5 + 4] & 1024)) continue;
+			TakeAt(t, k, p); TakeVel(t, k, w);
+			float ws = SquareRoot(w[0] * w[0] + w[1] * w[1]), x = p[0] - at[0], y = p[1] - at[1], d = SquareRoot(x * x + y * y);
+			if (ws < 60.0 || ws > 268.0 || d < 14.0 || d > bs || FloatAbs(p[2] - at[2]) > 24.0) continue;
+			if ((x * w[0] + y * w[1]) / (d * ws) < 0.88 || (cs > 100.0 && (cv[0] * w[0] + cv[1] * w[1]) / (cs * ws) < 0.5) || FloatAbs(cs - ws) > d * 2.0 + 30.0) continue;
+			bs = d; best = k;
+		}
+		if (best < 0) return false;
+		TakeAt(t, best, p); TakeVel(t, best, v);
+		float hs = SquareRoot(v[0] * v[0] + v[1] * v[1]);
+		g_TkI[c] = best; g_TkUse[c] = t; g_TkPhase[c] = 1; g_TkAgain[c] = 1; g_TkLate[c] = 0;
+		g_Dir[c][0] = v[0] / hs; g_Dir[c][1] = v[1] / hs; g_Dir[c][2] = 0.0;
+		g_TkFrom[c] = p;
+		g_TkOn[c] = true;
+		return true;
+	}
 	TakeAt(t, i, p); TakeVel(t, i, v);
 	float sp = SquareRoot(v[0] * v[0] + v[1] * v[1]);
 	g_TkI[c] = i; g_TkUse[c] = t; g_TkPhase[c] = 0; g_TkAgain[c] = g_TkLate[c] = 0;

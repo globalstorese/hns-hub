@@ -28,7 +28,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Bot (CS:GO)",
 	author = "KAYTOS",
 	description = "Learning Hide'n'Seek bot",
-	version = "0.7.0",
+	version = "0.10.0",
 	url = "https://kaytos.xyz"
 };
 
@@ -100,7 +100,9 @@ int g_Side[MAXPLAYERS + 1];
 float g_SideAt[MAXPLAYERS + 1], g_Turn[MAXPLAYERS + 1], g_Pace[MAXPLAYERS + 1] = { 1.0, ... }, g_Room[MAXPLAYERS + 1];
 bool g_WasAir[MAXPLAYERS + 1], g_JumpHeld[MAXPLAYERS + 1], g_Left[MAXPLAYERS + 1];
 float g_StuckAt[MAXPLAYERS + 1], g_StuckPos[MAXPLAYERS + 1][3];
-int g_StuckN[MAXPLAYERS + 1];
+int g_StuckN[MAXPLAYERS + 1], g_Freed, g_People, g_Stays;
+float g_SlowAt[MAXPLAYERS + 1], g_SlowPos[MAXPLAYERS + 1][3], g_EscTill[MAXPLAYERS + 1], g_EscTo[MAXPLAYERS + 1][3];
+int g_ClimbSide[MAXPLAYERS + 1];
 float g_Climb[MAXPLAYERS + 1];            // how he holds the view on this ladder
 int g_Enemy[MAXPLAYERS + 1], g_EnemyNode[MAXPLAYERS + 1];
 float g_SeenAt[MAXPLAYERS + 1], g_StabAt[MAXPLAYERS + 1];
@@ -117,7 +119,7 @@ bool g_POff[132];
 int g_PStep[132] = { 1, ... };
 bool g_PAir[132], g_PBad[132];
 
-ConVar g_cvOn, g_cvPractice, g_cvMax, g_cvLearn, g_cvDebug, g_cvBudget, g_cvTurn, g_cvQuota, g_cvSelf;
+ConVar g_cvFast, g_cvOn, g_cvPractice, g_cvMax, g_cvLearn, g_cvDebug, g_cvBudget, g_cvTurn, g_cvQuota, g_cvSelf;
 int g_Want;                    // bots asked for by players
 bool g_Mix;
 int g_Caught;
@@ -150,9 +152,12 @@ int g_DeadFor[MAXPLAYERS + 1];
 float g_LostAt[MAXPLAYERS + 1], g_LostPos[MAXPLAYERS + 1][3];
 
 #include "kaytos_bot_routes.inc"
+#include "kaytos_bot_brain.inc"
 #include "kaytos_bot_team.inc"
 #include "kaytos_bot_takes.inc"
 #include "kaytos_bot_hunts.inc"
+#include "kaytos_bot_teach.inc"
+#include "kaytos_bot_tune.inc"
 
 // ---------------------------------------------------------------------------
 // start / files
@@ -189,7 +194,13 @@ public void OnPluginStart()
 	RegServerCmd("kt_botways", Cmd_Ways, "Ways with tries: kt_botways [from]");
 	RegServerCmd("kt_bottakes", Cmd_Takes, "List the copied jumps: kt_bottakes [surf]");
 	RegServerCmd("kt_botstudy", Cmd_Study, "Learn from a recording: kt_botstudy <file in data/kt_moves>");
+	g_cvBrTest = CreateConVar("kt_bot_braintest", "0", "Tests: bots among themselves use another setting every life, times in logs/kt_brain.log");
+	g_cvTune = CreateConVar("kt_bot_tune", "1", "Learn tactics while playing among themselves");
+	g_cvFast = CreateConVar("kt_bot_fast", "4", "Nobody here: the bots practise at this many times the normal speed (1 = off)", _, true, 1.0, true, 10.0);
+	g_cvBrain = CreateConVar("kt_bot_brain", "3", "Use what the simulation learned: 1 hiders, 2 seekers, 3 both, 0 off", _, true, 0.0, true, 3.0);
 	g_cvBox = CreateConVar("kt_bot_box", "1", "1 = the hunter of a team waits at a distance until the ways out are closed", _, true, 0.0, true, 1.0);
+	RegConsoleCmd("sm_teach", Cmd_Teach, "Show the bots a run: !teach, do it, !teach");
+	RegServerCmd("kt_teachtest", Cmd_TeachTest, "Tests: teach them a stored run");
 	RegConsoleCmd("sm_hunt", Cmd_Hunt, "Three bots hunt you: !hunt, !hunt off");
 	g_cvHunt = CreateConVar("kt_hunt", "0", "Userid of the player three bots hunt (set by !hunt; kaytos_mix keeps him T)", FCVAR_DONTRECORD);
 	g_cvHunt.IntValue = 0;
@@ -220,6 +231,7 @@ public void OnMapStart()
 
 public void OnMapEnd()
 {
+	Hurry(false);
 	Save();
 	g_Ready = false;
 	g_Want = 0;
@@ -227,6 +239,7 @@ public void OnMapEnd()
 
 public void OnPluginEnd()
 {
+	Hurry(false);
 	g_cvKeep.IntValue = g_Want;
 	Save();
 	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i) && g_Bot[i]) KickClient(i, "KAYTOS bot off");
@@ -289,6 +302,8 @@ void LoadMap()
 	LoadHabits();
 	LoadTakes();
 	LoadLessons();
+	LoadBrain();
+	LoadTune();
 	WriteNav();
 	g_CheckAt = g_Blocked = 0;
 	g_Ready = true;
@@ -390,6 +405,7 @@ void LoadLearned()
 
 void Save()
 {
+	SaveTune();
 	if (!g_Ready || !g_Dirty) return;
 	g_Dirty = false;
 	SaveHide();
@@ -632,7 +648,7 @@ float WayCost(int l)
 			c = AirLeft(g_Z[g_WA[l]], g_WT[l] == WAY_JUMP ? JUMP_V : 0.0, g_Z[g_WB[l]]);
 			if (g_WT[l] == WAY_JUMP) c += g_WV[l] > 200.0 ? 0.5 : 0.15;
 		}
-		case WAY_UP: c = 0.5 + dz / 260.0;
+		case WAY_UP: c = 0.4 + dz / 330.0;
 		case WAY_DOWN: c = 0.8 - dz / 260.0;
 		case WAY_MOVE: c = g_MoveTime[g_WX[l]] + 0.4;
 		case WAY_SWIM: c = 1.8;
@@ -841,7 +857,8 @@ void Frame()
 			int m = g_WB[l];
 			if (g_Done[m]) continue;
 			float c = d + WayCost(l);
-			if (!set && (g_WT[l] == WAY_MOVE || g_WT[l] == WAY_JUMP) && g_WV[l] > 190.0) c += 0.45;      // may need a run-up: that is a turn
+			if (!set && (g_WT[l] == WAY_MOVE || g_WT[l] == WAY_JUMP) && g_WV[l] > 190.0) c += TurnFor(l, n);
+			if (!set && g_People && g_WT[l] == WAY_MOVE && !Proven(l)) c += 5.0;       // with people only what he has practised
 			if (set && (g_WT[l] == WAY_MOVE || g_WV[l] > 250.0)) c += 1.0;          // few seekers dare that jump
 			if (c < g_D[set][m]) { g_D[set][m] = c; if (set) g_From1[m] = n; else { g_From[m] = n; g_FromWay[m] = l; g_Head[m] = d < 0.45 ? HeadOf(m) : g_Head[n]; } Push(m, c); }
 		}
@@ -865,6 +882,40 @@ void Frame()
 	if (goal >= 0 && g_D[0][goal] < FAR) TakePath(bot, goal);
 	else if (goal >= 0 && (goal = Nearest(goal, SelfNode(bot))) >= 0) TakePath(bot, goal);
 	else { strcopy(g_Why[bot], sizeof(g_Why[]), "no way there"); g_NextPlan[bot] = GetGameTime() + 0.5; }
+}
+
+// A way he can count on. The others he practises when nobody is here.
+bool Proven(int l) { return WayTries(l) >= 3 && WayRate(l) > 0.62; }
+
+// A long jump wants a run-up in its own direction: what it costs to get into that from the way he comes
+float TurnFor(int l, int n)
+{
+	float d[3], a[3], b[3], dx, dy;
+	NodePos(n, a);
+	if (g_WT[l] == WAY_MOVE) d = g_MoveVel[g_WX[l]]; else { NodePos(g_WB[l], b); SubtractVectors(b, a, d); }
+	int q = n;
+	for (int k = 0; k < 6 && g_From[q] >= 0 && g_FromWay[q] < 0; k++) q = g_From[q];
+	if (q != n) { NodePos(q, b); dx = a[0] - b[0]; dy = a[1] - b[1]; }
+	if (dx * dx + dy * dy < 2000.0) { dx = g_JobV[0] * 100.0; dy = g_JobV[1] * 100.0; }
+	float l1 = SquareRoot(dx * dx + dy * dy), l2 = SquareRoot(d[0] * d[0] + d[1] * d[1]);
+	if (l1 < 40.0 || l2 < 1.0) return 0.6;
+	float dot = (dx * d[0] + dy * d[1]) / (l1 * l2);
+	return dot > 0.7 ? 0.1 : dot > 0.3 ? 0.5 : dot > -0.2 ? 1.3 : 2.2;
+}
+
+// A seeker who runs somewhere already: is the old way still nearly as good? Then he stays on it. Turning round all the
+// time because the hider moved a little looks lost, and it is.
+bool StayOn(int bot, int goal)
+{
+	int n = g_PathN[bot], old = g_Goal[bot];
+	if (n <= g_At[bot] + 6 || old < 0 || goal < 0 || g_BrN < 1 || g_BrOf[old] < 0 || g_BrOf[goal] < 0 || g_D[0][goal] < 1.4) return false;
+	float v[3], a[3], b[3];
+	GetEntPropVector(bot, Prop_Data, "m_vecAbsVelocity", v);
+	if (v[0] * v[0] + v[1] * v[1] < 19600.0 || g_Head[goal] > 0.45) return false;       // the new way is straight on: take it
+	float rest;
+	GetClientAbsOrigin(bot, a);
+	for (int k = g_At[bot] + 1; k < n; k++) { NodePos(g_Path[bot][k], b); rest += g_PathWay[bot][k] >= 0 ? WayCost(g_PathWay[bot][k]) : Flat(a, b) / 255.0; a = b; }
+	return rest + BrD(g_BrOf[old], g_BrOf[goal]) < g_D[0][goal] + 1.0 + g_D[0][goal] * 0.12;
 }
 
 int SelfNode(int bot)
@@ -907,7 +958,7 @@ bool ChaseDone(int bot, int set)
 		float w[3];
 		GetEntPropVector(e, Prop_Data, "m_vecAbsVelocity", w);
 		StartSearch(1, en, -1);
-		g_JobFar = blocks ? 5.5 : 3.4;
+		g_JobFar = blocks ? Brain(2) && g_BrC[13] < 5.5 ? g_BrC[13] : 5.5 : 3.4;      // looking further takes too long here
 		g_JobV[0] = w[0] / 280.0; g_JobV[1] = w[1] / 280.0;                  // he has speed too: turning costs him time
 		g_JobLead = w[0] * w[0] + w[1] * w[1] > 22500.0;
 		return true;
@@ -963,14 +1014,18 @@ int PickHide(int bot)
 	for (int i = 1; i <= MaxClients && mates < 8; i++) if (i != bot && IsClientInGame(i) && IsPlayerAlive(i) && GetClientTeam(i) == GetClientTeam(bot)) {
 		if (IsMine(i) && g_PathN[i] > 0 && g_Goal[i] >= 0) NodePos(g_Goal[i], mate[mates++]); else GetClientAbsOrigin(i, mate[mates++]);
 	}
+	bool brain = Brain(1) && BrLook(bot);
 	for (int n = GetRandomInt(0, 4); n < g_N; n += 5) {
 		float me = g_D[0][n], he = g_D[1][n];
 		if (me >= FAR) continue;
 		if (he >= FAR) he = 30.0;
+		int zone = brain ? g_BrOf[n] : -1;
+		if (zone >= 0 && g_BrHe[zone] < he) he = g_BrHe[zone];
 		float lead = he - me;
 		if (he - me * 0.8 - (1.0 - g_Head[n]) * 0.4 > afar && me > 0.8) { afar = he - me * 0.8 - (1.0 - g_Head[n]) * 0.4; any = n; }      // nowhere is safe: at least run
 		if (lead < 0.35 && me > 0.6) continue;
 		float s = (he > 9.0 ? 9.0 : he) + (lead > 3.0 ? 3.0 : lead) * 1.2 - me * 0.35;
+		if (zone >= 0) s = (he > g_BrT[12] ? g_BrT[12] : he) * g_BrT[0] + (lead > g_BrT[11] ? g_BrT[11] : lead) * g_BrT[1] - me * g_BrT[2] - g_BrBad[zone];
 		if (g_Info[n] & (1 << 21)) s -= 4.0;
 		if (n == g_Goal[bot] && me > 1.5) s += 1.0;
 		s -= (1.0 - g_Head[n]) * (g_D[1][n] > 4.0 ? 2.4 : 1.3);                     // not back the way he comes from
@@ -988,6 +1043,7 @@ int PickHide(int bot)
 void TakePath(int bot, int goal)
 {
 	if (g_Way[bot] >= 0) return;               // on a jump: plan again after it
+	if (GetClientTeam(bot) == CS_TEAM_CT && StayOn(bot, goal)) { g_Stays++; g_NextPlan[bot] = GetGameTime() + 0.25; return; }
 	int n = 0, tmp[MAXPATH], way[MAXPATH];
 	for (int q = goal; q >= 0 && n < MAXPATH; q = g_From[q]) { tmp[n] = q; way[n] = g_From[q] >= 0 ? g_FromWay[q] : -1; n++; }
 	// too long: keep the beginning
@@ -1016,6 +1072,21 @@ int Humans()
 }
 
 bool Blocked() { if (!g_Mix) return false; KMixMode m = KMix_GetMode(); return m == KMODE_MIX || m == KMODE_KNIFE; }
+
+// Time runs faster for the bots as long as they are alone. The first who connects gets the normal server at once.
+void Hurry(bool on)
+{
+	static ConVar scale;
+	if (scale == null) { scale = FindConVar("host_timescale"); if (scale == null) return; }
+	float want = on ? g_cvFast.FloatValue : 1.0;
+	if (FloatAbs(scale.FloatValue - want) < 0.01) return;
+	int flags = scale.Flags;
+	scale.Flags = flags & ~(FCVAR_CHEAT | FCVAR_NOTIFY);
+	scale.SetFloat(want, true, false);
+	scale.Flags = flags;
+}
+
+public void OnClientConnected(int client) { if (!IsFakeClient(client)) Hurry(false); }
 
 public void OnClientPutInServer(int client)
 {
@@ -1056,6 +1127,7 @@ void ResetBot(int c)
 	g_EnemyNode[c] = -1;
 	g_Side[c] = 1;
 	g_FakeOn[c] = 0.0;
+	g_EscTill[c] = 0.0;
 	g_CutTo[c] = g_RouteOf[c] = g_HopTo[c] = -1;
 	g_LostAt[c] = GetGameTime();
 }
@@ -1072,7 +1144,7 @@ public void Event_Death(Event e, const char[] n, bool d)
 	int c = GetClientOfUserId(e.GetInt("userid")), by = GetClientOfUserId(e.GetInt("attacker"));
 	if (c && by && by != c && IsClientInGame(by)) HuntEnd(c, by);
 	if (c && by && by != c && IsClientInGame(c) && g_Ready) { float at[3]; GetClientAbsOrigin(c, at); g_HideCaught[BoxOf(at)]++; g_Dirty = true; }
-	if (IsMine(by) && by != c) { g_Caught++; g_StabHit++; if (g_cvDebug.IntValue) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "caught %N", c); }
+	if (IsMine(by) && by != c) { g_Caught++; BrTest(true); TuneEnd(); g_StabHit++; if (g_cvDebug.IntValue) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "caught %N", c); }
 	else if (IsMine(c) && g_cvDebug.IntValue) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "bot died by %d", by);
 	if (IsMine(c)) { if (g_Way[c] >= 0 && g_State[c] == ST_AIR && !GetClientOfUserId(e.GetInt("attacker"))) Result(c, false, "died"); ResetBot(c); }
 }
@@ -1105,14 +1177,21 @@ public Action Timer_Manage(Handle t)
 	if (aa != null && aa.FloatValue > 1.0) g_AirAcc = aa.FloatValue;
 	NoteHiders();
 	int have, humans = Humans();
+	g_People = humans;
 	for (int i = 1; i <= MaxClients; i++) if (IsMine(i)) have++;
 	if (!g_cvOn.BoolValue || !g_Ready || Blocked()) g_Want = 0;
 	if (!humans && g_Want > 0) g_Want = 0;
 	bool practise = g_Ready && !humans && g_cvPractice.BoolValue && !Blocked();
 	bool self = practise && (g_cvSelf.IntValue == 1 || g_cvSelf.IntValue == 3 || (g_cvSelf.IntValue == 2 && (GetTime() / 600) % 3 > 0));
+	Hurry(!humans && (practise || self) && !Blocked());
 	HuntKeep();
+	TeachKeep();
+	BrTest(false);
+	TuneKeep();
+	if (g_TcStage >= 2) self = false;
 	int want = self ? 4 : practise ? g_cvPractice.IntValue : g_Want;
 	if (self) practise = false;
+	if (g_TcStage && want < 3) want = 3;          // more of them learn faster
 	g_Self = self;
 	if (!practise && !self && want > g_cvMax.IntValue) want = g_cvMax.IntValue;
 	if (want > have) {
@@ -1135,17 +1214,18 @@ public Action Timer_Manage(Handle t)
 	}
 	// playing themselves: two against two, or three after one
 	if (self && have == 4) {
-		int ones = g_cvSelf.IntValue == 3 || (g_cvSelf.IntValue == 2 && (GetTime() / 600) % 3 == 2) ? 1 : 2, ts;
+		int ones = g_cvSelf.IntValue == 3 || g_cvSelf.IntValue == 2 ? 1 : 2, ts;
 		for (int i = 1; i <= MaxClients; i++) if (IsMine(i) && GetClientTeam(i) == CS_TEAM_T) ts++;
 		for (int i = 1; i <= MaxClients && ts != ones; i++) if (IsMine(i) && (GetClientTeam(i) == CS_TEAM_T) == (ts > ones)) { CS_SwitchTeam(i, ts > ones ? CS_TEAM_CT : CS_TEAM_T); CS_RespawnPlayer(i); ts += ts > ones ? -1 : 1; }
 	}
 	for (int i = 1; i <= MaxClients; i++) if (IsMine(i)) {
-		if (g_Practice[i] != practise) { g_Practice[i] = practise; ResetBot(i); g_PracticeWay = -1; }
+		bool learns = practise || g_TcStage > 0;
+		if (g_Practice[i] != learns) { g_Practice[i] = learns; ResetBot(i); g_PracticeWay = -1; }
 		int team = GetClientTeam(i);
 		if (team != CS_TEAM_T && team != CS_TEAM_CT) CS_SwitchTeam(i, CS_TEAM_CT);
 		// a bot that joins a running game has to be put in; rounds (public) let him wait for the next one
 		if (IsPlayerAlive(i)) g_DeadFor[i] = 0;
-		else if (++g_DeadFor[i] >= 2 && (practise || !g_Mix || KMix_GetMode() == KMODE_TRAINING || KMix_GetMode() == KMODE_DM)) CS_RespawnPlayer(i);
+		else if (++g_DeadFor[i] >= 2 && (learns || !g_Mix || KMix_GetMode() == KMODE_TRAINING || KMix_GetMode() == KMODE_DM)) CS_RespawnPlayer(i);
 	}
 	return Plugin_Continue;
 }
@@ -1169,7 +1249,7 @@ public Action Cmd_Bot(int client, int args)
 
 void Stats(int client)
 {
-	if (!client) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "checked %d of %d, blocked %d, bumps %d, gs hops %d, no hop: end %d, reach %d, wall %d, hops %d | routes %d run %d, cuts %d, boxes %d of %d, people %d, jukes %d, fakes %d done %d (%d %d %d %d), drifts %d, free hops %d, stabs %d hit %d | rides %d off %d takes %d played %d flown %d made %d, hunts %d, reach %.1f %.1f %.1f %.1f, cover %.2f holds %d | tick %.2f ms, longest %.1f, late %.2f%%, search %.2f ms, longest %.1f", g_CheckAt, g_N, g_Blocked, g_Bumps, g_GsHops, g_Why2[0], g_Why2[1], g_Why2[3], g_Why2[2], g_RN, g_RoutesRun, g_Cuts, g_BoxedN, g_BoxTry, g_HabCount, g_Jukes, g_Fakes, g_FakesDone, g_FakeWhy[0], g_FakeWhy[1], g_FakeWhy[2], g_FakeWhy[3], g_Drifts, g_FreeHops, g_StabN, g_StabHit, g_Rides, g_RidesOff, g_TkN, g_TkPlayed, g_TkFlown, g_TkMade, g_HnSaved, g_Reach[0], g_Reach[1], g_Reach[2], g_Reach[3], g_CoverN ? g_CoverSum / g_CoverN : 0.0, g_Holds, g_FrameSum / (g_FrameN + 1) * 1000.0, g_FrameMax * 1000.0, 100.0 * g_FrameLate / (g_FrameN + 1), g_WorkSum / (g_FrameN + 1) * 1000.0, g_WorkMax * 1000.0);
+	if (!client) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "checked %d of %d, blocked %d, bumps %d, gs hops %d, no hop: end %d, reach %d, wall %d, hops %d | routes %d run %d, cuts %d, boxes %d of %d, people %d, jukes %d, fakes %d done %d (%d %d %d %d), drifts %d, free hops %d, stabs %d hit %d | brain %d %d stays %d freed %d rides %d off %d takes %d played %d flown %d made %d, hunts %d, reach %.1f %.1f %.1f %.1f, cover %.2f holds %d | tick %.2f ms, longest %.1f, late %.2f%%, search %.2f ms, longest %.1f", g_CheckAt, g_N, g_Blocked, g_Bumps, g_GsHops, g_Why2[0], g_Why2[1], g_Why2[3], g_Why2[2], g_RN, g_RoutesRun, g_Cuts, g_BoxedN, g_BoxTry, g_HabCount, g_Jukes, g_Fakes, g_FakesDone, g_FakeWhy[0], g_FakeWhy[1], g_FakeWhy[2], g_FakeWhy[3], g_Drifts, g_FreeHops, g_StabN, g_StabHit, g_BrUsed[0], g_BrUsed[1], g_Stays, g_Freed, g_Rides, g_RidesOff, g_TkN, g_TkPlayed, g_TkFlown, g_TkMade, g_HnSaved, g_Reach[0], g_Reach[1], g_Reach[2], g_Reach[3], g_CoverN ? g_CoverSum / g_CoverN : 0.0, g_Holds, g_FrameSum / (g_FrameN + 1) * 1000.0, g_FrameMax * 1000.0, 100.0 * g_FrameLate / (g_FrameN + 1), g_WorkSum / (g_FrameN + 1) * 1000.0, g_WorkMax * 1000.0);
 	if (!client) { g_FrameSum = g_FrameMax = g_WorkSum = g_WorkMax = 0.0; g_FrameN = g_FrameLate = 0; }
 	int tried, mastered, never;
 	for (int l = 0; l < g_L; l++) if (WayTries(l)) { tried++; float r = WayRate(l); if (r > 0.75) mastered++; if (!WayOks(l) && WayTries(l) > 5) never++; }
@@ -1374,10 +1454,11 @@ void Result(int c, bool ok, const char[] why)
 		GetClientAbsOrigin(c, p); NodePos(g_WA[l], a); NodePos(g_WB[l], b);
 		LogToFileEx("addons/sourcemod/logs/kt_bot.log", "way %d type %d v%.0f var %d %s (%s)%s %.2fs off %.0f z %.0f a %.0f %.0f %.0f b %.0f %.0f %.0f take %.0f %.0f %.0f sp %.0f need %.0f", l, g_WT[l], g_WV[l], v, ok ? "OK" : "FAIL", why, g_WT[l] == WAY_MOVE && g_TakeOf[g_WX[l]] >= 0 ? g_TkOn[c] ? " COPY" : " copy-off" : "", t, Flat(p, b), p[2], a[0], a[1], a[2], b[0], b[1], b[2], g_Take[c][0], g_Take[c][1], g_Take[c][2], g_TakeSp[c], g_WV[l]);
 	}
+	TeachResult(c, l, ok);
 	if (ok && g_WT[l] == WAY_MOVE && v == 0 && g_TakeOf[g_WX[l]] >= 0) g_TkMade++;
 	g_Way[c] = -1;
 	SetState(c, ST_WALK);
-	if (g_Practice[c]) g_PathN[c] = 0;
+	if (g_Practice[c] && !(ok && g_TcStage == 3 && c == Student())) g_PathN[c] = 0;
 	else if (ok) { for (int k = g_At[c]; k < g_PathN[c]; k++) if (g_PathWay[c][k] == l) { g_At[c] = k; break; } }
 	else { g_PathN[c] = 0; g_NextPlan[c] = 0.0; }
 }
@@ -1401,7 +1482,7 @@ void StartWay(int c, int l)
 	g_Run[c] = a;
 	g_TkOn[c] = false;
 	if (g_WT[l] == WAY_MOVE && v == 0 && TakeStart(c, l)) { SetState(c, ST_GO); return; }
-	if (g_WT[l] == WAY_UP) g_Climb[c] = GetRandomFloat(-1.0, 12.0);
+	if (g_WT[l] == WAY_UP) { g_Climb[c] = GetRandomFloat(-50.0, -38.0); g_ClimbSide[c] = GetRandomInt(0, 1) ? 1 : -1; }
 	if (g_WT[l] == WAY_UP) g_Room[c] = RunOut(g_WB[l], -g_LadBox[g_WX[l]][6], -g_LadBox[g_WX[l]][7], 100.0);
 	if (g_WT[l] == WAY_UP || g_WT[l] == WAY_DOWN || g_WT[l] == WAY_SWIM) { SetState(c, ST_GO); return; }
 	Aim(g_WB[l], b);
@@ -1441,7 +1522,9 @@ void StartWay(int c, int l)
 		float have = SquareRoot(vv[0] * vv[0] + vv[1] * vv[1]), need = g_WV[l];
 		bool flow = have > 170.0 && have > need * 0.8 && along > have * 0.35 && back > -12.0;
 		if (flow) { float to[3]; SubtractVectors(b, a, to); to[2] = 0.0; if (NormalizeVector(to, to) > 0.1) { g_Dir[c] = to; } }
-		if (room >= 24.0 && !flow && !(along > 200.0 && back > -8.0 && side < 24.0) && !(back > room - 30.0 && side < 20.0)) { SetState(c, ST_RUNUP); return; }
+		// in a game nobody runs back for it: from where he is, with what he has
+		bool back0 = !g_Practice[c] && have > 120.0 && (g_Run[c][0] - p[0]) * vv[0] + (g_Run[c][1] - p[1]) * vv[1] < 0.0;
+		if (room >= 24.0 && !flow && !back0 && !(along > 200.0 && back > -8.0 && side < 24.0) && !(back > room - 30.0 && side < 20.0)) { SetState(c, ST_RUNUP); return; }
 	}
 	SetState(c, ST_GO);
 }
@@ -1459,6 +1542,37 @@ void MoveBot(int c, int &buttons, float vel[3])
 	if (!ground) g_GsDown[c] = false;
 	if (ground || ladder) g_JumpHeld[c] = false;
 
+	// Not getting anywhere? Two looks a second: he may well be jiggling along a wall, so what counts is how far he got.
+	if (now < g_EscTill[c] && g_Way[c] < 0) {
+		if (Flat(p, g_EscTo[c]) < 20.0) g_EscTill[c] = 0.0;
+		else {
+			WalkTo(c, p, v, g_EscTo[c], vel, buttons);
+			if (ground && sp < 60.0 && g_StuckN[c] > 1) buttons |= IN_JUMP;
+			if (!ground && g_StuckN[c] > 1) buttons |= IN_DUCK;
+			return;
+		}
+	}
+	if (now - g_SlowAt[c] > 0.5 || now < g_SlowAt[c]) {
+		bool same = sp < 95.0 && now - g_SlowAt[c] < 0.7 && GetVectorDistance(p, g_SlowPos[c]) < 38.0 && now > g_WaitTill[c] + 0.4 && !ladder;
+		if (same && g_Way[c] < 0 && g_PathN[c] > g_At[c] + 1) {
+			for (int k = g_At[c]; k < g_PathN[c] && k < g_At[c] + 5; k++) { if (k > g_At[c] && g_PathWay[c][k] >= 0) break; if (g_Bad[g_Path[c][k]] < 60) g_Bad[g_Path[c][k]] += 6; }
+			g_Dirty = true;
+			g_StuckN[c]++;
+			g_Freed++;
+			if (g_cvDebug.IntValue) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "FREE %d at %.0f %.0f %.0f path %d/%d", g_StuckN[c], p[0], p[1], p[2], g_At[c], g_PathN[c]);
+			Escape(c, p);
+			g_PathN[c] = 0; g_HopTo[c] = -1; g_NextPlan[c] = 0.0;
+		} else if (same && g_Way[c] >= 0 && g_State[c] <= ST_GO && !g_TkOn[c] && g_WT[g_Way[c]] != WAY_SWIM && ground && now - g_WayAt[c] > 0.6) {
+			// ran into something on the way to a jump: that run-up does not work, off to something else at once
+			g_StuckN[c]++;
+			g_Freed++;
+			if (g_cvDebug.IntValue) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "FREE %d at %.0f %.0f %.0f from way %d", g_StuckN[c], p[0], p[1], p[2], g_Way[c]);
+			Escape(c, p);
+			Result(c, false, "wall");
+			g_PathN[c] = 0; g_HopTo[c] = -1; g_NextPlan[c] = 0.0;
+		} else if (!same) g_StuckN[c] = 0;
+		g_SlowAt[c] = now; g_SlowPos[c] = p;
+	}
 	// stuck?
 	if (now - g_StuckAt[c] > 1.0) {
 		if (GetVectorDistance(p, g_StuckPos[c]) < 20.0 && (g_PathN[c] > g_At[c] + 1 || g_Way[c] >= 0)) {
@@ -1469,7 +1583,7 @@ void MoveBot(int c, int &buttons, float vel[3])
 			g_PathN[c] = 0;
 			g_NextPlan[c] = 0.0;
 			if (++g_StuckN[c] % 3 == 2) { buttons |= IN_JUMP; }
-		} else g_StuckN[c] = 0;
+		}
 		g_StuckAt[c] = now;
 		g_StuckPos[c] = p;
 	}
@@ -1626,7 +1740,7 @@ void MoveBot(int c, int &buttons, float vel[3])
 		for (int k = at + 1; k < g_PathN[c] && k < at + 14; k++) if (g_PathWay[c][k] >= 0) {
 			float s[3];
 			NodePos(g_Path[c][k - 1], s);
-			if (Flat(p, s) < (g_WT[g_PathWay[c][k]] == WAY_JUMP ? 90.0 : 40.0) && WalkLine(p, s)) { StartWay(c, g_PathWay[c][k]); return; }
+			if (Flat(p, s) < (g_WT[g_PathWay[c][k]] == WAY_JUMP ? 90.0 : g_WT[g_PathWay[c][k]] == WAY_UP ? 120.0 : 40.0) && WalkLine(p, s)) { StartWay(c, g_PathWay[c][k]); return; }
 			break;
 		}
 	}
@@ -1963,6 +2077,25 @@ bool Juke(int c, int e, const float p[3], const float v[3], float vel[3], int &b
 	return true;
 }
 
+// Away from what holds him: a step to an open spot close by, not the way that did not work. The more often, the further.
+void Escape(int c, const float p[3])
+{
+	float q[3], nx, ny, bs = -FAR, far = g_StuckN[c] > 2 ? 230.0 : 130.0;
+	if (g_At[c] + 1 < g_PathN[c]) { NodePos(g_Path[c][g_At[c] + 1], q); nx = q[0] - p[0]; ny = q[1] - p[1]; float l = SquareRoot(nx * nx + ny * ny); if (l > 1.0) { nx /= l; ny /= l; } }
+	bool got;
+	for (int k = 0; k < 40; k++) {
+		float a = GetRandomFloat(0.0, 6.283), d = GetRandomFloat(40.0, far);
+		q = p;
+		q[0] += Cosine(a) * d; q[1] += Sine(a) * d;
+		int n = NodeAt(q, 40.0, 60.0);
+		if (n < 0 || g_Info[n] & (3 << 21)) continue;
+		NodePos(n, q);
+		float s = g_Free[n] * 1.0 - (Cosine(a) * nx + Sine(a) * ny) * 2.0 + (WalkLine(p, q) ? 6.0 : 0.0) + GetURandomFloat();
+		if (s > bs) { bs = s; g_EscTo[c] = q; got = true; }
+	}
+	if (got) g_EscTill[c] = GetGameTime() + (g_StuckN[c] > 1 ? 0.7 : 0.45);
+}
+
 // He has no path for a moment (thinking, lost sight, plan failed): on with the speed he has, where there is room.
 void Drift(int c, const float p[3], const float v[3], float vel[3], int &buttons)
 {
@@ -2154,16 +2287,20 @@ void Ladder(int c, int l, const float p[3], const float v[3], bool ground, bool 
 	if (g_WT[l] == WAY_UP) {
 		if (ladder) {
 			g_Left[c] = true;
-			// Fast climb like players do it (measured: 230 - 290 up, coming off 30 - 50 units high and landing 100 - 125
-			// further): W and the side key together, the view half turned and about level. He keeps that until he is
-			// over the edge; turning to the front before it would take the speed out.
+			// Fast climb like players do it (measured: 330 - 390 up, looking up 30 - 50 degrees, the view 55 - 65 degrees off
+			// the ladder): W and one side key together. Just before the edge he looks level again, so he comes off with
+			// 250 - 270 and lands 100 - 125 further. Turning to the front before the edge would take the speed out.
 			if (g_Skill[c] >= 2) {
 				// at these angles the two keys cancel out sideways; a little more or less brings him back to the middle
-				float err = ((p[0] - mx) * fy - (p[1] - my) * fx) * 0.6, th = 45.4;
+				float err = ((p[0] - mx) * fy - (p[1] - my) * fx) * 0.6, th;
+				bool top = p[2] > b[2] - 48.0;
+				// at this angle the two keys cancel out sideways, whatever the pitch
 				err = err > 9.0 ? 9.0 : err < -9.0 ? -9.0 : err;
-				Look(c, Norm(into + th - err), g_Climb[c], 600.0, true);
-				float turned = Norm(g_Yaw[c] - into);
-				if (turned > 33.0 && turned < 60.0) { vel[0] = 450.0; vel[1] = 450.0; buttons |= IN_FORWARD | IN_MOVERIGHT; }
+				th = RadToDeg(ArcTangent(1.0 / Cosine(DegToRad(g_Pitch[c])))) + 0.4;
+				float sd = float(g_ClimbSide[c]);
+				Look(c, Norm(into + th * sd - err), top ? 0.0 : g_Climb[c], 620.0, true);
+				float turned = Norm(g_Yaw[c] - into) * sd;
+				if (turned > 33.0 && turned < 78.0) { vel[0] = 450.0; vel[1] = 450.0 * sd; buttons |= IN_FORWARD | (sd > 0.0 ? IN_MOVERIGHT : IN_MOVELEFT); }
 				else Wish(c, -fx, -fy, 450.0, vel, buttons);        // still turning: just into the ladder
 			} else {
 				Look(c, into, -60.0, 400.0, true);
@@ -2181,14 +2318,19 @@ void Ladder(int c, int l, const float p[3], const float v[3], bool ground, bool 
 			} else WalkTo(c, p, v, b, vel, buttons);
 			return;
 		}
-		// to the middle of the ladder, then into it
+		// Onto it at a run, with a jump: that saves the first 50 units. Only somebody who stands beside it goes to the
+		// middle first.
 		float s[3];
 		s[0] = mx + fx * 24.0; s[1] = my + fy * 24.0; s[2] = p[2];
-		float side = FloatAbs((p[0] - mx) * fy - (p[1] - my) * fx);
-		if (side > 10.0 && ground) { WalkTo(c, p, v, s, vel, buttons); return; }
-		Look(c, into, -20.0, 720.0);
-		Wish(c, -fx, -fy, 450.0, vel, buttons);
-		if (ground && now - g_StateAt[c] > 0.5 && Flat(p, s) < 14.0 && !g_JumpHeld[c]) { buttons |= IN_JUMP; }          // the ladder starts above the floor
+		float lat = (p[0] - mx) * fy - (p[1] - my) * fx, side = FloatAbs(lat), front = -inward - 16.0, in0 = -(v[0] * fx + v[1] * fy);
+		if (ground && side > 10.0 && side > front * 0.9) { WalkTo(c, p, v, s, vel, buttons); return; }
+		Look(c, Norm(into + (front < 60.0 ? 38.0 * g_ClimbSide[c] : 0.0)), front < 60.0 ? -20.0 : -5.0, 480.0, true);
+		float to[2], tl;
+		to[0] = mx - p[0]; to[1] = my - p[1]; tl = SquareRoot(to[0] * to[0] + to[1] * to[1]);
+		if (front > 12.0 && tl > 1.0) Wish(c, to[0] / tl - (v[0] * fy - v[1] * fx) * fy * 0.003, to[1] / tl + (v[0] * fy - v[1] * fx) * fx * 0.003, 450.0, vel, buttons);
+		else Wish(c, -fx, -fy, 450.0, vel, buttons);
+		if (ground && !g_JumpHeld[c] && in0 > 130.0 && front > 14.0 && front < in0 * 0.36 && FloatAbs(lat + (v[0] * fy - v[1] * fx) * front / in0) < 15.0) { buttons |= IN_JUMP; g_JumpHeld[c] = true; }
+		else if (ground && now - g_StateAt[c] > 0.5 && Flat(p, s) < 14.0 && !g_JumpHeld[c]) { buttons |= IN_JUMP; }          // the ladder starts above the floor
 		return;
 	}
 	// down: over the edge, turn to the ladder and slide
@@ -2383,8 +2525,10 @@ void Think(int c, int &buttons, float vel[3])
 // alone: one way after the other, the ones tried least first, hard ones he sometimes makes more often
 void Practise(int c)
 {
+	if (g_TcStage == 3 && c == Student()) { TeachShow(c); return; }
 	if (g_Way[c] >= 0 || !(GetEntityFlags(c) & FL_ONGROUND) && GetEntityMoveType(c) != MOVETYPE_LADDER && g_PracticeWay >= 0 && GetGameTime() - g_StateAt[c] < 1.0) return;
 	int best = g_OnlyWay;
+	if (g_TcStage == 2) { best = TeachNext(); if (best < 0) { TeachRun(); return; } }
 	if (best < 0 || best >= g_L) {
 		float bs = -FAR;
 		for (int k = 0; k < 90; k++) {

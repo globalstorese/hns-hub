@@ -47,6 +47,7 @@ void TrailPut(int c, int node, int way, float now)
 		g_TWay[c][0] = -1;
 		n = ROUTE_PTS - half;
 	}
+	TeachPut(c, node, way, n == 0);
 	g_TNode[c][n] = node; g_TWay[c][n] = n ? way : -1; g_TAt[c][n] = now;
 	g_TN[c] = n + 1;
 }
@@ -78,11 +79,11 @@ void TrailEnd(int c) { TrailStore(c); g_TN[c] = 0; }
 void TrailStore(int c)
 {
 	int n = g_TN[c], ways;
-	if (n < 14) return;
+	if (n < (Teaching(c) ? 5 : 14)) return;
 	float len, a[3], b[3], time = g_TAt[c][n - 1] - g_TAt[c][0];
 	NodePos(g_TNode[c][0], a);
 	for (int k = 1; k < n; k++) { NodePos(g_TNode[c][k], b); len += GetVectorDistance(a, b); a = b; if (g_TWay[c][k] >= 0) ways++; }
-	if (time < 1.5 || len / time < 205.0 || (len < 1000.0 && (ways < 2 || len < 550.0))) return;
+	if (!Teaching(c) && (time < 1.5 || len / time < 205.0 || (len < 1000.0 && (ways < 2 || len < 550.0)))) return;
 	// known already? then only a faster run replaces it
 	float s[3], e[3];
 	NodePos(g_TNode[c][0], s); NodePos(g_TNode[c][n - 1], e);
@@ -94,7 +95,7 @@ void TrailStore(int c)
 		NodePos(g_RNode[k][m / 2], a); NodePos(g_TNode[c][n / 2], b);
 		if (GetVectorDistance(a, b) > 260.0) continue;
 		g_RUsed[k]++;
-		if (g_RAt[k][m - 1] <= time) return;
+		if (Teaching(c)) g_RUsed[k] += 60; else if (g_RAt[k][m - 1] <= time) return;
 		r = k;
 		break;
 	}
@@ -107,7 +108,7 @@ void TrailStore(int c)
 				if (w < worst) { worst = w; r = k; }
 			}
 		}
-		g_RUsed[r] = 1; g_RTry[r] = g_ROk[r] = 0;
+		g_RUsed[r] = Teaching(c) ? 60 : 1; g_RTry[r] = g_ROk[r] = 0;
 	}
 	g_RLen[r] = n;
 	for (int k = 0; k < n; k++) { g_RNode[r][k] = g_TNode[c][k]; g_RWay[r][k] = g_TWay[c][k]; g_RAt[r][k] = g_TAt[c][k] - g_TAt[c][0]; }
@@ -145,7 +146,7 @@ void Trail(int c, const float p[3], const float v[3], bool ground, bool ladder, 
 		TrailPut(c, n, -1, now);
 		return;
 	}
-	if (now - g_TFast[c] > 0.6) { if (g_TN[c]) TrailEnd(c); return; }
+	if (now - g_TFast[c] > 0.6 && !Teaching(c)) { if (g_TN[c]) TrailEnd(c); return; }
 	if (landed >= 0) {
 		if (g_TN[c]) {
 			int last = g_TNode[c][g_TN[c] - 1];
@@ -197,7 +198,7 @@ bool TakeRoute(int bot)
 		if (he >= FAR) he = 30.0;
 		lead = he - mine;
 		float s = (he > 9.0 ? 9.0 : he) + (lead > 3.0 ? 3.0 : lead) * 1.2 - mine * 0.2 + 1.0 - (1.0 - g_Head[g_RNode[r][i]]) * 2.0 + (ways > 6 ? 6 : ways) * 0.2;
-		s += (g_ROk[r] + 1.0) / (g_RTry[r] + 1.4) * 2.0 - 1.4 + GetURandomFloat() * 1.2;
+		s += (g_ROk[r] + 1.0) / (g_RTry[r] + 1.4) * 2.0 - 1.4 + GetURandomFloat() * 1.2 + (g_RUsed[r] >= 50 ? 0.9 : 0.0);         // shown to them: they like that one
 		if (s > bs) { bs = s; best = r; from = i; till = e; }
 	}
 	if (best < 0) return false;

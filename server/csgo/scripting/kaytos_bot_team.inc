@@ -179,6 +179,9 @@ int CloseExit(int bot, int e)
 	if (g_Hunter && IsClientInGame(g_Hunter)) { GetClientAbsOrigin(g_Hunter, q); hx = ep[0] - q[0]; hy = ep[1] - q[1]; hl = SquareRoot(hx * hx + hy * hy); if (hl > 1.0) { hx /= hl; hy /= hl; } }
 	int hab = IsFakeClient(e) ? -1 : HabitOf(GetSteamAccountID(e));
 	float total, all, shut;
+	float w0 = 1.5, w1 = 0.8, w2 = 0.1, w3 = 1.0, w4 = 0.05, w5 = 0.12, w6 = 0.2, w12 = 0.7;
+	int ez = -1;
+	if (Brain(2)) { w0 = g_BrC[0]; w1 = g_BrC[1]; w2 = g_BrC[2]; w3 = g_BrC[3]; w4 = g_BrC[4]; w5 = g_BrC[5]; w6 = g_BrC[6]; w12 = g_BrC[12]; ez = BrZone(e); g_BrUsed[1]++; }
 	for (int i = 0; i < g_OrderN; i++) {
 		int n = g_Order[i], f = g_From1[n];
 		float t1 = g_D[1][n];
@@ -192,7 +195,7 @@ int CloseExit(int bot, int e)
 		if (t1 < 0.8) continue;
 		// how likely he goes there
 		float x = q[0] - ep[0], y = q[1] - ep[1], l = SquareRoot(x * x + y * y), w = g_Heat[n] > 40 ? 2.0 : g_Heat[n] > 5 ? 1.4 : 1.0;
-		if (l > 1.0) w *= 1.0 + 0.7 * (x * hx + y * hy) / l;
+		if (l > 1.0) { float dir = 1.0 + w12 * (x * hx + y * hy) / l; w *= dir > 0.05 ? dir : 0.05; }
 		if (hab >= 0) { int k = g_Hab[hab][HabitBox(q)]; w *= 1.0 + (k > 40 ? 40 : k) * 0.075; }
 		all += w;
 		if (g_Shut[n] || g_D[0][n] < t1 - 0.1) shut += w;
@@ -212,8 +215,9 @@ int CloseExit(int bot, int e)
 		// he comes too late for the trunk of the tree: then the branches on the far side, seen from the hunter
 		NodePos(n, q);
 		float x = q[0] - ep[0], y = q[1] - ep[1], l = SquareRoot(x * x + y * y);
-		float s = SquareRoot(g_Exit[n] / total) * 1.5 + (l > 60.0 ? (x * hx + y * hy) / l * 0.8 : -0.4) - (late > 0.0 ? 0.1 + late * 1.0 : 0.0) - t0 * 0.05 - (1.0 - g_Head[n]) * 0.12;
-		if (g_CutTo[bot] >= 0) { float o[3]; NodePos(g_CutTo[bot], o); if (Flat(o, q) < 130.0) s += 0.2; }
+		float s = SquareRoot(g_Exit[n] / total) * w0 + (l > 60.0 ? (x * hx + y * hy) / l * w1 : -0.4) - (late > 0.0 ? w2 + late * w3 : 0.0) - t0 * w4 - (1.0 - g_Head[n]) * w5;
+		if (ez >= 0 && g_BrOf[n] >= 0) s += g_BrC[7] * (1.0 - Exponential(-BrR(ez, g_BrOf[n])));
+		if (g_CutTo[bot] >= 0) { float o[3]; NodePos(g_CutTo[bot], o); if (Flat(o, q) < 130.0) s += w6; }
 		if (s > bs) { bs = s; best = n; }
 	}
 	if (best >= 0 && g_D[0][best] <= g_D[1][best]) g_BoxedN++;
@@ -225,9 +229,10 @@ int CloseExit(int bot, int e)
 int Shadow(int bot, int e)
 {
 	float now = GetGameTime(), T0 = g_Far0[bot];
-	if (!g_cvBox.BoolValue || T0 < 0.9 || T0 > 2.8 || now < g_PressTill || now - g_CoverAt > 1.5) return -1;
+	bool brain = Brain(2);
+	if (!g_cvBox.BoolValue || T0 < (brain ? g_BrC[10] : 0.9) || T0 > (brain ? g_BrC[11] : 2.8) || now < g_PressTill || now - g_CoverAt > 1.5) return -1;
 	if (g_HoldFrom <= 0.0 || now - g_HoldFrom > 12.0) g_HoldFrom = now;
-	if (g_Cover > 0.68 || now - g_HoldFrom > 6.0) { g_PressTill = now + 4.0; g_HoldFrom = 0.0; return -1; }
+	if (g_Cover > (brain ? g_BrC[8] : 0.68) || now - g_HoldFrom > (brain ? g_BrC[9] : 6.0)) { g_PressTill = now + 4.0; g_HoldFrom = 0.0; return -1; }
 	float ep[3], bp[3], q[3], hx, hy, hl;
 	GetClientAbsOrigin(e, ep); GetClientAbsOrigin(bot, bp);
 	hx = bp[0] - ep[0]; hy = bp[1] - ep[1]; hl = SquareRoot(hx * hx + hy * hy);
