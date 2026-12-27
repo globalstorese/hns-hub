@@ -52,6 +52,7 @@ public void OnPluginStart()
 	LoadTranslations("common.phrases");
 	RegConsoleCmd("sm_scan", Cmd_Scan, "Scan your PC for cheats, admins: !scan <name>");
 	RegServerCmd("kt_scan_rule", Cmd_Rule, "Add a line to the list of what the scan looks for");
+	RegServerCmd("kt_scan_prooftest", Cmd_ProofTest, "Save the last minutes once without asking anybody, and say how big they are");
 	RegServerCmd("kt_scan_rules_clear", Cmd_Clear, "Empty that list");
 	RegServerCmd("kt_scan_rules_count", Cmd_Count, "How many lines there are");
 	g_cvMinutes = CreateConVar("kt_scan_minutes", "5", "Minutes a player has to start his scan after !scan", _, true, 1.0, true, 60.0);
@@ -335,3 +336,18 @@ public Action Cmd_Rule(int args)
 public Action Cmd_Clear(int args) { if (g_Db != null) g_Db.Query(Q_Done, "DELETE FROM kt_scan_rules"); return Plugin_Handled; }
 public Action Cmd_Count(int args) { if (g_Db != null) g_Db.Query(Q_Count, "SELECT COUNT(*), (SELECT COUNT(*) FROM kt_scan_files) FROM kt_scan_rules"); return Plugin_Handled; }
 public void Q_Count(Database db, DBResultSet rs, const char[] error, any data) { if (rs != null && rs.FetchRow()) PrintToServer("kt_scan_rules: %d lines, %d files", rs.FetchInt(0), rs.FetchInt(1)); else PrintToServer("kt_scan_rules: %s", error); }
+public Action Cmd_ProofTest(int args)
+{
+	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i) && IsPlayerAlive(i) && g_Ring[i] != null) {
+		char was[32]; strcopy(was, sizeof(was), g_Id[i]); strcopy(g_Id[i], 32, "TEST"); float t = GetEngineTime(); SaveProof(i); PrintToServer("proof: started in %.1f ms", (GetEngineTime() - t) * 1000.0); strcopy(g_Id[i], 32, was);
+		CreateTimer(20.0, Timer_ProofTest); break;
+	}
+	return Plugin_Handled;
+}
+public Action Timer_ProofTest(Handle t) { if (g_Db != null) g_Db.Query(Q_ProofTest, "SELECT p.id, p.done, p.length_ms, LENGTH(p.players), COUNT(*), COUNT(DISTINCT f.steamid), SUM(LENGTH(f.data)) FROM kt_scan_proof p JOIN kt_scan_frames f ON f.proof = p.id WHERE p.steamid = 'TEST' GROUP BY p.id ORDER BY p.id DESC LIMIT 1"); return Plugin_Stop; }
+public void Q_ProofTest(Database db, DBResultSet rs, const char[] error, any data)
+{
+	if (rs == null || !rs.FetchRow()) { PrintToServer("proof: nothing saved %s", error); return; }
+	PrintToServer("proof: done %d, %d ms, players %d, %d rows of %d players, %d bytes", rs.FetchInt(1), rs.FetchInt(2), rs.FetchInt(3), rs.FetchInt(4), rs.FetchInt(5), rs.FetchInt(6));
+	db.Query(Q_Done, "DELETE f, p FROM kt_scan_proof p LEFT JOIN kt_scan_frames f ON f.proof = p.id WHERE p.steamid = 'TEST'");
+}
