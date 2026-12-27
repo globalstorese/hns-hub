@@ -13,6 +13,7 @@ import * as items from './items.js';
 import * as mix from './mix.js';
 import * as bot from './bot.js';
 import * as check from './check.js';
+import * as scan from './scan.js';
 import * as hud from './hud.js';
 import * as prize from './prize.js';
 import * as hub from './hub.js';
@@ -202,6 +203,18 @@ async function route(request, env, db) {
   if (a === 'teams' || a === 'prize') {
     const me = await player.authPlayer(db, env, request);
     return routePrize(db, me, request, url, method, a, b, c, d);
+  }
+
+  // KAYTOS Scan: begin and end are called by the program, the rest by the page
+  if (a === 'scan') {
+    if (method === 'POST' && b === 'begin' && !c) return scan.begin(db, await scan.body(request, 4000));
+    if (method === 'POST' && b === 'end' && !c) return scan.end(db, await scan.body(request, 260000));
+    if (method === 'GET' && !b) return scan.list(db, url.searchParams.get('q'), url.searchParams.get('page'));
+    if (method === 'GET' && /^\d+$/.test(b) && !c) return scan.one(db, await player.authPlayer(db, env, request).catch(() => null), b);
+    const me = await player.authPlayer(db, env, request);
+    if (method === 'POST' && b === 'code' && !c) return scan.newCode(db, me);
+    if (method === 'POST' && /^\d+$/.test(b || '') && c === 'mark') return scan.mark(db, me, b, await readBody(request));
+    throw new HttpError(404, 'Not found.');
   }
 
   // the Checker: CS:GO only, whatever game the page is on

@@ -1,0 +1,74 @@
+// Scan: download KAYTOS Scan, and who has been scanned with what result (api/src/scan.js).
+/* global hns, view, esc, avatar, cleanError */
+let scToken = 0;
+const scCall = (m, path, b) => hns.account.call(m, path, b);
+const scNum = (n) => Number(n || 0).toLocaleString('en-US');
+const scWhen = (t) => new Date(t * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const scTag = (r) => `<span class="sc-tag sc-${esc(r.result)}">${esc(r.label)}</span>`;
+const scRow = (r) => `<a class="sc-row" href="#/scan/${r.id}">${avatar(r.name, 'sm', r.avatar)}<span class="who"><b>${esc(r.name)}</b><small>${esc(r.game || 'Game closed')}</small></span><time>${scWhen(r.at)}</time>${scTag(r)}</a>`;
+const scLoad = '<p class="muted">Loading…</p>';
+
+async function scanGet(btn, out) {
+  btn.disabled = true;
+  try {
+    const r = await scCall('POST', '/scan/code');
+    const local = location.protocol === 'https:' || location.hostname === '127.0.0.1', a = document.createElement('a');
+    a.href = (local ? '' : 'https://kaytos.xyz/') + 'files/KAYTOS_Scan.exe'; a.download = `KAYTOS_Scan_${r.code}.exe`; document.body.append(a); a.click(); a.remove();
+    out.hidden = false;
+    out.innerHTML = `<p>Your code is <b class="sc-code">${esc(r.code)}</b>. It works once, for ${Math.max(1, Math.round(r.secs / 60))} minutes.</p><ol><li>Start the game and join a server.</li><li>Open the file you just downloaded. The code is already in it.</li><li>Read what it looks at, allow it, and say yes when Windows asks.</li></ol>`;
+  } catch (err) { out.hidden = false; out.innerHTML = `<p>${esc(cleanError(err))}</p>`; } finally { btn.disabled = false; }
+}
+
+async function screenScan(id) {
+  const me = ++scToken, alive = () => me === scToken && document.getElementById('sc-body');
+  if (window.friendsMakeRoom) window.friendsMakeRoom(true);
+  if (id) return scanOne(id, alive);
+  view.innerHTML = `<div class="lvx-head ck-head"><h1>Scan</h1><p class="lvx-sub">A program that searches your whole PC for Counter-Strike cheats. It asks before it looks.</p></div><div id="sc-body" class="sc">
+    <section class="card sc-get"><div><h2>Scan your PC</h2><p>For Windows 10 and 11. A scan takes a few minutes.</p><div id="sc-act">${scLoad}</div><div id="sc-code" class="sc-steps" hidden></div></div>
+      <div class="sc-what"><h3>It looks at</h3><ul><li>The running game and everything loaded inside it</li><li>Every running program and driver</li><li>Programs that ran in the last weeks, also deleted ones</li><li>All files on all disks, also inside programs</li></ul><h3>It never opens or sends</h3><p>Passwords, messages, photos, documents or your browser history.</p></div></section>
+    <div class="sc-head"><h2>Scanned players</h2><p id="sc-count" class="muted"></p></div>
+    <form class="ck-search" role="search" autocomplete="off"><input id="sc-q" type="search" placeholder="Name or SteamID" aria-label="Search scanned players" maxlength="64"></form>
+    <div class="card sc-list" id="sc-list">${scLoad}</div><button class="btn ghost" id="sc-more" hidden>Show more</button>
+    <p class="ck-foot">Everyone sees the result. Only the player himself and the KAYTOS admins see the details. No scan can find every cheat, so "Clean" means nothing was found.</p></div>`;
+  let acc = null;
+  hns.account.status().then((st) => { acc = st && st.account; }).catch(() => {}).then(() => {
+    if (!alive()) return; const box = document.getElementById('sc-act'), pc = /Windows/i.test(navigator.userAgent);
+    box.innerHTML = acc ? `<button class="btn primary" id="sc-dl">Download KAYTOS Scan</button>${pc ? '' : '<p class="muted">Open this page on your Windows PC to scan it.</p>'}` : '<a class="btn primary" href="#/login">Sign in with Steam to scan</a>';
+    const b = document.getElementById('sc-dl'); if (b) b.addEventListener('click', () => scanGet(b, document.getElementById('sc-code')));
+  });
+  const q = document.getElementById('sc-q'), list = document.getElementById('sc-list'), more = document.getElementById('sc-more'); let page = 0, n = 0, t = 0;
+  const load = async (add) => {
+    const k = ++n; page = add ? page + 1 : 0;
+    try {
+      const r = await scCall('GET', `/scan?page=${page}&q=${encodeURIComponent(q.value.trim())}`); if (k !== n || !alive()) return;
+      const h = r.scans.map(scRow).join(''); if (add) list.insertAdjacentHTML('beforeend', h); else list.innerHTML = h || `<p class="muted sc-none">${q.value.trim() ? 'Nobody with that name has been scanned.' : 'Nobody has been scanned yet.'}</p>`;
+      more.hidden = !r.more; document.getElementById('sc-count').textContent = r.count.scans ? `${scNum(r.count.players)} ${r.count.players === 1 ? 'player' : 'players'}, ${scNum(r.count.scans)} ${r.count.scans === 1 ? 'scan' : 'scans'}` : '';
+    } catch (err) { if (k === n && alive()) list.innerHTML = `<p class="muted sc-none">${esc(cleanError(err))}</p>`; }
+  };
+  q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(load, 250, false); }); view.querySelector('.ck-search').addEventListener('submit', (e) => { e.preventDefault(); load(false); }); more.addEventListener('click', () => load(true)); load(false);
+}
+
+const SC_PART = { '-1': ['none', 'Not checked'], 0: ['ok', 'Nothing found'], 1: ['look', 'Needs a look'], 2: ['bad', 'Cheat found'] };
+function scFind(f) {
+  const g = [[2, 'Cheats'], [1, 'Needs a look'], [0, 'Good to know']];
+  return g.map(([l, h]) => { const x = f.filter((y) => y.l === l); return x.length ? `<section class="card sc-find l${l}"><h2>${h} <small>${x.length}</small></h2><ul>${x.map((y) => `<li><b>${esc(y.n)}</b>${y.p ? `<code>${esc(y.p)}</code>` : ''}${y.i ? `<span>${esc(y.i)}</span>` : ''}</li>`).join('')}</ul></section>` : ''; }).join('') || '<section class="card sc-find"><p>Nothing was found.</p></section>';
+}
+async function scanOne(id, alive) {
+  view.innerHTML = '<div id="sc-body" class="sc"><div class="card loading">Loading the scan…</div></div>';
+  let d; try { d = await scCall('GET', '/scan/' + encodeURIComponent(id)); } catch (err) { if (alive()) document.getElementById('sc-body').innerHTML = `<div class="card empty">${esc(cleanError(err))}</div>`; return; }
+  const show = () => {
+    if (!alive()) return; const s = d.stats;
+    document.getElementById('sc-body').innerHTML = `<p class="sc-back"><a href="#/scan">All scans</a></p>
+      <section class="card ck-sum sc-sum sc-${esc(d.result)}"><a class="ck-who" href="#/player/${encodeURIComponent(d.steamid)}">${avatar(d.name, true, d.avatar)}<span><b>${esc(d.name)}</b><small>${scWhen(d.at)}${d.game ? ` · ${esc(d.game)}` : ''}</small></span></a>
+        <div class="ck-verdict"><strong>${esc(d.label)}</strong><p>${esc(d.text)}${d.checked ? ' An admin has looked at it.' : ''}</p>${d.note ? `<p class="sc-note">${esc(d.note)}</p>` : ''}</div></section>
+      <section class="card sc-parts">${d.parts.map((p) => { const [c, t] = SC_PART[p.level]; return `<div class="${c}"><span>${esc(p.label)}</span><b>${t}</b></div>`; }).join('')}</section>
+      <p class="muted sc-stats">${scNum(s.files)} files, ${scNum(s.programs)} programs, ${scNum(s.drivers)} drivers and ${scNum(s.modules)} parts of the game in ${d.secs >= 90 ? Math.round(d.secs / 60) + ' minutes' : d.secs + ' seconds'}.</p>
+      ${d.canMark ? `<section class="card sc-mark"><h2>Your decision</h2><p class="muted">${d.checked ? `Decided by ${esc(d.markedBy)}. ` : ''}The scan itself said: ${esc(d.auto)}.</p><input id="sc-note" maxlength="300" placeholder="Note everyone can read (optional)" aria-label="Note" value="${esc(d.note || '')}"><div class="sc-btns"><button class="btn ghost" data-m="clean">Clean</button><button class="btn ghost" data-m="look">Needs a look</button><button class="btn danger" data-m="cheat">Cheat found</button><button class="btn ghost" data-m="remove">Delete scan</button></div><p id="sc-err" class="muted" role="status"></p>${d.others.length ? `<h3>Earlier scans</h3><p>${d.others.map((o) => `<a href="#/scan/${o.id}">${scWhen(o.at)}: ${esc(o.label)}</a>`).join('<br>')}</p>` : ''}</section>` : ''}
+      ${d.findings ? scFind(d.findings) : '<p class="ck-foot">Only the player himself and the KAYTOS admins see the details.</p>'}`;
+    for (const b of view.querySelectorAll('[data-m]')) b.addEventListener('click', async () => {
+      const m = b.dataset.m; if (m === 'remove' && b.textContent !== 'Really delete?') { b.textContent = 'Really delete?'; return; }
+      try { const r = await scCall('POST', `/scan/${d.id}/mark`, m === 'remove' ? { remove: true } : { result: m, note: document.getElementById('sc-note').value }); if (r.removed) { location.hash = '#/scan'; return; } d = r; show(); } catch (err) { document.getElementById('sc-err').textContent = cleanError(err); }
+    });
+  };
+  show();
+}
