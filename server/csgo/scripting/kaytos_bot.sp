@@ -28,7 +28,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Bot (CS:GO)",
 	author = "KAYTOS",
 	description = "Learning Hide'n'Seek bot",
-	version = "0.18.0",
+	version = "0.18.1",
 	url = "https://kaytos.xyz"
 };
 
@@ -188,7 +188,7 @@ public void OnPluginStart()
 	g_cvMax = CreateConVar("kt_bot_max", "3", "Most bots at the same time", _, true, 0.0, true, 8.0);
 	g_cvLearn = CreateConVar("kt_bot_learn", "1", "1 = learn ways and tricks from players", _, true, 0.0, true, 1.0);
 	g_cvDebug = CreateConVar("kt_bot_debug", "0", "1 = tell what the bot does in the server console", _, true, 0.0, true, 2.0);
-	g_cvBudget = CreateConVar("kt_bot_budget", "5000", "Spots the route search looks at per tick", _, true, 200.0, true, 20000.0);
+	g_cvBudget = CreateConVar("kt_bot_budget", "500", "Spots the route search looks at per tick", _, true, 200.0, true, 20000.0);
 	g_cvTurn = CreateConVar("kt_bot_turn", "330", "How fast the bot turns in air strafes, degrees per second", _, true, 60.0, true, 1000.0);
 	g_cvPractice.SetBounds(ConVarBound_Upper, true, 10.0);      // an older version left 1 here
 	g_cvKeep = CreateConVar("kt_bot_keep", "0", "Bots to bring back after a reload of the plugin", FCVAR_DONTRECORD);

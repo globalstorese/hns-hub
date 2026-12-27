@@ -76,6 +76,8 @@ What the real server does and the copy has to: speed is cut to 250 on the second
 ### Planner 1.3: team play (27 Dec 2026)
 Seekers agree on one hider (`kt_bot_group` 5 = all on one, 3 = three and two, 2 = pairs; `kt_bot_hunters` how many of a group chase, the others cut him off). A player in the team counts: the bots go for the hider he is after. Human seekers are watched too: where they stand for every part of the map the hider is in, more when it ends in a catch (number 1 in `<map>.who`). `kt_planwho` lists who goes for whom.
 
+The thinking runs in a second thread of the extension (1.2.0): `plan()` was nearly all of its cost (1.7 ms of a 7.8 ms tick on average, up to 12 ms at once, which players saw as var spikes). The game never waits for it, a bot goes on with its old plan for a tick. Now 0.02 ms a tick. `sm prof start vprof`, `sm prof stop`, `sm prof dump vprof` in the console shows what costs time.
+
 Boxing (`ct_area*`, `squeeze()` in tools/train/env.h): two chase, each of the others takes the place where he shuts off most of what the hider can still reach. Simulation, one hider against five: caught in 8.5 s +-0.3 instead of 10.1 +-0.5, room left 19% instead of 32%; five against five no worse (41.3 +-1.9 against 42.3 +-1.8). `tools/train/bx.c` measures it.
 
 A bot that ends up inside a player of the other team (one lands on the other, a gstrafe lifts it into him, a respawn) is not solid until they are apart (`NoStick`), so nobody gets stuck in it.
