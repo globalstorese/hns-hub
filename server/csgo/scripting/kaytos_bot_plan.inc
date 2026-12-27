@@ -12,6 +12,7 @@ native bool KPlan_Info(int client, float o[8]);
 native void KPlan_Who(int client, int account);
 native int KPlan_WhoSave(const char[] path);
 native int KPlan_WhoLoad(const char[] path);
+native int KPlan_Diag(int which, char[] out, int len);
 native bool KPlan_WhoInfo(int client, float o[4]);
 
 ConVar g_cvPlan, g_cvPlanN;
@@ -25,6 +26,7 @@ void PlanStart()
 {
 	g_cvPlan = CreateConVar("kt_bot_plan", "3", "Bots that plan ahead: 1 hiders, 2 seekers, 3 both, 0 off", _, true, 0.0, true, 3.0);
 	g_cvPlanN = CreateConVar("kt_bot_plans", "32", "How many plans a bot tries, 16 times a second", _, true, 4.0, true, 200.0);
+	RegServerCmd("kt_plandiag", Cmd_PlanDiag, "Tests: the copy against the real thing");
 	RegServerCmd("kt_planinfo", Cmd_PlanInfo, "What the planner costs and does");
 }
 
@@ -61,6 +63,15 @@ public Action Cmd_PlanInfo(int args)
 	for (int k = 0; k < 4; k++) { g_PlSp[k] = 0.0; g_PlSpN[k] = g_PlBump[k] = 0; }
 	return Plugin_Handled;
 }
+public Action Cmd_PlanDiag(int args)
+{
+	if (GetFeatureStatus(FeatureType_Native, "KPlan_Diag") != FeatureStatus_Available) return Plugin_Handled;
+	char b[1000];
+	int n = KPlan_Diag(-1, b, sizeof(b));
+	PrintToServer("DIAG %s", b);
+	for (int i = 0; i < n; i++) { KPlan_Diag(i, b, sizeof(b)); PrintToServer("DX %s", b); }
+	return Plugin_Handled;
+}
 float PSp(int k) { return g_PlSpN[k] ? g_PlSp[k] / g_PlSpN[k] : 0.0; }
 float PBu(int k) { return g_PlSpN[k] ? g_PlBump[k] * 60.0 / (g_PlSpN[k] * g_Dt) : 0.0; }
 
@@ -82,7 +93,7 @@ void PlanFrame()
 		MoveType mt = GetEntityMoveType(i);
 		GetClientAbsOrigin(i, p); GetEntPropVector(i, Prop_Data, "m_vecAbsVelocity", v);
 		if (g_Bot[i]) a[1] = g_Yaw[i]; else GetClientEyeAngles(i, a);
-		int f = GetEntityFlags(i), fl = (f & FL_ONGROUND ? 1 : 0) | (f & FL_DUCKING ? 4 : 0) | (g_JumpHeld[i] ? 8 : 0);
+		int f = GetEntityFlags(i), fl = (f & FL_ONGROUND ? 1 : 0) | (f & FL_DUCKING ? 4 : 0) | (g_JumpHeld[i] ? 8 : 0) | ((1 + RoundFloat(GetEntPropFloat(i, Prop_Send, "m_flDuckAmount") * 1000.0)) << 8);
 		if (mt == MOVETYPE_LADDER) { fl = (fl & ~1) | 2; GetEntPropVector(i, Prop_Send, "m_vecLadderNormal", l); }
 		KPlan_State(i, GetClientTeam(i) == CS_TEAM_CT ? 0 : 1, p, v, a[1], fl, l, now);
 	}

@@ -68,3 +68,7 @@ Seekers have roles (`roles()` in `tools/train/env.h`): one hunts, the others get
 Players: what each one does as a hider (from which part of the map to which, how often he turns back) is kept by account number in `data/kt_bots/<map>.who`, on the server only. `kt_planinfo` lists the ones who are on.
 Learning: `tools/train/tune.c` (built by `btune.sh`) plays games of five against five in the copy with other numbers and keeps the better ones: `best_ct.par`, `best_t.par`. The `ct_` lines of the first and the `t_` lines of the second go to `data/kt_bots/<map>.kpn.par`, then `kt_planinfo 1` loads them. Try them against the old ones on the server first.
 A new `.so` only after `sm plugins unload kaytos_bot` and `sm exts unload <number>`.
+
+### Planner 1.2: tricks (27 Dec 2026)
+The trick jump server's brick world replays (CS 1.6) are the map of the way, not the keys: `gettj.c` fetches them, `mktr.py` turns them into `tricks.bin`, `prac.c` practises them with the CS:GO movement; a run that works becomes the new way to follow (`tricks.csgo`). On the server: `data/kt_bots/<map>.kpn.tricks`. A trick that works at least 60 % of the time counts as a way of the map (`tricks_ready`), so hiders flee over it and seekers cut the way short with it.
+What the real server does and the copy has to: speed is cut to 250 on the second tick on the floor; who ducked in the air stays ducked until he lands; after a jump off a ladder no key, or he has it again. `kt_plandiag` compares each predicted tick with the real one (0.15 units off).

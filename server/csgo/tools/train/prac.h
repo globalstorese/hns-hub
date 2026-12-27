@@ -1,0 +1,10 @@
+// practising the tricks: a run that works becomes the new way to follow, the quicker and surer the better
+typedef struct { int n; float secs; float t[TKP]; V p[TKP]; int st[TKP]; } Run;
+static float Gx = 70, Gz = 40;
+static int tkrun(const Trick *t, uint64_t seed, int N, int H, float noise, Run *o, float *reach_) {
+	Rng r = { seed * 0x9E3779B97F4A7C15ull | 1 }; for (int k = 0; k < 9; k++) rnd(&r); Ag a; memset(&a, 0, sizeof a); a.m.p = t->p[0]; a.m.p.z += .1f; a.m.p.x += (rnd(&r) - .5f) * 12 * noise; a.m.p.y += (rnd(&r) - .5f) * 12 * noise; int k1 = t->n > 3 ? 3 : 1; V d = mul(sub(t->p[k1], t->p[0]), (1 + (rnd(&r) - .5f) * .16f * noise) / (t->t[k1] - t->t[0] + .001f)); a.m.v = d; float sp = len2(d), cap = t->st[0] & 2 ? 250 : 420; if (sp > cap) { a.m.v.x *= cap / sp; a.m.v.y *= cap / sp; } int gr = t->st[0] & 2; a.m.state = gr ? ON_GROUND : ON_AIR; if (gr) a.m.v.z = 0; a.m.gsAt = -9; a.m.ladOff = -9; a.yaw = atan2f(d.y, d.x) + (rnd(&r) - .5f) * .2f * noise; a.side = rnd(&r) < .5f ? 1 : -1; for (int q = 0; q < 20 && trace(a.m.p, a.m.p, HMN, v3(16, 16, 72)).start; q++) a.m.p.z += 2;
+	int k = 0, has = 0; TkPlan pl; memset(&pl, 0, sizeof pl); float T = t->t[t->n - 1] * 1.7f + 1, best = 0; V E = t->p[t->n - 1]; if (o) o->n = 0; int step = 0, slow = 0;
+	for (float s = 0; s < T; s += DT * SKIP, step++) { k = tkprog(t, k, a.m.p); if (t->t[k] > best) best = t->t[k]; if (o && step % 2 == 0 && o->n < TKP - 1) { o->t[o->n] = s; o->p[o->n] = a.m.p; o->st[o->n++] = (a.m.ducked ? 1 : 0) | (a.m.state == ON_GROUND ? 2 : 0); }
+		V e = sub(a.m.p, E); if (k >= t->n - 4 && len2(e) < Gx && fabsf(e.z) < Gz && a.m.state != ON_AIR) { if (o) { o->t[o->n] = s; o->p[o->n] = a.m.p; o->st[o->n++] = 2; o->secs = s; } if (reach_) *reach_ = 1; return 1; } if (a.m.state == ON_GROUND && t->p[k].z - a.m.p.z > 90) break; slow = len(a.m.v) < 40 ? slow + 1 : 0; if (slow > 32) break;
+		tkplan(&a, t, k, &pl, &has, &r, N, H); tkdo(&a, t, k, &pl); a.m.fell = 0; }
+	if (reach_) *reach_ = best / (t->t[t->n - 1] + .001f); return 0; }

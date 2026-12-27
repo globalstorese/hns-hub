@@ -10,7 +10,7 @@
 #define MAXRUN 250.f
 #define PRECAP 287.f
 enum { ON_AIR, ON_GROUND, ON_LADDER };
-typedef struct { V p, v; float duck; int state, ducked, held, lad, water; float gsAt, t; float fell; V ln; float ladOff; } Pm;
+typedef struct { V p, v; float duck; int state, ducked, held, lad, water; float gsAt, t; float fell; V ln; float ladOff;  int gt; float ladT; } Pm;
 static const V HMN = { -16, -16, 0 }; static V HMX(const Pm *m) { return v3(16, 16, m->ducked ? 54 : 72); }
 static void accel(Pm *m, V wd, float ws, float a) { float add_ = ws - dot(m->v, wd); if (add_ <= 0) return; float k = a * DT * (ws > MAXRUN ? ws : MAXRUN); if (k > add_) k = add_; m->v = add(m->v, mul(wd, k)); }
 static V clipv(V v, V n) { float b = dot(v, n); V r = sub(v, mul(n, b)); float ad = dot(r, n); if (ad < 0) r = sub(r, mul(n, ad)); return r; }
@@ -50,16 +50,16 @@ static int touchlad(Pm *m, V wd, V *n) {
 }
 // one command: view, keys -1 0 1, jump held, duck held, gs = tap duck and let go (gstrafe.smx, 36 up and a little faster)
 static void tick(Pm *m, float yaw, float pitch, float f, float s, int jump, int duck, int gs) {
-	float cy = cosf(yaw), sy = sinf(yaw), cp = cosf(pitch), sp = sinf(pitch); m->t += DT;
+	float cy = cosf(yaw), sy = sinf(yaw), cp = cosf(pitch), sp = sinf(pitch); m->t += DT; int gs0 = m->state;
 	if (gs && m->state == ON_GROUND && m->t - m->gsAt >= 0.25f) {
 		m->gsAt = m->t; V mx = HMX(m); Tr t = trace(m->p, add(m->p, v3(0, 0, 36)), HMN, mx); float up = t.start ? 0 : 36 * t.f - .1f, v = len2(m->v);
 		if (up > 2) m->p.z += up; if (v >= 140) { float g = 1.02f, l = 430.f / v; if (l < g) g = l < .945f ? .945f : l; m->v.x *= g; m->v.y *= g; } if (up > 2) m->state = ON_AIR; }
 	// duck
 	if (duck) { m->duck += DT * 6.4f; if (m->duck >= 1) { m->duck = 1; if (!m->ducked) { m->ducked = 1; if (m->state != ON_GROUND) m->p.z += 9; } } }
-	else if (m->duck > 0) { if (m->ducked) { V q = m->p; if (m->state != ON_GROUND) q.z -= 9; Tr t = trace(q, q, HMN, v3(16, 16, 72)); if (!t.start) { m->ducked = 0; m->p = q; } } if (!m->ducked) { m->duck -= DT * 6.4f; if (m->duck < 0) m->duck = 0; } }
+	else if (m->duck > 0 && !(m->ducked && m->state == ON_AIR)) { if (m->ducked) { V q = m->p; if (m->state != ON_GROUND) q.z -= 9; Tr t = trace(q, q, HMN, v3(16, 16, 72)); if (!t.start) { m->ducked = 0; m->p = q; } } if (!m->ducked) { m->duck -= DT * 6.4f; if (m->duck < 0) m->duck = 0; } }
 	V fw = v3(cy, sy, 0), rt = v3(sy, -cy, 0), wd = add(mul(fw, f), mul(rt, s)); float l = len2(wd), ws = l > 0 ? MAXRUN : 0; if (l > 0) wd = mul(wd, 1 / l); if (m->ducked && m->state == ON_GROUND) ws *= .34f;
 	V n; int lad = m->t > m->ladOff && touchlad(m, wd, &n);
-	if (lad) { m->state = ON_LADDER; m->ln = n; } else if (m->state == ON_LADDER) m->state = ON_AIR;
+	if (lad) { m->state = ON_LADDER; m->ln = n; m->ladT = m->t; } else if (m->state == ON_LADDER) m->state = ON_AIR;
 	int press = jump && !m->held; m->held = jump;
 	if (m->state == ON_LADDER) {
 		if (press) { m->v = mul(m->ln, 270); m->state = ON_AIR; m->ladOff = m->t + .2f; }
@@ -77,5 +77,7 @@ static void tick(Pm *m, float yaw, float pitch, float f, float s, int jump, int 
 			// stay on the ground going down
 			V u = add(m->p, v3(0, 0, 2)), d = add(m->p, v3(0, 0, -18)); Tr a = trace(m->p, u, HMN, HMX(m)); a = trace(a.end, d, HMN, HMX(m)); if (a.f > 0 && a.f < 1 && !a.start && a.n.z >= .7f) { if (fabsf(m->p.z - a.end.z) > .5f * EPS) m->p = a.end; } }
 	} else { float w30 = ws > 30 ? 30 : ws, ad = w30 - dot(m->v, wd); if (ad > 0) { float k = AIRACCEL * ws * DT; if (k > ad) k = ad; m->v = add(m->v, mul(wd, k)); } slide(m, DT); }
-	ground(m); m->v.z -= .5f * GRAV * DT; if (m->state == ON_GROUND) m->v.z = 0;
+	// two ticks on the floor: the server cuts him to walking speed
+	if (gs0 == ON_GROUND && m->state == ON_GROUND && m->gt == 2) { float c = len2(m->v); if (c > 250) { m->v.x *= 250 / c; m->v.y *= 250 / c; } }
+	ground(m); m->v.z -= .5f * GRAV * DT; if (m->state == ON_GROUND) { m->v.z = 0; m->gt++; } else m->gt = 0;
 }
