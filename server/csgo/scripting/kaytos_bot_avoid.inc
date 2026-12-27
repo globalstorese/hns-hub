@@ -125,3 +125,60 @@ void AvTurn(int c, const float p[3], const float v[3], float at, float vel[3], i
 	vel[0] = vel[1] = 0.0;
 	AirMove(c, p, v, p[0] + Cosine(DegToRad(x)) * 300.0, p[1] + Sine(DegToRad(x)) * 300.0, 0.0, 9999.0, vel, buttons);
 }
+
+// tests: hanging on a slope without getting anywhere
+void SurfWatch(int c)
+{
+	static float since[MAXPLAYERS + 1], from[MAXPLAYERS + 1][3], said[MAXPLAYERS + 1];
+	float p[3], nm[3], now = GetGameTime();
+	if (GetEntityMoveType(c) != MOVETYPE_WALK || now < g_WaitTill[c] + 0.5) { since[c] = 0.0; return; }
+	GetClientAbsOrigin(c, p);
+	bool gr = !!(GetEntityFlags(c) & FL_ONGROUND);
+	if (gr) {
+		// on the floor, running against the foot of a slope
+		bool at;
+		for (int k = 0; k < 8 && !at; k++) {
+			float b[3], a[3];
+			a = p; a[2] += 2.0; b = a; b[0] += Cosine(k * 0.785) * 12.0; b[1] += Sine(k * 0.785) * 12.0;
+			TR_TraceHullFilter(a, b, view_as<float>({ -16.0, -16.0, 0.0 }), view_as<float>({ 16.0, 16.0, 45.0 }), MASK_PLAYERSOLID, Filter_World, c);
+			if (TR_DidHit() && !TR_StartSolid()) { TR_GetPlaneNormal(null, nm); at = nm[2] > 0.1 && nm[2] < 0.7; }
+		}
+		if (!at) { since[c] = 0.0; return; }
+	}
+	else if (!OnSurf(c, p, nm)) { since[c] = 0.0; return; }
+	if (since[c] <= 0.0) { since[c] = now; from[c] = p; return; }
+	if (now - since[c] < 0.5) return;
+	float d = GetVectorDistance(p, from[c]);
+	if (d < 70.0 && now - said[c] > 1.0) {
+		said[c] = now;
+		float v[3];
+		GetEntPropVector(c, Prop_Data, "m_vecAbsVelocity", v);
+		LogToFileEx("addons/sourcemod/logs/kt_bot.log", "HANG at %.0f %.0f %.0f v %.0f %.0f %.0f n %.2f %.2f %.2f way %d hop %d take %d path %d/%d team %d ground %d", p[0], p[1], p[2], v[0], v[1], v[2], nm[0], nm[1], nm[2], g_Way[c], g_HopTo[c], g_TkOn[c], g_At[c], g_PathN[c], GetClientTeam(c), gr);
+	}
+	since[c] = now; from[c] = p;
+}
+
+// No speed left on a slope: the key into it would only hold him up there. Off it, down, and on.
+void LetGo(int c, float vel[3], int &buttons)
+{
+	float now = GetGameTime(), p[3], v[3], nm[3];
+	if (GetEntityFlags(c) & FL_ONGROUND || GetEntityMoveType(c) != MOVETYPE_WALK) { g_HangAt[c] = 0.0; g_GoTill[c] = 0.0; return; }
+	GetEntPropVector(c, Prop_Data, "m_vecAbsVelocity", v);
+	if (now >= g_GoTill[c]) {
+		if (GetVectorLength(v) > 120.0) { g_HangAt[c] = 0.0; return; }
+		GetClientAbsOrigin(c, p);
+		if (!OnSurf(c, p, nm)) { g_HangAt[c] = 0.0; return; }
+		if (g_HangAt[c] <= 0.0) { g_HangAt[c] = now; return; }
+		if (now - g_HangAt[c] < 0.12) return;
+		g_HangAt[c] = 0.0;
+		g_GoTill[c] = now + 0.6;
+		g_AvDir[c] = RadToDeg(ArcTangent2(nm[1], nm[0]));
+		g_TkOn[c] = false;
+		if (g_Way[c] >= 0) Result(c, false, "hung");
+		g_PathN[c] = 0; g_HopTo[c] = -1; g_NextPlan[c] = 0.0;
+	}
+	buttons &= ~(IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_DUCK);
+	vel[0] = vel[1] = 0.0;
+	Look(c, g_AvDir[c], 10.0, 420.0, true);
+	Wish(c, Cosine(DegToRad(g_AvDir[c])), Sine(DegToRad(g_AvDir[c])), 450.0, vel, buttons);
+}

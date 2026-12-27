@@ -28,7 +28,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Bot (CS:GO)",
 	author = "KAYTOS",
 	description = "Learning Hide'n'Seek bot",
-	version = "0.11.0",
+	version = "0.11.1",
 	url = "https://kaytos.xyz"
 };
 
@@ -131,7 +131,7 @@ int g_Watched, g_FeedN[MAXPLAYERS + 1], g_FeedHead[MAXPLAYERS + 1];
 float g_FeedS[MAXPLAYERS + 1][FEED_MAX][7], g_FeedLast;
 bool g_Self, g_Gs, g_Gs2;
 ConVar g_cvGsMax, g_cvGsGain, g_cvGsUp;
-float g_GsAt[MAXPLAYERS + 1];
+float g_HangAt[MAXPLAYERS + 1], g_GoTill[MAXPLAYERS + 1], g_GsAt[MAXPLAYERS + 1];
 bool g_GsDown[MAXPLAYERS + 1];
 int g_HopTo[MAXPLAYERS + 1] = { -1, ... };
 bool g_HopDuck[MAXPLAYERS + 1], g_FlyDuck;
@@ -2588,7 +2588,7 @@ void Practise(int c)
 			float r = WayRate(l), use = g_WT[l] == WAY_MOVE ? (g_MoveUsed[g_WX[l]] > 6 ? 6.0 : float(g_MoveUsed[g_WX[l]])) : 1.0;
 			float s = (1.05 - r) * (1.0 + use * 0.35 + (g_WV[l] > 250.0 ? 0.6 : 0.0)) * (r < 0.12 && n > 15 ? 0.12 : 1.0) * (g_WT[l] == WAY_MOVE && g_WV[l] > 262.0 && g_TakeOf[g_WX[l]] < 0 ? 0.15 : 1.0) + 1.6 / SquareRoot(n + 1.0) + GetURandomFloat() * 0.3;
 			if (g_WT[l] == WAY_MOVE && g_TakeOf[g_WX[l]] >= 0 && g_Try[l][0] < 3) s += 2.0;
-			if (surf) s = GetURandomFloat() * (r > 0.85 ? 0.75 : 1.0);          // each its turn
+			if (surf) s = GetURandomFloat() * (r > 0.85 ? 0.75 : g_Try[l][0] > 60 && g_Ok[l][0] == 0 ? 0.55 : 1.0);          // each its turn
 			if (g_WT[l] == WAY_JUMP && g_WV[l] > 300.0) s *= 0.5;
 			if (g_Z[g_WB[l]] - g_Z[g_WA[l]] < -430.0 || g_Info[g_WA[l]] & (1 << 21)) continue;     // deadly, or no room to stand at the start
 			if (s > bs) { bs = s; best = l; }
@@ -2704,6 +2704,8 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 	int e = g_Enemy[client];
 	if (!g_Practice[client] && e && IsClientInGame(e) && IsPlayerAlive(e) && GetClientTeam(client) == CS_TEAM_CT) Stab(client, e, buttons, vel);
 	Avoid(client, vel, buttons);
+	LetGo(client, vel, buttons);
+	if (g_cvDebug.IntValue) SurfWatch(client);
 	// jump needs a fresh press
 	if (buttons & IN_JUMP && GetEntProp(client, Prop_Data, "m_nWaterLevel") < 2) { if (g_JumpHeld[client]) buttons &= ~IN_JUMP; else g_JumpHeld[client] = true; }
 	else if (!(buttons & IN_JUMP)) g_JumpHeld[client] = false;

@@ -14,6 +14,7 @@ int g_TkD[TAKES][TAKE_LEN * 5];                                      // x y z (1
 bool g_TkSurf[TAKES];
 // A surf that ends a little beside it: he tries it a bit higher or lower on the slope, turned a bit more or less, and
 // keeps what came nearest. 0 = height on the slope, 1 = degrees
+bool g_TkWait[TAKES], g_TkWaitTry[MAXPLAYERS + 1];          // lands later than the player did: wait for the ground, or carry on without the copy
 float g_TkFix[TAKES][2], g_TkNear[TAKES], g_TkTry[MAXPLAYERS + 1][2];
 float g_TkE[3];                    // how far off he was when it ended
 int g_TakeOf[MAXMOVES] = { -1, ... };
@@ -70,7 +71,7 @@ void KeepTake(int c, int l)
 	for (int i = 0; i < len; i++) { int o = ((g_RgAt[c] - len + i + RING * 2) % RING) * 5; for (int j = 0; j < 5; j++) g_TkD[t][i * 5 + j] = g_RgD[c][o + j]; }
 	g_TkWay[t] = l; g_TkLen[t] = len; g_TkOff[t] = run;
 	g_TakeOf[q] = t;
-	g_TkFix[t][0] = g_TkFix[t][1] = g_TkNear[t] = 0.0;
+	g_TkFix[t][0] = g_TkFix[t][1] = g_TkNear[t] = 0.0; g_TkWait[t] = false;
 	g_TkSurf[t] = TakeSurfs(t);
 	g_Try[l][0] = g_Ok[l][0] = 0;                                      // the first way to do it is this one now
 	for (int i = 1; i <= MaxClients; i++) if (g_TkOn[i] && g_TkUse[i] == t) g_TkOn[i] = false;
@@ -145,7 +146,7 @@ void TakeResult(int c, int l, bool ok, float dist)
 	float d = ok ? dist * 0.1 : 50.0 + dist;
 	if (g_TkNear[t] <= 0.0 || d < g_TkNear[t] * 0.97) {
 		g_TkNear[t] = d;
-		g_TkFix[t][0] = g_TkTry[c][0]; g_TkFix[t][1] = g_TkTry[c][1];
+		g_TkFix[t][0] = g_TkTry[c][0]; g_TkFix[t][1] = g_TkTry[c][1]; g_TkWait[t] = g_TkWaitTry[c];
 	} else if (!ok && g_TkNear[t] < 50.0) g_TkNear[t] += 2.0;               // luck last time? then he looks on
 }
 
@@ -187,8 +188,9 @@ bool TakeStart(int c, int l)
 	g_TkOn[c] = false;
 	int t = g_TakeOf[g_WX[l]];
 	if (t < 0 || g_TkWay[t] != l) return false;
-	g_TkTry[c][0] = g_TkFix[t][0]; g_TkTry[c][1] = g_TkFix[t][1];
+	g_TkTry[c][0] = g_TkFix[t][0]; g_TkTry[c][1] = g_TkFix[t][1]; g_TkWaitTry[c] = g_TkWait[t];
 	if (g_Practice[c] && g_TkSurf[t] && g_Try[l][0] > 1 && g_Ok[l][0] * 10 < g_Try[l][0] * 8 && GetURandomFloat() < 0.85) {
+		if (GetURandomFloat() < 0.4) g_TkWaitTry[c] = !g_TkWait[t];
 		float wide = g_TkNear[t] > 0.0 && g_TkNear[t] < 90.0 ? 0.5 : 1.0;
 		g_TkTry[c][0] += TuneGauss() * 7.0 * wide; g_TkTry[c][1] += TuneGauss() * 2.5 * wide;
 		for (int k = 0; k < 2; k++) { float m = k ? 9.0 : 30.0; if (g_TkTry[c][k] > m) g_TkTry[c][k] = m; else if (g_TkTry[c][k] < -m) g_TkTry[c][k] = -m; }
@@ -226,7 +228,16 @@ bool TakeStart(int c, int l)
 	g_Dir[c][0] = g_Dir[c][1] = g_Dir[c][2] = 0.0;
 	if (sp > 40.0) { g_Dir[c][0] = v[0] / sp; g_Dir[c][1] = v[1] / sp; } else { float y = DegToRad(g_TkD[t][i * 5 + 3] / 100.0); g_Dir[c][0] = Cosine(y); g_Dir[c][1] = Sine(y); }
 	g_TkFrom[c] = p;
-	for (float d = sp > 40.0 ? sp * 0.3 : 0.0; d > 8.0; d -= 12.0) { a = p; a[0] -= g_Dir[c][0] * d; a[1] -= g_Dir[c][1] * d; if (NodeAt(a) >= 0 && WalkLine(a, p)) { g_TkFrom[c] = a; break; } }
+	for (float d = sp > 40.0 ? sp * 0.3 : 0.0; d > 8.0; d -= 12.0) { a = p; a[0] -= g_Dir[c][0] * d; a[1] -= g_Dir[c][1] * d; if (NodeAt(a) >= 0 && WalkLine(a, p)) {
+		// not into a wall: as far back as his body fits
+		float up[3], bk[3];
+		up = p; bk = a; up[2] += 18.0; bk[2] += 18.0;
+		TR_TraceHullFilter(bk, bk, view_as<float>({ -16.0, -16.0, 0.0 }), view_as<float>({ 16.0, 16.0, 50.0 }), MASK_PLAYERSOLID, Filter_World, c);
+		if (!TR_StartSolid() && !TR_DidHit()) { g_TkFrom[c] = a; break; }
+		TR_TraceHullFilter(up, bk, view_as<float>({ -16.5, -16.5, 0.0 }), view_as<float>({ 16.5, 16.5, 50.0 }), MASK_PLAYERSOLID, Filter_World, c);
+		if (TR_DidHit() && !TR_StartSolid()) { TR_GetEndPosition(bk); a[0] = bk[0] + g_Dir[c][0] * 1.5; a[1] = bk[1] + g_Dir[c][1] * 1.5; }
+		g_TkFrom[c] = a; break;
+	} }
 	g_TkOn[c] = true;
 	return true;
 }
@@ -291,12 +302,21 @@ bool TakePlay(int c, const float p[3], const float v[3], bool ground, float vel[
 	g_Pitch[c] += (6.0 - g_Pitch[c]) * 6.0 * g_Dt;
 	// a hop in the run-up: his ground is my ground, give or take a tick or three
 	if (i < off) {
-		if (k & 1024 && !ground) { if (++g_TkLate[c] < 6) { AirKeys(c, yaw, f, s, vel, buttons); return true; } return TakeStop(c, 6); }
+		if (k & 1024 && !ground) { if (++g_TkLate[c] < (g_TkWaitTry[c] ? 40 : 6)) { AirKeys(c, yaw, f, s, vel, buttons); return true; } return TakeStop(c, 6); }
 		if (!(k & 1024) && ground && i > 0 && !(g_TkD[t][(i - 1) * 5 + 4] & 1024)) {
 			int j = i;
 			while (j < off && !(g_TkD[t][j * 5 + 4] & 1024)) j++;
 			if (j - i > 6 || j >= off) { return TakeStop(c, 2); }
 			i = g_TkI[c] = j;
+			k = g_TkD[t][i * 5 + 4]; yaw = g_TkD[t][i * 5 + 3] / 100.0;
+			f = (k & 1 ? 450.0 : 0.0) - (k & 2 ? 450.0 : 0.0); s = (k & 8 ? 450.0 : 0.0) - (k & 4 ? 450.0 : 0.0);
+		}
+		if (g_TkLate[c] >= 6) {
+			// down at last: go on from the place on his line that is nearest
+			float bd = FAR;
+			int bi = i;
+			for (int j = i; j < off; j++) { TakeAt(t, j, q); float dd = (q[0] - p[0]) * (q[0] - p[0]) + (q[1] - p[1]) * (q[1] - p[1]); if (dd < bd) { bd = dd; bi = j; } }
+			i = g_TkI[c] = bi;
 			k = g_TkD[t][i * 5 + 4]; yaw = g_TkD[t][i * 5 + 3] / 100.0;
 			f = (k & 1 ? 450.0 : 0.0) - (k & 2 ? 450.0 : 0.0); s = (k & 8 ? 450.0 : 0.0) - (k & 4 ? 450.0 : 0.0);
 		}
@@ -413,7 +433,7 @@ void SaveTakes()
 	for (int t = 0; t < g_TkN; t++) {
 		int l = g_TkWay[t];
 		if (l < 0) continue;
-		h[0] = g_WA[l]; h[1] = g_WB[l]; h[2] = g_TkLen[t]; h[3] = g_TkOff[t] | (RoundFloat(g_TkFix[t][0]) + 64) << 12 | (RoundFloat(g_TkFix[t][1] * 5.0) + 64) << 20;
+		h[0] = g_WA[l]; h[1] = g_WB[l]; h[2] = g_TkLen[t]; h[3] = g_TkOff[t] | (RoundFloat(g_TkFix[t][0]) + 64) << 12 | (RoundFloat(g_TkFix[t][1] * 5.0) + 64) << 20 | (g_TkWait[t] ? 1 << 28 : 0);
 		f.Write(h, 4, 4);
 		f.Write(g_TkD[t], g_TkLen[t] * 5, 4);
 	}
@@ -440,7 +460,7 @@ void LoadTakes()
 		int l = FindWay(h[0], h[1], WAY_MOVE);
 		if (l < 0 || g_TakeOf[g_WX[l]] >= 0) continue;
 		g_TkWay[t] = l; g_TkLen[t] = h[2]; g_TkOff[t] = h[3] & 4095;
-		g_TkFix[t][0] = h[3] >> 12 ? float((h[3] >> 12 & 255) - 64) : 0.0; g_TkFix[t][1] = h[3] >> 12 ? float((h[3] >> 20 & 255) - 64) / 5.0 : 0.0; g_TkNear[t] = 0.0;
+		g_TkFix[t][0] = h[3] >> 12 ? float((h[3] >> 12 & 255) - 64) : 0.0; g_TkFix[t][1] = h[3] >> 12 ? float((h[3] >> 20 & 255) - 64) / 5.0 : 0.0; g_TkNear[t] = 0.0; g_TkWait[t] = (h[3] >> 28 & 1) != 0;
 		g_TakeOf[g_WX[l]] = t;
 		g_TkSurf[t] = false;
 		g_TkN++;
