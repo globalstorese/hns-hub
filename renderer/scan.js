@@ -38,13 +38,17 @@ async function scanGet(btn, out) {
   } catch (err) { out.hidden = false; out.innerHTML = `<p>${esc(cleanError(err))}</p>`; } finally { btn.disabled = false; }
 }
 
+let scView = null;
+window.addEventListener('hashchange', () => scStop());
+function scStop() { if (scView) { try { scView.destroy(); } catch { /* gone already */ } scView = null; } }
 async function screenScan(id) {
+  scStop();
   const me = ++scToken, alive = () => me === scToken && document.getElementById('sc-body');
   if (window.friendsMakeRoom) window.friendsMakeRoom(true);
   if (id) return scanOne(id, alive);
   view.innerHTML = `<div class="lvx-head ck-head"><h1>Scan</h1><p class="lvx-sub">A program that searches your whole PC for Counter-Strike cheats. It asks before it looks.</p></div><div id="sc-body" class="sc"><div id="sc-asked"></div>
     <section class="card sc-get"><div><h2>Scan your PC</h2><p>For Windows 10 and 11. A scan takes a few minutes.</p><div id="sc-act">${scLoad}</div><div id="sc-code" class="sc-steps" hidden></div></div>
-      <div class="sc-what"><h3>It looks at</h3><ul><li>The running game and everything loaded inside it</li><li>Every running program and driver</li><li>Programs that ran in the last weeks, also deleted ones</li><li>All files on all disks, also inside programs</li></ul><p class="sc-gap">It also sends a code that recognises this PC if it is scanned with another account.</p><h3>It never opens or sends</h3><p>Passwords, messages, photos, documents or your browser history.</p></div></section>
+      <div class="sc-what"><h3>It looks at</h3><ul><li>The game: what is loaded inside it, and if its files are the original</li><li>Every running program and driver, and macros in mouse software</li><li>Programs that ran in the last weeks, also deleted ones</li><li>All files on all disks, also inside programs</li></ul><p class="sc-gap">It also sends a code that recognises this PC if it is scanned with another account, and compares your internet address with the server's.</p><h3>It never opens or sends</h3><p>Passwords, messages, photos, documents or your browser history.</p></div></section>
     <div class="sc-head"><h2>Scanned players</h2><p id="sc-count" class="muted"></p></div>
     <form class="ck-search" role="search" autocomplete="off"><input id="sc-q" type="search" placeholder="Name or SteamID" aria-label="Search scanned players" maxlength="64"></form>
     <div class="card sc-list" id="sc-list">${scLoad}</div><button class="btn ghost" id="sc-more" hidden>Show more</button>
@@ -90,10 +94,16 @@ async function scanOne(id, alive) {
       <section class="card ck-sum sc-sum sc-${esc(d.result)}"><a class="ck-who" href="#/player/${encodeURIComponent(d.steamid)}">${avatar(d.name, true, d.avatar)}<span><b>${esc(d.name)}</b><small>${scWhen(d.at)}${d.game ? ` · ${esc(d.game)}` : ''}</small></span></a>
         <div class="ck-verdict"><strong>${esc(d.label)}</strong><p>${esc(d.text)}${d.checked ? ' An admin has looked at it.' : ''}</p>${d.note ? `<p class="sc-note">${esc(d.note)}</p>` : ''}</div></section>
       <section class="card sc-parts">${d.parts.map((p) => { const [c, t] = SC_PART[p.level]; return `<div class="${c}"><span>${esc(p.label)}</span><b>${t}</b></div>`; }).join('')}</section>
-      <p class="muted sc-stats">${scNum(s.files)} files, ${scNum(s.programs)} programs, ${scNum(s.drivers)} drivers and ${scNum(s.modules)} parts of the game in ${d.secs >= 90 ? Math.round(d.secs / 60) + ' minutes' : d.secs + ' seconds'}.</p>
+      <p class="muted sc-stats">${scNum(s.files)} files, ${scNum(s.programs)} programs, ${scNum(s.drivers)} drivers and ${scNum(s.modules)} parts of the game${s.game ? `, and ${scNum(s.game)} game files compared with the original,` : ''} in ${d.secs >= 90 ? Math.round(d.secs / 60) + ' minutes' : d.secs + ' seconds'}.</p>
       ${fairCard({ scan: d, checker: d.checker }, d.steamid)}
       ${d.canMark ? `<section class="card sc-mark"><h2>Your decision</h2><p class="muted">This is for this scan only. To make the scanner remember a file, use the buttons at the file below.</p><p class="muted">${d.checked ? `Decided by ${esc(d.markedBy)}. ` : ''}The scan itself said: ${esc(d.auto)}.</p><input id="sc-note" maxlength="300" placeholder="Note everyone can read (optional)" aria-label="Note" value="${esc(d.note || '')}"><div class="sc-btns"><button class="btn ghost" data-m="clean">Clean</button><button class="btn ghost" data-m="look">Needs a look</button><button class="btn danger" data-m="cheat">Cheat found</button><button class="btn ghost" data-m="remove">Delete scan</button></div><p id="sc-err" class="muted" role="status"></p>${d.others.length ? `<h3>Earlier scans</h3><p>${d.others.map((o) => `<a href="#/scan/${o.id}">${scWhen(o.at)}: ${esc(o.label)}</a>`).join('<br>')}</p>` : ''}</section>` : ''}
+      ${d.proof ? `<section class="card sc-proof"><h2>Before he was asked</h2><p class="muted">The last ${Math.max(1, Math.round(d.proof.ms / 60000))} minutes on the server, saved when an admin asked for this scan (${scWhen(d.proof.at)}).</p><button class="btn ghost" id="sc-watch">Watch it</button><div id="sc-rep"></div></section>` : ''}
       ${d.findings ? scFind(d.findings) : '<p class="ck-foot">Only the player himself and the KAYTOS admins see the details.</p>'}`;
+    const w = document.getElementById('sc-watch');
+    if (w) w.addEventListener('click', async () => {
+      const box = document.getElementById('sc-rep'); w.disabled = true; box.innerHTML = '<p class="muted">Loading…</p>';
+      try { const rep = await scCall('GET', `/scan/${d.id}/proof`); await loadScript('replay.js'); if (!box.isConnected) return; box.innerHTML = ''; scStop(); scView = await window.KTReplay.mountMixReplay(box, rep, { player: rep.suspect, title: true }); w.hidden = true; } catch (err) { box.innerHTML = `<p>${esc(cleanError(err))}</p>`; w.disabled = false; }
+    });
     for (const b of view.querySelectorAll('[data-f]')) b.addEventListener('click', async () => {
       b.disabled = true; try { d = await scCall('POST', `/scan/${d.id}/mark`, { file: Number(b.dataset.f), kind: b.dataset.k }); const y = scrollY; show(); scrollTo(0, y); } catch (err) { b.disabled = false; document.getElementById('sc-err').textContent = cleanError(err); }
     });

@@ -715,9 +715,9 @@ export async function mountMixReplay(root, rep, opts = {}) {
     </div>`;
   const $ = (s) => root.querySelector(s);
   const world = makeWorld();
-  const tView = makeView($('[data-view="t"]'), world, { badge: `Round ${rep.no} · Terrorists`, badgeClass: 't', camKey: 'kt_mix_cam_rt', pickLabel: 'Terrorist to watch' });
+  const tView = makeView($('[data-view="t"]'), world, { badge: opts.title ? 'Terrorists' : `Round ${rep.no} · Terrorists`, badgeClass: 't', camKey: 'kt_mix_cam_rt', pickLabel: 'Terrorist to watch' });
   const ctView = makeView($('[data-view="ct"]'), world, {
-    badge: `Round ${rep.no} · Counter-Terrorists`, badgeClass: 'ct', camKey: 'kt_mix_cam_rct', pickLabel: 'Counter-Terrorist to watch',
+    badge: opts.title ? 'Counter-Terrorists' : `Round ${rep.no} · Counter-Terrorists`, badgeClass: 'ct', camKey: 'kt_mix_cam_rct', pickLabel: 'Counter-Terrorist to watch',
     extraButton: '<button type="button" class="mx-closest" title="Always follow the CT closest to the T you watch">Closest CT</button>'
   });
   await world.setMap(rep.map, tView.renderer);
@@ -729,6 +729,7 @@ export async function mountMixReplay(root, rep, opts = {}) {
     const w = world.player(p.id, p.name, p.side);
     w.frames = String(rep.frames[p.id] || '').split(';').filter(Boolean).map((x) => x.split(',').map(Number)).filter((v) => v.length === 7).map((v) => toFrame(v, 0));
     w.info = p;
+    if (p.sides && p.sides.length) w.sides = p.sides.map((x, i) => ({ t: i ? x.ms / 1000 : -Infinity, side: x.side }));   // a recording over several rounds
     const death = events.find((e) => e.target === p.id && (e.kind === 'kill' || e.kind === 'fall' || e.kind === 'died'));
     w.diedAt = death ? death.t : null;                  // gone once they die
     if (w.frames.length) end = Math.max(end, w.frames[w.frames.length - 1].t);

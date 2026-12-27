@@ -207,13 +207,15 @@ async function route(request, env, db) {
 
   // KAYTOS Scan: begin and end are called by the program, the rest by the page
   if (a === 'scan') {
-    if (method === 'POST' && b === 'begin' && !c) return scan.begin(db, await scan.body(request, 4000));
+    if (method === 'POST' && b === 'begin' && !c) return scan.begin(db, await scan.body(request, 4000), await scan.ipHash(request));
+    if (method === 'POST' && b === 'step' && !c) return scan.step(db, await scan.body(request, 1000));
     if (method === 'POST' && b === 'end' && !c) return scan.end(db, await scan.body(request, 260000));
     if (method === 'GET' && !b) return scan.list(db, url.searchParams.get('q'), url.searchParams.get('page'), await player.authPlayer(db, env, request).catch(() => null));
     if (method === 'GET' && b === 'player' && c) return scan.ofPlayer(db, decodeURIComponent(c));
     if (method === 'GET' && /^\d+$/.test(b) && !c) return scan.one(db, await player.authPlayer(db, env, request).catch(() => null), b);
     const me = await player.authPlayer(db, env, request);
     if (method === 'POST' && b === 'code' && !c) return scan.newCode(db, me);
+    if (method === 'GET' && /^\d+$/.test(b || '') && c === 'proof') return scan.proof(db, me, b);
     if (method === 'POST' && /^\d+$/.test(b || '') && c === 'mark') return scan.mark(db, me, b, await readBody(request));
     throw new HttpError(404, 'Not found.');
   }
