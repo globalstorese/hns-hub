@@ -28,7 +28,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Bot (CS:GO)",
 	author = "KAYTOS",
 	description = "Learning Hide'n'Seek bot",
-	version = "0.12.0",
+	version = "0.13.0",
 	url = "https://kaytos.xyz"
 };
 
@@ -162,6 +162,7 @@ float g_LostAt[MAXPLAYERS + 1], g_LostPos[MAXPLAYERS + 1][3];
 #include "kaytos_bot_five.inc"
 #include "kaytos_bot_tune.inc"
 #include "kaytos_bot_avoid.inc"
+#include "kaytos_bot_plan.inc"
 
 // ---------------------------------------------------------------------------
 // start / files
@@ -173,6 +174,7 @@ public APLRes AskPluginLoad2(Handle self, bool late, char[] err, int len)
 	MarkNativeAsOptional("KMix_InHideTime");
 	MarkNativeAsOptional("KGs_On");
 	MarkNativeAsOptional("KGs_Run");
+	MarkNativeAsOptional("KPlan_Load"); MarkNativeAsOptional("KPlan_State"); MarkNativeAsOptional("KPlan_Run"); MarkNativeAsOptional("KPlan_Gone"); MarkNativeAsOptional("KPlan_Info");
 	return APLRes_Success;
 }
 
@@ -205,7 +207,7 @@ public void OnPluginStart()
 	g_cvSplit.SetBounds(ConVarBound_Lower, false); g_cvSplit.IntValue = -1;
 	g_cvFive = CreateConVar("kt_five", "0", "Set by the plugin: a game of five against five with bots runs");
 	RegConsoleCmd("sm_5v5", Cmd_Five, "Fill both teams to five with bots: !5v5, !5v5 off");
-	g_cvTune = CreateConVar("kt_bot_tune", "1", "Learn tactics while playing among themselves");
+	g_cvTune = CreateConVar("kt_bot_tune", "0", "Learn tactics while playing among themselves");
 	g_cvFast = CreateConVar("kt_bot_fast", "4", "Nobody here: the bots practise at this many times the normal speed (1 = off)", _, true, 1.0, true, 10.0);
 	g_cvBrain = CreateConVar("kt_bot_brain", "3", "Use what the simulation learned: 1 hiders, 2 seekers, 3 both, 0 off", _, true, 0.0, true, 3.0);
 	g_cvBox = CreateConVar("kt_bot_box", "1", "1 = the hunter of a team waits at a distance until the ways out are closed", _, true, 0.0, true, 1.0);
@@ -225,6 +227,7 @@ public void OnPluginStart()
 	CreateTimer(0.5, Timer_Feed, _, TIMER_REPEAT);
 	CreateTimer(2.5, Timer_Watched, _, TIMER_REPEAT);
 	g_Dt = GetTickInterval();
+	PlanStart();
 	LoadMap();
 	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i)) OnClientPutInServer(i);
 }
@@ -315,6 +318,7 @@ void LoadMap()
 	LoadBrain();
 	LoadTune();
 	LoadPlans();
+	PlanMap();
 	WriteNav();
 	g_CheckAt = g_Blocked = 0;
 	g_Ready = true;
@@ -785,6 +789,7 @@ public void OnGameFrame()
 	g_FrameAt = t0;
 	if (gap < 1.0) { g_FrameSum += gap; g_FrameN++; if (gap > g_FrameMax) g_FrameMax = gap; if (gap > g_Dt * 1.6) g_FrameLate++; }
 	Frame();
+	PlanFrame();
 	float work = GetEngineTime() - t0;
 	g_WorkSum += work;
 	if (work > g_WorkMax) g_WorkMax = work;
@@ -2717,13 +2722,15 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 		GetClientAbsOrigin(client, bp); GetEntPropVector(client, Prop_Data, "m_vecAbsVelocity", bv);
 		Bump(client, bp, bv);
 	} else g_WasV[client][0] = g_WasV[client][1] = 0.0;
-	if (g_Practice[client]) Practise(client);
-	else if (!Lost(client, buttons, vel)) Think(client, buttons, vel);
-	if (vel[0] == 0.0 && vel[1] == 0.0) MoveBot(client, buttons, vel);
+	bool lost, planned = PlanFor(client) && !(lost = Lost(client, buttons, vel)) && PlanRun(client, buttons, vel);
+	if (!g_Practice[client]) PlanCount(client, planned);
+	if (planned) { }
+	else if (g_Practice[client]) Practise(client);
+	else if (!lost && !Lost(client, buttons, vel)) Think(client, buttons, vel);
+	if (!planned && vel[0] == 0.0 && vel[1] == 0.0) MoveBot(client, buttons, vel);
 	int e = g_Enemy[client];
 	if (!g_Practice[client] && e && IsClientInGame(e) && IsPlayerAlive(e) && GetClientTeam(client) == CS_TEAM_CT) Stab(client, e, buttons, vel);
-	Avoid(client, vel, buttons);
-	LetGo(client, vel, buttons);
+	if (!planned) { Avoid(client, vel, buttons); LetGo(client, vel, buttons); }
 	if (g_cvDebug.IntValue) SurfWatch(client);
 	// jump needs a fresh press
 	if (buttons & IN_JUMP && GetEntProp(client, Prop_Data, "m_nWaterLevel") < 2) { if (g_JumpHeld[client]) buttons &= ~IN_JUMP; else g_JumpHeld[client] = true; }
