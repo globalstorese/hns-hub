@@ -28,7 +28,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Bot (CS:GO)",
 	author = "KAYTOS",
 	description = "Learning Hide'n'Seek bot",
-	version = "0.15.0",
+	version = "0.16.0",
 	url = "https://kaytos.xyz"
 };
 
@@ -174,7 +174,7 @@ public APLRes AskPluginLoad2(Handle self, bool late, char[] err, int len)
 	MarkNativeAsOptional("KMix_InHideTime");
 	MarkNativeAsOptional("KGs_On");
 	MarkNativeAsOptional("KGs_Run");
-	MarkNativeAsOptional("KPlan_Load"); MarkNativeAsOptional("KPlan_State"); MarkNativeAsOptional("KPlan_Run"); MarkNativeAsOptional("KPlan_Gone"); MarkNativeAsOptional("KPlan_Info"); MarkNativeAsOptional("KPlan_Who"); MarkNativeAsOptional("KPlan_WhoSave"); MarkNativeAsOptional("KPlan_WhoLoad"); MarkNativeAsOptional("KPlan_WhoInfo"); MarkNativeAsOptional("KPlan_Diag");
+	MarkNativeAsOptional("KPlan_Load"); MarkNativeAsOptional("KPlan_State"); MarkNativeAsOptional("KPlan_Run"); MarkNativeAsOptional("KPlan_Gone"); MarkNativeAsOptional("KPlan_Info"); MarkNativeAsOptional("KPlan_Who"); MarkNativeAsOptional("KPlan_WhoSave"); MarkNativeAsOptional("KPlan_WhoLoad"); MarkNativeAsOptional("KPlan_WhoInfo"); MarkNativeAsOptional("KPlan_Diag"); MarkNativeAsOptional("KPlan_Set");
 	return APLRes_Success;
 }
 

@@ -30,7 +30,7 @@ static int zone_at(V p) {                    // the spot under him, or one besid
 	return best < 0 ? -1 : NZ[best];
 }
 #define MAXA 10
-typedef struct { Pm m; float yaw, turn; int z, team, tgt, hits, still, side, blk, role, gz, hz, trk, tkk, tkhas; float tkt, tkbad; signed char tkp[16]; uint32_t taste; float cd; V sp; float pot, spd; int lastgood; float life; } Ag;
+typedef struct { Pm m; float yaw, turn; int z, team, tgt, hits, still, side, blk, role, hum, gz, hz, trk, tkk, tkhas; float tkt, tkbad, trap; signed char tkp[16]; uint32_t taste; float cd; V sp; float pot, spd; int lastgood; float life; } Ag;
 typedef struct { int nc, nt, n, nav; Ag a[MAXA]; float lead[MAXA][8]; float t, plan; int group[MAXA]; } Env;
 typedef struct { double reach, reachT, bump, steps, speed, catches, lifes, lifeSum, caughtBy2, falls; } Stat;
 static float Shape = 1;
@@ -91,7 +91,7 @@ static void ways(const Env *e, int i, V *W, int *gz) {
 	W[0] = w1 < 0 ? H : ZP[w1]; W[1] = w2 < 0 ? H : ZP[w2]; W[2] = G; if (s0 == 1) W[0] = W[1] = S0; else if (s0 == 2) W[1] = S0; hop_ladder(a->z, g, W + 3); *gz = g; }
 static float way(const Ag *a, int b) { return DD(a->z, b); }
 static void place(Ag *a, int z, Rng *r) {
-	memset(&a->m, 0, sizeof a->m); a->m.p = ZP[z]; a->m.p.z += .1f; a->m.gsAt = -9; a->m.state = ON_GROUND; a->yaw = rnd(r) * 2 * PI; a->turn = 0; a->side = rnd(r) < .5f ? 1 : -1; a->blk = -1; a->role = 0; a->gz = z; a->hz = -1; a->trk = -1; a->tkbad = 0; a->tkhas = 0; a->taste = (uint32_t)(rnd(r) * 16777215) + 1; a->z = a->lastgood = z; a->hits = 0; a->still = 0; a->cd = 0; a->sp = a->m.p; a->life = 0; a->spd = 0;
+	memset(&a->m, 0, sizeof a->m); a->m.p = ZP[z]; a->m.p.z += .1f; a->m.gsAt = -9; a->m.state = ON_GROUND; a->yaw = rnd(r) * 2 * PI; a->turn = 0; a->side = rnd(r) < .5f ? 1 : -1; a->blk = -1; a->role = 0; a->gz = z; a->hz = -1; a->trk = -1; a->tkbad = 0; a->tkhas = 0; a->trap = 0; a->taste = (uint32_t)(rnd(r) * 16777215) + 1; a->z = a->lastgood = z; a->hits = 0; a->still = 0; a->cd = 0; a->sp = a->m.p; a->life = 0; a->spd = 0;
 	for (int k = 0; k < 10; k++) { Tr t = trace(a->m.p, a->m.p, HMN, v3(16, 16, 72)); if (!t.start) break; a->m.p.z += 2; } }
 static char *ZG; static int NG;               // spots where somebody can stand up
 static void spawns(void) { Rng r = { 5 }; Ag a; ZG = calloc(ZN, 1); for (int z = 0; z < ZN; z++) { ZG[z] = 1; place(&a, z, &r); if (trace(a.m.p, a.m.p, HMN, v3(16, 16, 72)).start) ZG[z] = 0; else { for (int k = 0; k < 40; k++) tick(&a.m, 0, 0, 0, 0, 0, 0, 0); if (a.m.p.z < ZP[z].z - 30 || a.m.water) ZG[z] = 0; } NG += ZG[z]; } }
@@ -110,9 +110,9 @@ static float tpot(const Pm *m, int z, int g) {
 static float potc(Env *e, int i) {          // seekers: time to their hider, smooth between the zones
 	Ag *a = &e->a[i]; int g = e->nav ? a->tgt : e->a[a->tgt].z; float b = tpot(&a->m, a->z, g); return b > 12 ? 12 : b; }
 static float pott(Env *e, int j) { float m = 4; for (int i = 0; i < e->nc; i++) { float q = DD(e->a[i].z, e->a[j].z); if (q < m) m = q; } float s = 0; for (int k = 0; k < 8; k++) s += cl(e->lead[j][k], 0, 2); return m * .5f + s * .12f; }
-static float TMix = .6f, BlV = .35f, BlIn = .7f, BlN = 1, AsK = .6f, AsP = .25f, RfA = 1.2f, RfW = .35f;
+static float TMix = .6f, BlV = .35f, BlIn = .7f, BlN = 1, GrN = 2, HuN = 0, TrW = 0, TrD = .9f, HiW = 0, HdW = 0, AsK = .6f, AsP = .25f, RfA = 1.2f, RfW = .35f;
 #ifdef TUNE
-static __thread float tAsK, tAsP, tRfA, tRfW, tTMix, tBlV, tBlIn, tBlN;
+static __thread float tAsK, tAsP, tRfA, tRfW, tTMix, tBlV, tBlIn, tBlN, tGrN, tHuN, tTrW, tTrD, tHiW, tHdW;
 #define AsK tAsK
 #define AsP tAsP
 #define RfA tRfA
@@ -121,29 +121,54 @@ static __thread float tAsK, tAsP, tRfA, tRfW, tTMix, tBlV, tBlIn, tBlN;
 #define BlV tBlV
 #define BlIn tBlIn
 #define BlN tBlN
+#define TrW tTrW
+#define GrN tGrN
+#define HuN tHuN
+#define TrD tTrD
+#define HiW tHiW
+#define HdW tHdW
 #endif
-static void assign(Env *e) {                 // pairs, the odd one helps
-	int left = e->nc, used[MAXA] = { 0 }, last = -1; int tk[MAXA] = { 0 };
-	while (left > 0) { if (last >= 0 && left < 2) { for (int i = 0; i < e->nc; i++) if (!tk[i]) { tk[i] = 1; e->group[i] = last; } break; } int open = 0; for (int j = e->nc; j < e->n; j++) if (!used[j]) open = 1; float bs = 1e9; int bj = -1, p0 = 0, p1 = -1;
-		for (int j = e->nc; j < e->n; j++) { if (open && used[j]) continue; int a = -1, b = -1; float da = 1e9, db = 1e9; for (int i = 0; i < e->nc; i++) if (!tk[i]) { float d = DD(e->a[i].z, e->a[j].z) * (e->group[i] == j ? AsK : 1); if (d < da) { b = a; db = da; a = i; da = d; } else if (d < db) { b = i; db = d; } } float s = da + (b >= 0 ? (da + db) * AsP : da * .5f); if (s < bs) { bs = s; bj = j; p0 = a; p1 = b; } }
-		tk[p0] = 1; e->group[p0] = bj; left--; if (p1 >= 0) { tk[p1] = 1; e->group[p1] = bj; left--; } used[bj]++; last = bj; }
+static void assign(Env *e) {                 // they agree: GrN of them on one hider, the next GrN on the next one. 2 = pairs, 5 = all on one
+	int tk[MAXA] = { 0 }, used[MAXA] = { 0 }, left = e->nc, K = (int)(GrN + .5f), last = -1; if (K < 1) K = 1;
+	while (left > 0) { if (last >= 0 && left < K && (K < 4 ? left < 2 : 1)) { for (int i = 0; i < e->nc; i++) if (!tk[i]) { tk[i] = 1; e->group[i] = last; } break; }
+		int open = 0; for (int j = e->nc; j < e->n; j++) if (!used[j]) open = 1; float bs = 1e9; int bj = -1, bp[MAXA], bn = 0;
+		for (int j = e->nc; j < e->n; j++) { if (open && used[j]) continue; int p[MAXA], n = 0; float d[MAXA]; int on = 0; for (int i = 0; i < e->nc; i++) if (!tk[i]) { float x = DD(e->a[i].z, e->a[j].z); on += e->group[i] == j; x *= e->group[i] == j ? AsK : 1; int q = n++; while (q > 0 && d[q - 1] > x) { d[q] = d[q - 1]; p[q] = p[q - 1]; q--; } d[q] = x; p[q] = i; }
+			if (n > K) n = K; float s = d[0]; if (n > 1) { float m = 0; for (int q = 0; q < n; q++) m += d[q]; s += m * AsP * 2 / n; } else s += d[0] * .5f; if (K > 2 && on * 2 > n) s -= 2.5f; if (K > 2) for (int i = 0; i < e->nc; i++) if (e->a[i].hum && e->group[i] == j) s -= .7f; /* help the player in the team */ s -= .25f * e->a[j].hits; if (s < bs) { bs = s; bj = j; bn = n; memcpy(bp, p, sizeof p); } }
+		for (int q = 0; q < bn; q++) { tk[bp[q]] = 1; e->group[bp[q]] = bj; left--; } used[bj]++; last = bj; }
+	// somebody else right in front of him: take him along
+	if (K > 2) for (int i = 0; i < e->nc; i++) { int g = e->group[i]; float own = DD(e->a[i].z, e->a[g].z); if (own < .5f) continue; for (int j = e->nc; j < e->n; j++) if (j != g) { V d = sub(e->a[j].m.p, e->a[i].m.p); if (len2(d) < 130 && fabsf(d.z) < 70) { e->group[i] = j; break; } } }
 	for (int i = 0; i < e->nc; i++) e->a[i].tgt = e->group[i];
 }
 
 static float (*HabitP)(int j, int z);        // how likely this hider goes to spot z from here (0..1), when he is known
-// one hunts, the others shut the ways out: a place from which most of the ways he still has are reached before him
+// Seekers together. For every hider: the closest hunts, the others take places that shut his ways out before he is there,
+// each one what the others leave open. A high place he will pass under is worth more (jump down on him), and one he does
+// not see. TrW > 0: until they stand there (or TrW seconds are over) the hunter does not storm in but takes the side
+// that is still open; then all of them go.
+static float (*PlaceP)(int j, int z);        // how often players who seek stand there when he is here (0..1)
+static int hidden(const Ag *t, int z) { V a = t->m.p, b = ZP[z]; a.z += 60; b.z += 46; return trace(a, b, v3(-1, -1, -1), v3(1, 1, 1)).f < 1; }
+static int place_for(Env *e, int j, const Ag *c, const short *o, const float *d, int lim, int step, const int *E, const float *w, int ne, float all, float nearest, float *got) {
+	const Ag *t = &e->a[j]; int bz[6], n = 0; float bv[6]; for (int k = 0; k < lim; k += (step > 2 ? 2 : 1)) { int z = o[k]; float dt = d[z], me = DD(c->z, z); if (dt < nearest || me > dt + .15f || me > 3.5f) continue; float s = 0, hi = 0; const float *dz = ZD + (size_t)z * ZN;
+		for (int q = 0; q < ne; q++) { float g = d[E[q]] - dz[E[q]]; if (g > 0) s += w[q] * (g > .4f ? 1 : g * 2.5f); if (HiW > 0) { float dh = ZP[z].z - ZP[E[q]].z; if (dh > 80 && dh < 430) { float x = ZP[z].x - ZP[E[q]].x, y = ZP[z].y - ZP[E[q]].y; if (x * x + y * y < 230 * 230) hi += w[q]; } } }
+		s = (s + (HiW > 0 ? HiW * hi : 0)) / (all + .01f) - me * .06f - dt * .04f + (z == c->blk ? .10f : 0); if (PlaceP) s += .22f * PlaceP(j, z); int p; if (n < 6) p = n++; else { if (s <= bv[5]) continue; p = 5; } while (p > 0 && bv[p - 1] < s) { bv[p] = bv[p - 1]; bz[p] = bz[p - 1]; p--; } bv[p] = s; bz[p] = z; }
+	int b = -1; float bs = -1e9; for (int k = 0; k < n; k++) { float s = bv[k] + (HdW > 0 && hidden(t, bz[k]) ? HdW : 0); if (s > bs) { bs = s; b = bz[k]; } } *got = bs; return b; }
 static void roles(Env *e) {
 	for (int j = e->nc; j < e->n; j++) {
 		int id[MAXA], n = 0; for (int i = 0; i < e->nc; i++) if (e->a[i].tgt == j) id[n++] = i; for (int a = 0; a < n; a++) for (int b = a + 1; b < n; b++) if (DD(e->a[id[b]].z, e->a[j].z) - (e->a[id[b]].role ? 0 : .25f) < DD(e->a[id[a]].z, e->a[j].z) - (e->a[id[a]].role ? 0 : .25f)) { int t = id[a]; id[a] = id[b]; id[b] = t; }
-		int hn = n > 3 ? 2 : 1; for (int a = 0; a < n && a < hn; a++) { e->a[id[a]].role = 0; e->a[id[a]].blk = -1; } if (n <= hn) continue;
-		const Ag *t = &e->a[j]; const short *o = ZO + (size_t)t->z * ZN; const float *d = ZD + (size_t)t->z * ZN; int E[64], ne = 0; float w[64], he[64]; float vx = t->m.v.x, vy = t->m.v.y, sp = len2(t->m.v) + 60;
+		int hn = HuN > .5f ? (int)(HuN + .5f) : n > 3 ? 2 : 1; for (int a = 0; a < n && a < hn; a++) e->a[id[a]].role = 0; if (n <= hn) { for (int a = 0; a < n; a++) e->a[id[a]].blk = -1; continue; }
+		Ag *t = &e->a[j]; const short *o = ZO + (size_t)t->z * ZN; const float *d = ZD + (size_t)t->z * ZN; int E[64], ne = 0; float w[64]; float vx = t->m.v.x, vy = t->m.v.y, sp = len2(t->m.v) + 60;
 		int lim = 1; while (lim < ZN && d[o[lim]] < 4.f) lim++; int step = lim / 60 + 1;
-		for (int k = 1 + (step > 1 ? 1 : 0); k < lim && ne < 64; k += step) { int z = o[k]; float dt = d[z]; if (dt < 1.f) continue; float h = 9; for (int c = 0; c < e->nc; c++) { if (e->a[c].tgt == j) { int in = 0; for (int a = hn; a < n; a++) in |= id[a] == c; if (in) continue; } float q = DD(e->a[c].z, z); if (q < h) h = q; } if (h < dt) continue; float dx = ZP[z].x - t->m.p.x, dy = ZP[z].y - t->m.p.y, r = sqrtf(dx * dx + dy * dy) + 1; E[ne] = z; he[ne] = h; w[ne] = 1 + .7f * (dx * vx + dy * vy) / (r * sp); if (HabitP) w[ne] *= 1 + 5 * HabitP(j, z); ne++; }
-		float all = 0; for (int k = 0; k < ne; k++) all += w[k];
-		for (int a = hn; a < n; a++) { Ag *c = &e->a[id[a]]; float own = DD(c->z, t->z), bs = -1e9; int b = -1; if (own < BlIn || ne < 3) { c->role = 0; c->blk = -1; continue; }
-			for (int k = 0; k < lim; k += (step > 2 ? 2 : 1)) { int z = o[k]; float dt = d[z], me = DD(c->z, z); if (dt < .55f || me > dt + .15f || me > 3.5f) continue; float s = 0; const float *dz = ZD + (size_t)z * ZN; for (int q = 0; q < ne; q++) { float g = d[E[q]] - dz[E[q]]; if (g > 0) s += w[q] * (g > .4f ? 1 : g * 2.5f); } s = s / (all + .01f) - me * .06f - dt * .04f + (z == c->blk ? .10f : 0); if (s > bs) { bs = s; b = z; } }
-			if (b < 0 || bs < BlV) { c->role = 0; c->blk = -1; continue; }
-			c->role = 1; c->blk = b; int m = 0; for (int q = 0; q < ne; q++) if (DD(b, E[q]) >= d[E[q]]) { E[m] = E[q]; w[m++] = w[q]; } ne = m; all = 0; for (int q = 0; q < ne; q++) all += w[q]; }
+		for (int k = 1 + (step > 1 ? 1 : 0); k < lim && ne < 64; k += step) { int z = o[k]; float dt = d[z]; if (dt < 1.f) continue; float h = 9; for (int c = 0; c < e->nc; c++) { if (e->a[c].tgt == j) { int in = 0; for (int a = TrW > 0 ? 0 : hn; a < n; a++) in |= id[a] == c; if (in) continue; } float q = DD(e->a[c].z, z); if (q < h) h = q; } if (h < dt) continue; float dx = ZP[z].x - t->m.p.x, dy = ZP[z].y - t->m.p.y, r = sqrtf(dx * dx + dy * dy) + 1; E[ne] = z; w[ne] = 1 + .7f * (dx * vx + dy * vy) / (r * sp); if (HabitP) w[ne] *= 1 + 5 * HabitP(j, z); ne++; }
+		float all = 0; for (int k = 0; k < ne; k++) all += w[k]; float all0 = all + .01f; int blocks = 0, there = 1;
+		if (TrW > 0) { const Ag *h = &e->a[id[0]]; const float *dh = ZD + (size_t)h->z * ZN; int m = 0; for (int q = 0; q < ne; q++) if (dh[E[q]] >= d[E[q]]) { E[m] = E[q]; w[m++] = w[q]; } if (m > 2) { ne = m; all = 0; for (int q = 0; q < ne; q++) all += w[q]; } }      // what the hunter himself shuts from where he is
+		for (int a = hn; a < n; a++) { Ag *c = &e->a[id[a]]; float own = DD(c->z, t->z), dx = c->m.p.x - t->m.p.x, dy = c->m.p.y - t->m.p.y, up = c->m.p.z - t->m.p.z; if (own < BlIn || ne < 3 || (HiW > 0 && up > 60 && up < 460 && dx * dx + dy * dy < 270 * 270)) { c->role = 0; c->blk = -1; continue; }
+			float s; int b = place_for(e, j, c, o, d, lim, step, E, w, ne, all, .55f, &s); if (b < 0 || s < BlV) { c->role = 0; c->blk = -1; continue; }
+			c->role = 1; c->blk = b; blocks++; there &= DD(c->z, b) < .5f; int m = 0; for (int q = 0; q < ne; q++) if (DD(b, E[q]) >= d[E[q]]) { E[m] = E[q]; w[m++] = w[q]; } ne = m; all = 0; for (int q = 0; q < ne; q++) all += w[q]; }
+		if (TrW <= 0) continue; if (t->trap > e->t + 30 || t->trap < -e->t - 30) t->trap = 0;
+		// trap: 0 none, > 0 since when they build it, < 0 all in until -trap
+		if (t->trap < 0 && -t->trap < e->t) t->trap = 0; if (!blocks) { if (t->trap > 0) t->trap = 0; continue; } Ag *h = &e->a[id[0]]; float hd = DD(h->z, t->z); if (t->trap < 0) continue; if (t->trap == 0) t->trap = e->t + .001f;
+		if (hd < TrD || there || all / all0 < .12f || e->t - t->trap > TrW) { t->trap = -(e->t + 4); continue; }
+		for (int a = 0; a < hn; a++) { h = &e->a[id[a]]; if (DD(h->z, t->z) > 2.6f) continue; float s; int b = ne > 2 ? place_for(e, j, h, o, d, lim, step, E, w, ne, all, TrD, &s) : -1; if (b >= 0 && s > .1f) { h->role = 1; h->blk = b; } }
 	}
 	(void)BlN;
 }

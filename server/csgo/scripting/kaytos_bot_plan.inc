@@ -12,10 +12,11 @@ native bool KPlan_Info(int client, float o[8]);
 native void KPlan_Who(int client, int account);
 native int KPlan_WhoSave(const char[] path);
 native int KPlan_WhoLoad(const char[] path);
+native void KPlan_Set(int number, float value);
 native int KPlan_Diag(int which, char[] out, int len);
 native bool KPlan_WhoInfo(int client, float o[4]);
 
-ConVar g_cvPlan, g_cvPlanN;
+ConVar g_cvPlan, g_cvPlanN, g_cvGroup, g_cvHunters;
 bool g_PlanOk, g_PlanWho, g_PlHold[MAXPLAYERS + 1];
 int g_WhoN;
 int g_PlanTk, g_PlanUsed[2], g_PlanNot;
@@ -26,8 +27,18 @@ void PlanStart()
 {
 	g_cvPlan = CreateConVar("kt_bot_plan", "3", "Bots that plan ahead: 1 hiders, 2 seekers, 3 both, 0 off", _, true, 0.0, true, 3.0);
 	g_cvPlanN = CreateConVar("kt_bot_plans", "32", "How many plans a bot tries, 16 times a second", _, true, 4.0, true, 200.0);
+	g_cvGroup = CreateConVar("kt_bot_group", "5", "How many seekers agree on one hider before the next one gets a group: 5 = all on one, 2 = pairs", _, true, 1.0, true, 5.0);
+	g_cvHunters = CreateConVar("kt_bot_hunters", "3", "How many of a group chase; the others cut him off", _, true, 1.0, true, 5.0);
+	g_cvGroup.AddChangeHook(PlanTeam); g_cvHunters.AddChangeHook(PlanTeam);
+	RegServerCmd("kt_planwho", Cmd_PlanWho, "Who goes for whom");
 	RegServerCmd("kt_plandiag", Cmd_PlanDiag, "Tests: the copy against the real thing");
 	RegServerCmd("kt_planinfo", Cmd_PlanInfo, "What the planner costs and does");
+}
+
+public void PlanTeam(ConVar c, const char[] a, const char[] b)
+{
+	if (!g_PlanOk || GetFeatureStatus(FeatureType_Native, "KPlan_Set") != FeatureStatus_Available) return;
+	KPlan_Set(29, g_cvGroup.FloatValue); KPlan_Set(30, g_cvHunters.FloatValue);
 }
 
 void PlanMap()
@@ -38,7 +49,8 @@ void PlanMap()
 	DataPath(path, sizeof(path), "kpn");
 	if (!FileExists(path)) return;
 	g_PlanOk = KPlan_Load(path);
-	// what each player does as a hider (kept on the server only)
+	PlanTeam(null, "", "");
+	// what each player does (kept on the server only)
 	g_PlanWho = GetFeatureStatus(FeatureType_Native, "KPlan_Who") == FeatureStatus_Available;
 	if (g_PlanWho) { DataPath(path, sizeof(path), "who"); g_WhoN = KPlan_WhoLoad(path); }
 }
@@ -75,6 +87,12 @@ public Action Cmd_PlanDiag(int args)
 float PSp(int k) { return g_PlSpN[k] ? g_PlSp[k] / g_PlSpN[k] : 0.0; }
 float PBu(int k) { return g_PlSpN[k] ? g_PlBump[k] * 60.0 / (g_PlSpN[k] * g_Dt) : 0.0; }
 
+public Action Cmd_PlanWho(int args)
+{
+	float o[8];
+	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i) && IsPlayerAlive(i) && GetClientTeam(i) == CS_TEAM_CT && KPlan_Info(i, o)) { int t = RoundFloat(o[5]); PrintToServer("CT %d on %d %s", i, t, g_PlHold[i] ? "cuts off" : "chases"); }
+	return Plugin_Handled;
+}
 bool PlanFor(int c) { return g_PlanOk && g_cvPlan.IntValue & (GetClientTeam(c) == CS_TEAM_CT ? 2 : 1) && g_Gs2 && !g_Practice[c] && !Blocked(); }
 
 // every tick: where everybody is
