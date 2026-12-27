@@ -12,6 +12,7 @@ import * as friends from './friends.js';
 import * as items from './items.js';
 import * as mix from './mix.js';
 import * as bot from './bot.js';
+import * as check from './check.js';
 import * as hud from './hud.js';
 import * as prize from './prize.js';
 import * as hub from './hub.js';
@@ -203,6 +204,9 @@ async function route(request, env, db) {
     return routePrize(db, me, request, url, method, a, b, c, d);
   }
 
+  // the Checker: CS:GO only, whatever game the page is on
+  if (method === 'GET' && a === 'check' && !b) return check.list(db, url.searchParams.get('q'));
+  if (method === 'GET' && a === 'check' && b && !c) return check.check(db, decodeURIComponent(b));
   if (method === 'GET' && a === 'me' && !b) return player.meKeep(db, env, request);
   if (a === 'me' || a === 'queue' || a === 'qmatch') {
     const me = await player.authPlayer(db, env, request);
