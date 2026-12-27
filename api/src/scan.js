@@ -6,6 +6,7 @@ import { normalSteam } from './player.js';
 import { isMod } from './hub.js';
 import { avatarsFor } from './avatars.js';
 import { check } from './check.js';
+import FILES from './csgofiles.js';
 import EXE from '../../web/files/KAYTOS_Scan.exe';
 
 // The list of what to look for is only in the database (kt_scan_rules, one line each): K name of a cheat, W word that is
@@ -114,7 +115,7 @@ export async function begin(db, d, ip = '') {
   const [more] = await db.query('SELECT line FROM kt_scan_rules ORDER BY id LIMIT 1400');
   if (!more.length) console.error('kt_scan_rules is empty');
   const [files] = await db.query("SELECT hash, label FROM kt_scan_files WHERE kind = 'cheat' ORDER BY at DESC LIMIT 15000");
-  return new Response(`${row.id} ${key} ${nonce}\n${more.map((m) => m.line.replace(/[\r\n]/g, '')).join('\n')}\n${files.map((f) => `H|${f.hash}|${f.label.replace(/[|\r\n]/g, ' ')}`).join('\n')}\n`, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+  return new Response(`${row.id} ${key} ${nonce}\n${FILES}\n${more.map((m) => m.line.replace(/[\r\n]/g, '')).join('\n')}\n${files.map((f) => `H|${f.hash}|${f.label.replace(/[|\r\n]/g, ' ')}`).join('\n')}\n`, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
 }
 
 // SteamID64s of the accounts on the PC; the program sends "accountid id64 id64 …"
