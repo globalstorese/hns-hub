@@ -149,6 +149,7 @@ async function route(request, env, db) {
   if (method === 'GET' && a === 'auth' && b === 'steam' && c === 'done') return player.steamDone();
   // Sign in with your phone (for computers that can't open Steam)
   if (method === 'POST' && a === 'auth' && b === 'pair' && !c) return player.pairStart(db, request);
+  if (method === 'POST' && a === 'auth' && b === 'out' && !c) return player.signOut(request);
   if (method === 'POST' && a === 'auth' && b === 'pair' && c === 'poll') return player.pairPoll(db, env, await readBody(request));
   if (method === 'POST' && a === 'auth' && b === 'pair' && c === 'confirm') return player.pairConfirm(db, env, request);
 
@@ -202,6 +203,7 @@ async function route(request, env, db) {
     return routePrize(db, me, request, url, method, a, b, c, d);
   }
 
+  if (method === 'GET' && a === 'me' && !b) return player.meKeep(db, env, request);
   if (a === 'me' || a === 'queue' || a === 'qmatch') {
     const me = await player.authPlayer(db, env, request);
     if (method === 'GET' && a === 'me' && !b) return { account: player.publicAccount(me) };

@@ -9,7 +9,41 @@ import { signPayload, readToken } from './auth.js';
 
 const STEAM_LOGIN = 'https://steamcommunity.com/openid/login';
 const OPENID_NS = 'http://specs.openid.net/auth/2.0';
-const PLAYER_DAYS = 30;
+const PLAYER_DAYS = 365;
+
+// The website remembers a sign-in in a cookie that pages can't read. It counts for kaytos.xyz and www.kaytos.xyz,
+// lasts a year and starts over with every visit (keepSignedIn).
+const COOKIE = 'kt_player';
+function cookieFor(request, token, days) {
+  const host = new URL(request.url).hostname;
+  return `${COOKIE}=${token}; Path=/api; Max-Age=${days * 86400}; HttpOnly; Secure; SameSite=Lax` + (/(^|\.)kaytos\.xyz$/.test(host) ? '; Domain=kaytos.xyz' : '');
+}
+function cookieToken(request) {
+  const m = new RegExp('(?:^|;\\s*)' + COOKIE + '=([A-Za-z0-9_.\\-]+)').exec(request.headers.get('cookie') || '');
+  if (!m) return '';
+  // changes only from our own pages
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    const from = request.headers.get('origin');
+    if (!from || from !== new URL(request.url).origin) return '';
+  }
+  return m[1];
+}
+const withCookie = (body, cookie) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'set-cookie': cookie } });
+
+// GET /me: who is signed in, and a fresh cookie when the last one is more than a day old
+export async function meKeep(db, env, request) {
+  const acc = await authPlayer(db, env, request);
+  const body = { account: publicAccount(acc) };
+  const header = request.headers.get('authorization') || '', bearer = header.startsWith('Bearer ') ? header.slice(7) : '';
+  const url = new URL(request.url);
+  if (url.searchParams.get('web') !== '1') return body;
+  const kept = await readToken(db, env, cookieToken(request)), had = bearer ? await readToken(db, env, bearer) : kept;
+  if (!had || had.exp < now() + 2 * 86400) return body;          // short ones (the in-game window) are not made longer
+  if (kept && String(kept.sid) === String(acc.steam64) && kept.exp > now() + (PLAYER_DAYS - 1) * 86400) return body;
+  const token = await signPayload(db, env, { sid: String(acc.steam64), kind: 'p', exp: now() + PLAYER_DAYS * 86400 });
+  return withCookie({ ...body, kept: true }, cookieFor(request, token, PLAYER_DAYS));
+}
+export function signOut(request) { return withCookie({ ok: true }, cookieFor(request, 'out', 0)); }
 const STEAM_BASE = 76561197960265728n;
 const PIC_OK = /^https:\/\/(([a-z0-9-]+\.)*steamstatic\.com|steamcdn-a\.akamaihd\.net)\/[\w./-]+\.(jpg|jpeg|png)$/i;
 
@@ -135,7 +169,9 @@ export async function steamReturn(db, env, request) {
     return pairConfirmPage(pair, prof.name || 'your Steam account', ticket);
   }
   const token = await signPayload(db, env, { sid: id64, kind: 'p', exp: t + PLAYER_DAYS * 86400 });
-  if (p.get('web') === '1') return redirect(origin + '/#steam=' + encodeURIComponent(token));
+  if (p.get('web') === '1') {
+    return new Response(null, { status: 302, headers: { location: origin + '/#steam=' + encodeURIComponent(token), 'cache-control': 'no-store', 'set-cookie': cookieFor(request, token, PLAYER_DAYS) } });
+  }
   return redirect(origin + '/api/auth/steam/done#token=' + encodeURIComponent(token));
 }
 
@@ -225,7 +261,8 @@ export function steamDone() {
 export async function authPlayer(db, env, request) {
   const header = request.headers.get('authorization') || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : '';
-  const data = await readToken(db, env, token);
+  let data = token ? await readToken(db, env, token) : null;
+  if (!data) data = await readToken(db, env, cookieToken(request));
   if (!data || data.kind !== 'p' || !/^\d{17}$/.test(String(data.sid))) {
     throw new HttpError(401, 'Please sign in through Steam again.');
   }

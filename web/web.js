@@ -71,15 +71,26 @@
     return homeCache;
   }
 
+  // The sign-in is a cookie of the service (a year long, kaytos.xyz and www). A token in this page's storage is from
+  // before that, or from the phone sign-in: it is turned into the cookie on the next visit.
   async function playerCall(method, path, body) {
     const t = token();
-    if (!t) throw new Error('Please sign in through Steam.');
     try {
       return await request(method, path, body, t);
     } catch (err) {
-      if (err.status === 401) dropToken();
-      throw err;
+      if (err.status !== 401 || !t) throw err;
+      dropToken();
+      return request(method, path, body);
     }
+  }
+  const ME_KEY = 'kt_me';
+  const lastMe = () => { try { return JSON.parse(localStorage.getItem(ME_KEY) || 'null'); } catch { return null; } };
+  const keepMe = (a) => { try { if (a) localStorage.setItem(ME_KEY, JSON.stringify(a)); else localStorage.removeItem(ME_KEY); } catch { /* private mode */ } };
+  async function whoAmI() {
+    const r = await playerCall('GET', '/me?web=1');
+    if (r.kept) dropToken();
+    keepMe(r.account);
+    return r.account;
   }
 
   // Tab title blinks while the tab is in the background and something needs you.
@@ -132,27 +143,29 @@
     },
     account: {
       status: async () => {
-        if (!token()) return { available: true, account: null };
-        try {
-          const r = await playerCall('GET', '/me');
-          return { available: true, account: r.account };
-        } catch (err) {
-          return { available: true, account: null, error: err.message };
+        // only a clear "not signed in" counts as signed out; a slow or broken answer does not
+        for (let i = 0; ; i++) {
+          try {
+            return { available: true, account: await whoAmI() };
+          } catch (err) {
+            if (err.status === 401) { keepMe(null); return { available: true, account: null }; }
+            if (i >= 2) return { available: true, account: lastMe(), error: err.message };
+            await new Promise((r) => setTimeout(r, 700));
+          }
         }
       },
       login: async () => {
         location.href = '/api/auth/steam/start?web=1';
         return new Promise(() => {});   // the page is leaving for Steam
       },
-      logout: async () => { dropToken(); return true; },
+      logout: async () => { try { await request('POST', '/auth/out', {}); } catch { /* offline */ } dropToken(); keepMe(null); return true; },
       // sign in with your phone: for computers that can't open Steam
       phoneStart: () => request('POST', '/auth/pair'),
       phonePoll: async (code, secret) => {
         const r = await request('POST', '/auth/pair/poll', { code, secret });
         if (r.status !== 'done') return null;
         try { localStorage.setItem(TOKEN_KEY, r.token); } catch { /* private mode */ }
-        const me = await playerCall('GET', '/me');
-        return me.account;
+        return whoAmI();
       },
       call: playerCall
     },
