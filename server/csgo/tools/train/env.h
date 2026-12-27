@@ -36,13 +36,20 @@ static float way(const Ag *a, int b) { return DD(a->z, b); }
 static void place(Ag *a, int z, Rng *r) {
 	memset(&a->m, 0, sizeof a->m); a->m.p = ZP[z]; a->m.p.z += .1f; a->m.gsAt = -9; a->m.state = ON_GROUND; a->yaw = rnd(r) * 2 * PI; a->turn = 0; a->z = a->lastgood = z; a->hits = 0; a->still = 0; a->cd = 0; a->sp = a->m.p; a->life = 0; a->spd = 0;
 	for (int k = 0; k < 10; k++) { Tr t = trace(a->m.p, a->m.p, HMN, v3(16, 16, 72)); if (!t.start) break; a->m.p.z += 2; } }
-static int rzone(Rng *r) { return (int)(rnd(r) * ZN) % ZN; }
+static char *ZG; static int NG;               // spots where somebody can stand up
+static void spawns(void) { Rng r = { 5 }; Ag a; ZG = calloc(ZN, 1); for (int z = 0; z < ZN; z++) { ZG[z] = 1; place(&a, z, &r); if (trace(a.m.p, a.m.p, HMN, v3(16, 16, 72)).start) ZG[z] = 0; else { for (int k = 0; k < 40; k++) tick(&a.m, 0, 0, 0, 0, 0, 0, 0); if (a.m.p.z < ZP[z].z - 30 || a.m.water) ZG[z] = 0; } NG += ZG[z]; } }
+static int rzone(Rng *r) { for (;;) { int z = (int)(rnd(r) * ZN) % ZN; if (!ZG) spawns(); if (ZG[z]) return z; } }
 static void openings(Env *e, int j) {        // for every direction round a hider: how much earlier he is there than any seeker
 	float *L = e->lead[j]; Ag *t = &e->a[j]; for (int k = 0; k < 8; k++) L[k] = -2; const short *o = ZO + (size_t)t->z * ZN; const float *d = ZD + (size_t)t->z * ZN;
 	for (int k = 1; k < ZN; k++) { int z = o[k]; float dt = d[z]; if (dt > 2.2f) break; if (dt < .7f) continue; float he = 9; for (int i = 0; i < e->nc; i++) { float q = DD(e->a[i].z, z); if (q < he) he = q; } float l = cl(he - dt, -2, 3); int b = (int)((atan2f(ZP[z].y - t->m.p.y, ZP[z].x - t->m.p.x) + PI) / (2 * PI) * 8); b &= 7; if (l > L[b]) L[b] = l; }
 }
+// time from here to spot g, smooth; on a ladder the height counts
+static float tpot(const Pm *m, int z, int g) {
+	V p = m->p; float b = DD(z, g) + len2(sub(p, ZP[z])) / 250.f; const short *o = ZO + (size_t)z * ZN; for (int k = 1; k < 9; k++) { int y = o[k]; float q = DD(y, g) + len(sub(p, ZP[y])) / 250.f; if (q < b) b = q; }
+	if (z != g) { int h = ZH[(size_t)z * ZN + g]; if (h != z && ZP[h].z > ZP[z].z + 70) { float up = ZP[h].z - p.z, all = ZP[h].z - ZP[z].z, q = DD(h, g) + (DD(z, h) - .25f) * cl(up / all, 0, 1) + len2(sub(p, ZP[h])) / 400.f; if (m->state == ON_LADDER || up < all * .6f) if (q < b) b = q; } }
+	return b; }
 static float potc(Env *e, int i) {          // seekers: time to their hider, smooth between the zones
-	Ag *a = &e->a[i]; int g = e->nav ? a->tgt : e->a[a->tgt].z; float b = DD(a->z, g) + len2(sub(a->m.p, ZP[a->z])) / 250.f; const short *o = ZO + (size_t)a->z * ZN; for (int k = 1; k < 9; k++) { int z = o[k]; float q = DD(z, g) + len(sub(a->m.p, ZP[z])) / 250.f; if (q < b) b = q; } return b > 12 ? 12 : b; }
+	Ag *a = &e->a[i]; int g = e->nav ? a->tgt : e->a[a->tgt].z; float b = tpot(&a->m, a->z, g); return b > 12 ? 12 : b; }
 static float pott(Env *e, int j) { float m = 4; for (int i = 0; i < e->nc; i++) { float q = DD(e->a[i].z, e->a[j].z); if (q < m) m = q; } float s = 0; for (int k = 0; k < 8; k++) s += cl(e->lead[j][k], 0, 2); return m * .5f + s * .12f; }
 static void assign(Env *e) {                 // pairs, the odd one helps
 	int left = e->nc, used[MAXA] = { 0 }, last = -1; int tk[MAXA] = { 0 };
@@ -94,7 +101,7 @@ static void env_step(Env *e, const int (*act)[4], float *rw, char *done, Rng *r,
 	for (int i = 0; i < e->n; i++) { rw[i] = 0; done[i] = 0; e->a[i].turn = TURN[act[i][0]]; }
 	for (int k = 0; k < SKIP; k++) for (int i = 0; i < e->n; i++) { Ag *a = &e->a[i]; Pm *m = &a->m; float v0 = len2(m->v); a->yaw += a->turn * (PI / 180); int g0 = m->state;
 		tick(m, a->yaw, m->state == ON_LADDER ? -.7f : 0, MF[act[i][1]], MS[act[i][1]], act[i][2] && !m->held, act[i][3] == 1, act[i][3] == 2 && k == 0); a->cd -= DT;
-		float lost = v0 - len2(m->v); if (lost > 55 && v0 > 150 && g0 != ON_LADDER && m->state != ON_LADDER && !(g0 == ON_GROUND && m->state == ON_AIR)) { Tr t = trace(m->p, add(m->p, mul(a->sp, 1)), HMN, HMX(m)); (void)t; rw[i] -= .15f; st->bump++; }
+		float lost = v0 - len2(m->v); if (lost > 55 && v0 > 150 && g0 != ON_LADDER && m->state != ON_LADDER && !(g0 == ON_GROUND && m->state == ON_AIR)) { rw[i] -= .25f; st->bump++; }
 		if (m->fell < -620) { rw[i] -= .6f; st->falls++; } m->fell = 0; }
 	e->t += SKIP * DT;
 	for (int i = 0; i < e->n; i++) { Ag *a = &e->a[i]; int z = zone_at(a->m.p); if (z >= 0) a->z = a->lastgood = z; else a->z = a->lastgood; st->steps++; st->speed += len2(a->m.v); a->life += SKIP * DT;
