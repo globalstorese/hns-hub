@@ -1,0 +1,112 @@
+// The game for the learning bots: seekers and hiders in the copied map, 32 decisions a second.
+#define BUILTIN
+#include "move.h"
+#define NOBS 108
+#define NACT 21
+#define PI 3.14159265f
+#define SKIP 4
+static int NN, ZN; static V *NP, *ZP; static int *NI, *NZ, *ZM; static float *ZD; static uint16_t *ZH; static short *ZO;
+static int NX = 152, NY = 164; static int *GCell; static short *GNode;
+typedef struct { uint64_t s; } Rng;
+static inline float rnd(Rng *r) { r->s ^= r->s << 13; r->s ^= r->s >> 7; r->s ^= r->s << 17; return (r->s >> 40) / 16777216.f; }
+static float *SortD; static int cmpz(const void *a, const void *b) { float x = SortD[*(short *)a], y = SortD[*(short *)b]; return x < y ? -1 : x > y; }
+static int nav_load(const char *p) {
+	FILE *f = fopen(p, "rb"); int h[4]; if (!f || fread(h, 4, 4, f) != 4) return 0; NN = h[1]; ZN = h[2]; float *t = malloc(NN * 4);
+	NP = malloc(NN * 12); NI = malloc(NN * 4); NZ = malloc(NN * 4); ZM = malloc(ZN * 4); ZP = malloc(ZN * 12); ZD = malloc((size_t)ZN * ZN * 4); ZH = malloc((size_t)ZN * ZN * 2); ZO = malloc((size_t)ZN * ZN * 2);
+	if (fread(NP, 12, NN, f) != (size_t)NN || fread(NI, 4, NN, f) != (size_t)NN || fread(t, 4, NN, f) != (size_t)NN || fread(NZ, 4, NN, f) != (size_t)NN || fread(ZM, 4, ZN, f) != (size_t)ZN || fread(ZD, 4, (size_t)ZN * ZN, f) != (size_t)ZN * ZN || fread(ZH, 2, (size_t)ZN * ZN, f) != (size_t)ZN * ZN) return 0; fclose(f); free(t);
+	for (int i = 0; i < ZN; i++) ZP[i] = NP[ZM[i]];
+	for (int i = 0; i < ZN; i++) { short *o = ZO + (size_t)i * ZN; for (int j = 0; j < ZN; j++) o[j] = j; SortD = ZD + (size_t)i * ZN; qsort(o, ZN, 2, cmpz); }
+	GCell = calloc(NX * NY + 1, 4); GNode = malloc(NN * 2); for (int i = 0; i < NN; i++) GCell[(NI[i] & 1023) + NX * ((NI[i] >> 10) & 1023) + 1]++; for (int i = 0; i < NX * NY; i++) GCell[i + 1] += GCell[i]; int *c = malloc(NX * NY * 4); memcpy(c, GCell, NX * NY * 4); for (int i = 0; i < NN; i++) GNode[c[(NI[i] & 1023) + NX * ((NI[i] >> 10) & 1023)]++] = i; free(c); return 1;
+}
+#define DD(a, b) ZD[(size_t)(a) * ZN + (b)]
+static int zone_at(V p) {                    // the spot under him, or one beside it
+	int x = (int)floorf((p.x + 1152) / 16 + .5f), y = (int)floorf((p.y + 1728) / 16 + .5f); int best = -1; float bs = 1e9;
+	for (int r = 0; r < 3 && best < 0; r++) for (int dy = -r; dy <= r; dy++) for (int dx = -r; dx <= r; dx++) { if (abs(dx) != r && abs(dy) != r) continue; int cx = x + dx, cy = y + dy; if (cx < 0 || cy < 0 || cx >= NX || cy >= NY) continue; int c = cx + NX * cy; for (int k = GCell[c]; k < GCell[c + 1]; k++) { int n = GNode[k]; float d = p.z + 20 - NP[n].z; if (d < 0 || NZ[n] < 0) continue; if (d < bs) { bs = d; best = n; } } }
+	return best < 0 ? -1 : NZ[best];
+}
+#define MAXA 10
+typedef struct { Pm m; float yaw, turn; int z, team, tgt, hits, still; float cd; V sp; float pot, spd; int lastgood; float life; } Ag;
+typedef struct { int nc, nt, n, nav; Ag a[MAXA]; float lead[MAXA][8]; float t, plan; int group[MAXA]; } Env;
+typedef struct { double reach, reachT, bump, steps, speed, catches, lifes, lifeSum, caughtBy2, falls; } Stat;
+static float Shape = 1;
+static const float TURN[9] = { -4, -1.8f, -.8f, -.3f, 0, .3f, .8f, 1.8f, 4 };
+static const signed char MF[7] = { 0, 1, 0, 0, 1, 1, -1 }, MS[7] = { 0, 0, -1, 1, -1, 1, 0 };
+static inline float cl(float x, float a, float b) { return x < a ? a : x > b ? b : x; }
+static float way(const Ag *a, int b) { return DD(a->z, b); }
+static void place(Ag *a, int z, Rng *r) {
+	memset(&a->m, 0, sizeof a->m); a->m.p = ZP[z]; a->m.p.z += .1f; a->m.gsAt = -9; a->m.state = ON_GROUND; a->yaw = rnd(r) * 2 * PI; a->turn = 0; a->z = a->lastgood = z; a->hits = 0; a->still = 0; a->cd = 0; a->sp = a->m.p; a->life = 0; a->spd = 0;
+	for (int k = 0; k < 10; k++) { Tr t = trace(a->m.p, a->m.p, HMN, v3(16, 16, 72)); if (!t.start) break; a->m.p.z += 2; } }
+static int rzone(Rng *r) { return (int)(rnd(r) * ZN) % ZN; }
+static void openings(Env *e, int j) {        // for every direction round a hider: how much earlier he is there than any seeker
+	float *L = e->lead[j]; Ag *t = &e->a[j]; for (int k = 0; k < 8; k++) L[k] = -2; const short *o = ZO + (size_t)t->z * ZN; const float *d = ZD + (size_t)t->z * ZN;
+	for (int k = 1; k < ZN; k++) { int z = o[k]; float dt = d[z]; if (dt > 2.2f) break; if (dt < .7f) continue; float he = 9; for (int i = 0; i < e->nc; i++) { float q = DD(e->a[i].z, z); if (q < he) he = q; } float l = cl(he - dt, -2, 3); int b = (int)((atan2f(ZP[z].y - t->m.p.y, ZP[z].x - t->m.p.x) + PI) / (2 * PI) * 8); b &= 7; if (l > L[b]) L[b] = l; }
+}
+static float potc(Env *e, int i) {          // seekers: time to their hider, smooth between the zones
+	Ag *a = &e->a[i]; int g = e->nav ? a->tgt : e->a[a->tgt].z; float b = DD(a->z, g) + len2(sub(a->m.p, ZP[a->z])) / 250.f; const short *o = ZO + (size_t)a->z * ZN; for (int k = 1; k < 9; k++) { int z = o[k]; float q = DD(z, g) + len(sub(a->m.p, ZP[z])) / 250.f; if (q < b) b = q; } return b > 12 ? 12 : b; }
+static float pott(Env *e, int j) { float m = 4; for (int i = 0; i < e->nc; i++) { float q = DD(e->a[i].z, e->a[j].z); if (q < m) m = q; } float s = 0; for (int k = 0; k < 8; k++) s += cl(e->lead[j][k], 0, 2); return m * .5f + s * .12f; }
+static void assign(Env *e) {                 // pairs, the odd one helps
+	int left = e->nc, used[MAXA] = { 0 }, last = -1; int tk[MAXA] = { 0 };
+	while (left > 0) { if (last >= 0 && left < 2) { for (int i = 0; i < e->nc; i++) if (!tk[i]) { tk[i] = 1; e->group[i] = last; } break; } int open = 0; for (int j = e->nc; j < e->n; j++) if (!used[j]) open = 1; float bs = 1e9; int bj = -1, p0 = 0, p1 = -1;
+		for (int j = e->nc; j < e->n; j++) { if (open && used[j]) continue; int a = -1, b = -1; float da = 1e9, db = 1e9; for (int i = 0; i < e->nc; i++) if (!tk[i]) { float d = DD(e->a[i].z, e->a[j].z) * (e->group[i] == j ? .6f : 1); if (d < da) { b = a; db = da; a = i; da = d; } else if (d < db) { b = i; db = d; } } float s = da + (b >= 0 ? (da + db) * .25f : da * .5f); if (s < bs) { bs = s; bj = j; p0 = a; p1 = b; } }
+		tk[p0] = 1; e->group[p0] = bj; left--; if (p1 >= 0) { tk[p1] = 1; e->group[p1] = bj; left--; } used[bj]++; last = bj; }
+	for (int i = 0; i < e->nc; i++) e->a[i].tgt = e->group[i];
+}
+static int refuge(Env *e, int j) {          // hiders: a place worth running to
+	Ag *t = &e->a[j]; const short *o = ZO + (size_t)t->z * ZN; const float *d = ZD + (size_t)t->z * ZN; float bs = -1e9; int b = o[1];
+	for (int k = 1; k < ZN; k += 3) { int z = o[k]; float me = d[z]; if (me > 6) break; if (me < 1) continue; float he = 9; for (int i = 0; i < e->nc; i++) { float q = DD(e->a[i].z, z); if (q < he) he = q; } float l = he - me, s = he + cl(l, -3, 3) * 1.2f - me * .35f - (l < .35f ? 8 : 0); if (z == t->tgt) s += 1; if (s > bs) { bs = s; b = z; } }
+	return b;
+}
+static void env_reset(Env *e, int nc, int nt, int nav, Rng *r) {
+	memset(e, 0, sizeof *e); e->nc = nc; e->nt = nt; e->n = nc + nt; e->nav = nav; int b = rzone(r);
+	for (int i = 0; i < e->n; i++) { Ag *a = &e->a[i]; int z = rzone(r), k = 0; if (!nav) while (k++ < 300 && (i < nc ? DD(z, b) > 3 : DD(b, z) < 3 || DD(b, z) > 8)) z = rzone(r); a->team = i >= nc; e->group[i] = nc; place(a, z, r); a->tgt = nav ? rzone(r) : 0; }
+	for (int i = 0; i < nc; i++) e->group[i] = nc; if (!nav) assign(e); for (int j = nc; j < e->n; j++) if (!nav) { openings(e, j); e->a[j].tgt = refuge(e, j); }
+	for (int i = 0; i < e->n; i++) e->a[i].pot = nav || i < nc ? potc(e, i) : pott(e, i);
+}
+static inline void loc(V d, float c, float s, float k, float m, float *o) { o[0] = cl((d.x * c + d.y * s) / k, -m, m); o[1] = cl((-d.x * s + d.y * c) / k, -m, m); }
+static void observe(Env *e, int i, float *o) {
+	Ag *a = &e->a[i]; Pm *m = &a->m; float c = cosf(a->yaw), s = sinf(a->yaw); memset(o, 0, NOBS * 4); V p = m->p;
+	loc(m->v, c, s, 300, 3, o); o[2] = cl(m->v.z / 400, -3, 3); o[3] = len2(m->v) / 300; o[4] = m->state == ON_GROUND; o[5] = m->state == ON_LADDER; o[6] = m->ducked; o[7] = m->t - m->gsAt >= .25f; o[8] = m->held; o[9] = a->turn / 4;
+	static const float CC[12] = { 1, .8660254f, .5f, 0, -.5f, -.8660254f, -1, -.8660254f, -.5f, 0, .5f, .8660254f }, SS[12] = { 0, .5f, .8660254f, 1, .8660254f, .5f, 0, -.5f, -.8660254f, -1, -.8660254f, -.5f };
+	V lo = v3(-4, -4, 0), hi = v3(4, 4, 2);
+	for (int k = 0; k < 12; k++) { float x = c * CC[k] - s * SS[k], y = s * CC[k] + c * SS[k]; V q = v3(p.x, p.y, p.z + 19); o[10 + k] = trace(q, v3(q.x + x * 320, q.y + y * 320, q.z), lo, hi).f; q.z = p.z + 46; o[22 + k] = trace(q, v3(q.x + x * 320, q.y + y * 320, q.z), lo, hi).f; }
+	static const float FD[4] = { 48, 110, 190, 290 }, FC[3] = { 1, .64278761f, .64278761f }, FS[3] = { 0, .76604444f, -.76604444f }; lo = v3(-2, -2, 0); hi = v3(2, 2, 1);
+	for (int k = 0; k < 3; k++) for (int q = 0; q < 4; q++) { float x = (c * FC[k] - s * FS[k]) * FD[q], y = (s * FC[k] + c * FS[k]) * FD[q]; V u = v3(p.x + x, p.y + y, p.z + 40); Tr t = trace(u, v3(u.x, u.y, p.z - 220), lo, hi); o[34 + k * 4 + q] = t.start ? .8f : (t.end.z - p.z) / 100; }
+	if (m->state == ON_AIR) { Tr t = trace(p, v3(p.x, p.y, p.z - 5), HMN, HMX(m)); if (t.hit && !t.start && t.n.z > .05f && t.n.z < .7f) { loc(t.n, c, s, 1, 1, o + 46); o[48] = t.n.z; } }
+	int g = e->nav || i >= e->nc ? a->tgt : e->a[a->tgt].z, z = a->z; int w1 = -1, w2 = -1;
+	for (int k = 0; k < 12 && z != g; k++) { z = ZH[(size_t)z * ZN + g]; float d = len2(sub(ZP[z], p)) + fabsf(ZP[z].z - p.z); if (w1 < 0 && d > 110) w1 = z; else if (w1 >= 0 && d > 260) { w2 = z; break; } }
+	V G = e->nav || i >= e->nc ? ZP[g] : e->a[a->tgt].m.p, W1 = w1 < 0 ? G : ZP[w1], W2 = w2 < 0 ? G : ZP[w2];
+	loc(sub(W1, p), c, s, 200, 2, o + 49); o[51] = cl((W1.z - p.z) / 150, -2, 2); o[52] = cl(len2(sub(W1, p)) / 300, 0, 3); loc(sub(W2, p), c, s, 200, 3, o + 53); o[55] = cl((W2.z - p.z) / 150, -3, 3); o[56] = cl(len2(sub(W2, p)) / 300, 0, 3);
+	o[57] = cl(DD(a->z, g) / 4, 0, 2.5f); o[58] = i >= e->nc;
+	float bl = 1e9; int bi = -1; for (int k = 0; k < LadN; k++) { Br *q = B + LadB[k]; if (p.z > q->hi.z || p.z + 72 < q->lo.z) continue; float d = fabsf((q->lo.x + q->hi.x) * .5f - p.x) + fabsf((q->lo.y + q->hi.y) * .5f - p.y); if (d < bl) { bl = d; bi = k; } }
+	if (bi >= 0 && bl < 400) { Br *q = B + LadB[bi]; loc(v3((q->lo.x + q->hi.x) * .5f - p.x, (q->lo.y + q->hi.y) * .5f - p.y, 0), c, s, 200, 2, o + 59); o[61] = cl((q->hi.z - p.z) / 300, -1, 2); }
+	if (e->nav) { loc(sub(G, p), c, s, 300, 4, o + 62); o[64] = cl((G.z - p.z) / 150, -3, 3); o[67] = o[57]; o[68] = 1; o[69] = 1; return; }
+	int isT = i >= e->nc, f = isT ? 0 : e->nc, l = isT ? e->nc : e->n; int id[3] = { -1, -1, -1 }; float dd[3] = { 1e9, 1e9, 1e9 };
+	for (int k = f; k < l; k++) { float d = isT ? DD(e->a[k].z, a->z) : k == a->tgt ? -1 : DD(a->z, e->a[k].z); for (int q = 0; q < 3; q++) if (d < dd[q]) { for (int w = 2; w > q; w--) { dd[w] = dd[w - 1]; id[w] = id[w - 1]; } dd[q] = d; id[q] = k; break; } }
+	for (int q = 0; q < 3; q++) if (id[q] >= 0) { Ag *b = &e->a[id[q]]; float *O = o + 62 + q * 8; loc(sub(b->m.p, p), c, s, 300, 4, O); O[2] = cl((b->m.p.z - p.z) / 150, -3, 3); loc(b->m.v, c, s, 300, 3, O + 3); O[5] = cl((isT ? DD(b->z, a->z) : DD(a->z, b->z)) / 4, 0, 2.5f); O[6] = b->m.state == ON_GROUND; O[7] = 1; }
+	id[0] = id[1] = -1; dd[0] = dd[1] = 1e9; f = isT ? e->nc : 0; l = isT ? e->n : e->nc; int same = 0, first = 1;
+	for (int k = f; k < l; k++) if (k != i) { float d = isT ? DD(a->z, e->a[k].z) : DD(e->a[k].z, e->a[a->tgt].z) + (e->a[k].tgt != a->tgt ? 20 : 0); if (!isT && e->a[k].tgt == a->tgt) { same++; if (d < DD(a->z, e->a[a->tgt].z)) first = 0; } if (d < dd[0]) { dd[1] = dd[0]; id[1] = id[0]; dd[0] = d; id[0] = k; } else if (d < dd[1]) { dd[1] = d; id[1] = k; } }
+	for (int q = 0; q < 2; q++) if (id[q] >= 0) { Ag *b = &e->a[id[q]]; float *O = o + 86 + q * 6; loc(sub(b->m.p, p), c, s, 300, 4, O); O[2] = cl((b->m.p.z - p.z) / 150, -3, 3); loc(b->m.v, c, s, 300, 3, O + 3); O[5] = 1; }
+	const float *L = e->lead[isT ? i : a->tgt]; for (int k = 0; k < 8; k++) { float x = (a->yaw + k * PI / 4 + PI) / (2 * PI) * 8 - .5f; x -= floorf(x / 8) * 8; int q = (int)x; float w = x - q; o[98 + k] = (L[q & 7] * (1 - w) + L[(q + 1) & 7] * w) / 2; }
+	o[106] = first; o[107] = same / 3.f;
+}
+// all of them do one decision (4 ticks); rewards and who begins anew
+static void env_step(Env *e, const int (*act)[4], float *rw, char *done, Rng *r, Stat *st) {
+	for (int i = 0; i < e->n; i++) { rw[i] = 0; done[i] = 0; e->a[i].turn = TURN[act[i][0]]; }
+	for (int k = 0; k < SKIP; k++) for (int i = 0; i < e->n; i++) { Ag *a = &e->a[i]; Pm *m = &a->m; float v0 = len2(m->v); a->yaw += a->turn * (PI / 180); int g0 = m->state;
+		tick(m, a->yaw, m->state == ON_LADDER ? -.7f : 0, MF[act[i][1]], MS[act[i][1]], act[i][2] && !m->held, act[i][3] == 1, act[i][3] == 2 && k == 0); a->cd -= DT;
+		float lost = v0 - len2(m->v); if (lost > 55 && v0 > 150 && g0 != ON_LADDER && m->state != ON_LADDER && !(g0 == ON_GROUND && m->state == ON_AIR)) { Tr t = trace(m->p, add(m->p, mul(a->sp, 1)), HMN, HMX(m)); (void)t; rw[i] -= .15f; st->bump++; }
+		if (m->fell < -620) { rw[i] -= .6f; st->falls++; } m->fell = 0; }
+	e->t += SKIP * DT;
+	for (int i = 0; i < e->n; i++) { Ag *a = &e->a[i]; int z = zone_at(a->m.p); if (z >= 0) a->z = a->lastgood = z; else a->z = a->lastgood; st->steps++; st->speed += len2(a->m.v); a->life += SKIP * DT;
+		if (a->yaw > PI) a->yaw -= 2 * PI; if (a->yaw < -PI) a->yaw += 2 * PI; if (a->m.water) rw[i] -= .03f; if (len(sub(a->m.p, a->sp)) > 60) { a->sp = a->m.p; a->still = 0; } else a->still++;
+		if (a->m.p.z < -600 || a->m.p.z > 400 || a->still > 32 * 6) { rw[i] -= 1; done[i] = 2; } }
+	if (e->nav) { for (int i = 0; i < e->n; i++) { Ag *a = &e->a[i]; if (done[i]) { place(a, rzone(r), r); a->tgt = rzone(r); a->pot = potc(e, i); continue; } float q = potc(e, i); rw[i] += (a->pot - q) * .5f - .01f; a->pot = q; if (q < .35f) { rw[i] += 1; st->reach++; st->reachT += a->life; a->life = 0; a->tgt = rzone(r); a->pot = potc(e, i); } } return; }
+	// knives: within reach and roughly in view, twice
+	for (int i = 0; i < e->nc; i++) { Ag *a = &e->a[i]; if (done[i] || a->cd > 0) continue; for (int j = e->nc; j < e->n; j++) { Ag *b = &e->a[j]; if (done[j]) continue; V d = sub(b->m.p, a->m.p); float h = len2(d); if (h > 64 || fabsf(d.z) > 66) continue; Tr t = trace(v3(a->m.p.x, a->m.p.y, a->m.p.z + 60), v3(b->m.p.x, b->m.p.y, b->m.p.z + 40), v3(-1, -1, -1), v3(1, 1, 1)); if (t.f < 1) continue;
+			a->cd = .5f; b->hits++; rw[i] += 1; rw[j] -= 1; if (b->hits < 2) break; done[j] = 1; rw[j] -= 5; rw[i] += 3; int hlp = 0; for (int k = 0; k < e->nc; k++) if (e->a[k].tgt == j) { rw[k] += 4; if (k != i && DD(e->a[k].z, b->z) < 1.5f) hlp = 1; } st->catches++; st->caughtBy2 += hlp; break; } }
+	for (int j = e->nc; j < e->n; j++) { if (done[j]) { Ag *b = &e->a[j]; st->lifes++; st->lifeSum += b->life; int z, k = 0; float m; do { z = rzone(r); m = 99; for (int i = 0; i < e->nc; i++) { float q = DD(e->a[i].z, z); if (q < m) m = q; } } while (k++ < 300 && (m < 2.5f || m > 7)); place(b, z, r); } }
+	for (int i = 0; i < e->nc; i++) if (done[i]) place(&e->a[i], rzone(r), r);
+	int re = e->t >= e->plan; for (int j = e->nc; j < e->n; j++) if (done[j]) re = 1; int ot[MAXA]; for (int i = 0; i < e->nc; i++) ot[i] = e->a[i].tgt; if (re) { assign(e); e->plan = e->t + .4f; }
+	for (int j = e->nc; j < e->n; j++) { openings(e, j); if (re || done[j]) e->a[j].tgt = refuge(e, j); }
+	for (int i = 0; i < e->n; i++) { Ag *a = &e->a[i]; float q = i < e->nc ? potc(e, i) : pott(e, i); if (i < e->nc) { int nw = done[i] || done[ot[i]] || ot[i] != a->tgt; if (!nw) rw[i] += (a->pot - q) * .35f * Shape; rw[i] -= .008f; } else { if (!done[i]) rw[i] += (q - a->pot) * .3f * Shape + .01f; } a->pot = q; }
+}
