@@ -28,7 +28,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Bot (CS:GO)",
 	author = "KAYTOS",
 	description = "Learning Hide'n'Seek bot",
-	version = "0.16.0",
+	version = "0.17.0",
 	url = "https://kaytos.xyz"
 };
 
@@ -214,6 +214,8 @@ public void OnPluginStart()
 	RegConsoleCmd("sm_teach", Cmd_Teach, "Show the bots a run: !teach, do it, !teach");
 	RegServerCmd("kt_teachtest", Cmd_TeachTest, "Tests: teach them a stored run");
 	RegConsoleCmd("sm_hunt", Cmd_Hunt, "Three bots hunt you: !hunt, !hunt off");
+	RegConsoleCmd("sm_1v5", Cmd_Hunt, "You alone as T against five bots: !1v5, !1v5 off");
+	RegServerCmd("kt_hunt_test", Cmd_HuntTest, "1 = five bots hunt a bot, only while the server is empty");
 	g_cvHunt = CreateConVar("kt_hunt", "0", "Userid of the player three bots hunt (set by !hunt; kaytos_mix keeps him T)", FCVAR_DONTRECORD);
 	g_cvHunt.IntValue = 0;
 	CreateTimer(0.25, Timer_Hunts, _, TIMER_REPEAT);
@@ -1118,6 +1120,7 @@ public void OnClientPutInServer(int client)
 	g_PGround[client] = -1;
 	g_PAir[client] = false;
 	g_Bot[client] = false;
+	if (!IsFakeClient(client)) CreateTimer(20.0, Timer_HuntTell, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
 	if (!IsFakeClient(client) || IsClientSourceTV(client) || IsClientReplay(client)) return;
 	g_Bot[client] = true;
 	g_Practice[client] = false;
@@ -1161,13 +1164,14 @@ public void Event_Spawn(Event e, const char[] n, bool d)
 {
 	int c = GetClientOfUserId(e.GetInt("userid"));
 	if (IsMine(c)) { ResetBot(c); g_WasV[c][0] = g_WasV[c][1] = 0.0; }
-	if (c) { g_PGround[c] = -1; HuntStart(c); }
+	if (c) { g_PGround[c] = -1; HuntStart(c); HuntSpawn(c); }
 }
 
 public void Event_Death(Event e, const char[] n, bool d)
 {
 	int c = GetClientOfUserId(e.GetInt("userid")), by = GetClientOfUserId(e.GetInt("attacker"));
 	if (c && by && by != c && IsClientInGame(by)) HuntEnd(c, by);
+	if (c) HuntDied(c, by);
 	if (c && by && by != c && IsClientInGame(c) && g_Ready) { float at[3]; GetClientAbsOrigin(c, at); g_HideCaught[BoxOf(at)]++; g_Dirty = true; }
 	if (IsMine(by) && by != c) { g_Caught++; BrTest(true); TuneEnd(); FiveDeath(c); g_StabHit++; if (g_cvDebug.IntValue) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "caught %N", c); }
 	else if (IsMine(c) && g_cvDebug.IntValue) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "bot died by %d", by);
@@ -1202,6 +1206,7 @@ public Action Timer_Manage(Handle t)
 	if (aa != null && aa.FloatValue > 1.0) g_AirAcc = aa.FloatValue;
 	NoteHiders();
 	int have, humans = Humans();
+	if (g_HuntTest) { if (humans) { HuntOff(false); g_Want = 0; } else humans = 1; }
 	g_People = humans;
 	FindGs();
 	for (int i = 1; i <= MaxClients; i++) if (IsMine(i)) have++;
@@ -1221,7 +1226,7 @@ public Action Timer_Manage(Handle t)
 	if (self) practise = false;
 	if (g_TcStage && want < 3) want = 3;          // more of them learn faster
 	g_Self = self;
-	if (!practise && !self && !g_FiveOn && want > g_cvMax.IntValue) want = g_cvMax.IntValue;
+	if (!practise && !self && !g_FiveOn && want > g_cvMax.IntValue && !(g_HuntT || g_HuntTest)) want = g_cvMax.IntValue;
 	if (want > have) {
 		static ConVar stop, after, control, kick;
 		if (stop == null) {
@@ -2713,7 +2718,7 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 	buttons = 0;
 	impulse = 0;
 	vel[0] = vel[1] = vel[2] = 0.0;
-	if (GetEntityMoveType(client) == MOVETYPE_NONE) {
+	if (GetEntityMoveType(client) == MOVETYPE_NONE || HuntStill(client)) {
 		angles[0] = 0.0; angles[1] = g_Yaw[client];
 		g_LostAt[client] = GetGameTime();
 		return Plugin_Changed;                                 // hide time

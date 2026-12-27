@@ -3,7 +3,7 @@
 // 100 seconds); with people !5v5 fills both teams up with bots. Never in a real match. Part of kaytos_bot.sp.
 // ---------------------------------------------------------------------------
 
-bool g_FiveOn, g_FiveTime, g_Match;
+bool g_FiveTime, g_Match;
 float g_MtFrom, g_MtThird, g_MtWait;
 int g_MtLeft;
 bool g_WasFive;

@@ -7,7 +7,7 @@
 
 float g_HnFrom[MAXPLAYERS + 1], g_HnNear[MAXPLAYERS + 1], g_HnClose[MAXPLAYERS + 1], g_HnCover[MAXPLAYERS + 1];
 int g_HnMost[MAXPLAYERS + 1], g_HnJukes[MAXPLAYERS + 1], g_HnSaved;
-int g_HuntT;                           // userid of the player three bots hunt
+int g_HuntT;                           // userid of the player the bots hunt
 ConVar g_cvHunt;
 
 // 0 dodge, 1 fake; by distance; tried and lived
@@ -145,40 +145,108 @@ void LoadLessons()
 	for (int b = 0; b < 4; b++) { float r = StringToFloat(part[n++]); if (r >= 43.0 && r <= 48.0) g_Reach[b] = r; g_StTry[b] = StringToInt(part[n++]); g_StOk[b] = StringToInt(part[n++]); }
 }
 
-// ---- !hunt: he is T, three bots are CT, and it stays that way
+// ---- !hunt and !1v5: he is T, three or five bots are CT, and it stays that way. Every try starts from the spawns with a
+// head start for him; when he is caught he hears how long he lasted.
+bool g_FiveOn;                            // !5v5 (kaytos_bot_five.inc)
+int g_HuntN = 3;
+float g_HnGo, g_HnBorn, g_HnBest;        // the bots stand until g_HnGo
+int g_HnTries;
+bool g_HuntTest;                          // kt_hunt_test: a bot plays the hunted one, to try it on an empty server
+#define HEADSTART 5.0
+
 void HuntOff(bool say)
 {
+	g_HuntTest = false;
 	if (!g_HuntT) return;
-	g_HuntT = 0;
+	g_HuntT = 0; g_HnGo = 0.0;
 	g_cvHunt.IntValue = 0;
-	if (say) PrintToChatAll(" \x04[KAYTOS]\x01 The hunt is over.");
+	if (say && g_HnBest > 0.0) PrintToChatAll(" \x04[KAYTOS]\x01 The hunt is over. Longest time: \x04%.1f s\x01.", g_HnBest);
+	else if (say) PrintToChatAll(" \x04[KAYTOS]\x01 The hunt is over.");
 }
 
 public Action Cmd_Hunt(int c, int args)
 {
 	if (!c) return Plugin_Handled;
-	char a[8];
-	GetCmdArg(1, a, sizeof(a));
+	char a[8], cmd[16];
+	GetCmdArg(1, a, sizeof(a)); GetCmdArg(0, cmd, sizeof(cmd));
+	int want = StrContains(cmd, "1v5", false) >= 0 ? 5 : 3;
 	if (!g_Ready) { ReplyToCommand(c, " \x04[KAYTOS]\x01 The bots do not know this map yet. They play on queue_brick-world2."); return Plugin_Handled; }
 	if (Blocked()) { ReplyToCommand(c, " \x04[KAYTOS]\x01 No bots during a match."); return Plugin_Handled; }
 	if (!g_cvOn.BoolValue) { ReplyToCommand(c, " \x04[KAYTOS]\x01 The bots are switched off."); return Plugin_Handled; }
 	int now = GetClientOfUserId(g_HuntT);
-	if (StrEqual(a, "off", false) || now == c) { HuntOff(true); g_Want = 0; return Plugin_Handled; }
-	if (now && IsClientInGame(now)) { ReplyToCommand(c, " \x04[KAYTOS]\x01 They are after \x03%N\x01 already.", now); return Plugin_Handled; }
+	if (StrEqual(a, "off", false) || (now == c && g_HuntN == want)) { HuntOff(true); g_Want = 0; return Plugin_Handled; }
+	if (now && now != c && IsClientInGame(now)) { ReplyToCommand(c, " \x04[KAYTOS]\x01 They are after \x03%N\x01 already.", now); return Plugin_Handled; }
+	g_FiveOn = false;
+	HuntOn(c, want);
+	PrintToChatAll(" \x04[KAYTOS]\x01 %s bots hunt \x03%N\x01. Every try he gets %.0f seconds head start. Stop: \x03!%s off", want == 5 ? "Five" : "Three", c, HEADSTART, want == 5 ? "1v5" : "hunt");
+	return Plugin_Handled;
+}
+
+void HuntOn(int c, int want)
+{
 	g_HuntT = GetClientUserId(c);
 	g_cvHunt.IntValue = g_HuntT;
-	g_Want = 3;
-	if (GetClientTeam(c) != CS_TEAM_T) { if (GetClientTeam(c) < 2) ChangeClientTeam(c, CS_TEAM_T); else CS_SwitchTeam(c, CS_TEAM_T); CS_RespawnPlayer(c); }
-	PrintToChatAll(" \x04[KAYTOS]\x01 Three bots hunt \x03%N\x01. Stop: \x03!hunt off", c);
-	return Plugin_Handled;
+	g_HuntN = want; g_Want = want + (g_HuntTest ? 1 : 0);
+	g_HnBest = 0.0; g_HnTries = 0; g_HnBorn = 0.0; g_HnGo = GetGameTime() + HEADSTART;
+	if (GetClientTeam(c) != CS_TEAM_T) { if (GetClientTeam(c) < 2) ChangeClientTeam(c, CS_TEAM_T); else CS_SwitchTeam(c, CS_TEAM_T); }
+	CS_RespawnPlayer(c);
+}
+
+bool HuntStill(int bot) { return g_HuntT && GetGameTime() < g_HnGo && g_HnGo - GetGameTime() <= HEADSTART && GetClientTeam(bot) == CS_TEAM_CT; }
+
+// he spawns: the bots go back to their side and wait
+void HuntSpawn(int c)
+{
+	if (!g_HuntT || GetClientOfUserId(g_HuntT) != c || GetClientTeam(c) != CS_TEAM_T) return;
+	g_HnBorn = GetGameTime(); g_HnGo = g_HnBorn + HEADSTART;
+	RequestFrame(HuntBack);
+}
+public void HuntBack(any data)
+{
+	int c = GetClientOfUserId(g_HuntT);
+	if (!c) return;
+	for (int i = 1; i <= MaxClients; i++) if (IsMine(i) && i != c && GetClientTeam(i) == CS_TEAM_CT) CS_RespawnPlayer(i);
+	if (!IsFakeClient(c)) PrintCenterText(c, "Run! They come in %.0f seconds", HEADSTART);
+}
+void HuntDied(int c, int by)
+{
+	if (!g_HuntT || GetClientOfUserId(g_HuntT) != c || g_HnBorn <= 0.0) return;
+	float t = GetGameTime() - g_HnGo;            // counted from the moment they start
+	g_HnBorn = 0.0;
+	if (t < 0.0) return;
+	g_HnTries++;
+	if (g_HuntTest) { PrintToServer("hunt test: %d bots, %s after %.1f s", g_HuntN, by && by != c ? "caught" : "died", t); return; }
+	if (!by || by == c) { PrintToChat(c, " \x04[KAYTOS]\x01 You died after \x03%.1f s\x01. That one does not count.", t); return; }
+	bool best = t > g_HnBest;
+	if (best) g_HnBest = t;
+	PrintToChat(c, " \x04[KAYTOS]\x01 Caught after \x03%.1f s\x01.%s Longest: \x04%.1f s\x01.", t, best && g_HnTries > 1 ? " New best!" : "", g_HnBest);
 }
 
 // once a second: everybody where he belongs
 void HuntKeep()
 {
+	if (g_HuntTest && !g_HuntT) for (int i = 1; i <= MaxClients; i++) if (IsMine(i)) { HuntOn(i, 5); break; }
 	if (!g_HuntT) return;
 	int c = GetClientOfUserId(g_HuntT);
 	if (!c || !IsClientInGame(c) || GetClientTeam(c) < 2 || Blocked() || g_Want == 0) { HuntOff(true); g_Want = 0; return; }
 	if (GetClientTeam(c) != CS_TEAM_T) { CS_SwitchTeam(c, CS_TEAM_T); CS_RespawnPlayer(c); }
-	for (int i = 1; i <= MaxClients; i++) if (IsMine(i) && GetClientTeam(i) != CS_TEAM_CT) { CS_SwitchTeam(i, CS_TEAM_CT); CS_RespawnPlayer(i); }
+	for (int i = 1; i <= MaxClients; i++) if (IsMine(i) && i != c && GetClientTeam(i) != CS_TEAM_CT) { CS_SwitchTeam(i, CS_TEAM_CT); CS_RespawnPlayer(i); }
+}
+
+public Action Cmd_HuntTest(int args)
+{
+	char a[8]; GetCmdArg(1, a, sizeof(a));
+	HuntOff(false); g_Want = 0;
+	g_HuntTest = StringToInt(a) != 0 && !Humans();
+	if (g_HuntTest) g_Want = 6;
+	PrintToServer("hunt test %s", g_HuntTest ? "on" : "off");
+	return Plugin_Handled;
+}
+
+// somebody alone on the server hears that he can play right away
+public Action Timer_HuntTell(Handle t, any user)
+{
+	int c = GetClientOfUserId(user);
+	if (c && IsClientInGame(c) && Humans() == 1 && g_Ready && !g_HuntT && !Blocked()) PrintToChat(c, " \x04[KAYTOS]\x01 Alone here? Type \x03!1v5\x01: you are T, five bots hunt you.");
+	return Plugin_Stop;
 }
