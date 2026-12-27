@@ -28,7 +28,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Bot (CS:GO)",
 	author = "KAYTOS",
 	description = "Learning Hide'n'Seek bot",
-	version = "0.10.0",
+	version = "0.10.1",
 	url = "https://kaytos.xyz"
 };
 
@@ -129,7 +129,9 @@ int g_Caught;
 Database g_Db;
 int g_Watched, g_FeedN[MAXPLAYERS + 1], g_FeedHead[MAXPLAYERS + 1];
 float g_FeedS[MAXPLAYERS + 1][FEED_MAX][7], g_FeedLast;
-bool g_Self, g_Gs;
+bool g_Self, g_Gs, g_Gs2;
+ConVar g_cvGsMax, g_cvGsGain, g_cvGsUp;
+float g_GsAt[MAXPLAYERS + 1];
 bool g_GsDown[MAXPLAYERS + 1];
 int g_HopTo[MAXPLAYERS + 1] = { -1, ... };
 bool g_HopDuck[MAXPLAYERS + 1], g_FlyDuck;
@@ -1178,6 +1180,7 @@ public Action Timer_Manage(Handle t)
 	NoteHiders();
 	int have, humans = Humans();
 	g_People = humans;
+	FindGs();
 	for (int i = 1; i <= MaxClients; i++) if (IsMine(i)) have++;
 	if (!g_cvOn.BoolValue || !g_Ready || Blocked()) g_Want = 0;
 	if (!humans && g_Want > 0) g_Want = 0;
@@ -1403,7 +1406,35 @@ void Burst(int c, const float v[3], float x, float y, float most, float vel[3], 
 	Wish(c, Cosine(a), Sine(a), 450.0, vel, buttons);
 }
 
-bool CanGs() { return g_Gs && KGs_On(); }
+bool CanGs() { return g_Gs2 || (g_Gs && KGs_On()); }
+
+// gstrafe.smx (zwolof, diablix, Kevin) is on the server: it leaves bots out, so they do it by its rules and with its
+// settings themselves. Letting go of a tapped duck: up to 36 units up at once, and a little faster up to the top speed.
+void FindGs()
+{
+	Handle his = FindPluginByFile("gstrafe.smx");
+	g_Gs2 = his != null && GetPluginStatus(his) == Plugin_Running;
+	if (!g_Gs2) return;
+	g_cvGsMax = FindConVar("gstrafe_max_speed"); g_cvGsGain = FindConVar("gstrafe_gain"); g_cvGsUp = FindConVar("gstrafe_height");
+	if (g_cvGsMax == null || g_cvGsGain == null || g_cvGsUp == null) g_Gs2 = false;
+}
+
+void GsHop(int c, const float p[3], const float v[3])
+{
+	float a[3], w[3], lo[3], hi[3], up = g_cvGsUp.FloatValue, sp = SquareRoot(v[0] * v[0] + v[1] * v[1]);
+	a = p; a[2] += up; w = v;
+	GetClientMins(c, lo); GetClientMaxs(c, hi);
+	if (up > 0.0) { TR_TraceHullFilter(p, a, lo, hi, MASK_PLAYERSOLID, Filter_World, c); up = TR_StartSolid() ? 0.0 : up * TR_GetFraction() - 0.1; }
+	if (sp >= 140.0) {
+		float gain = g_cvGsGain.FloatValue, limit = g_cvGsMax.FloatValue / sp;
+		if (limit < gain) gain = limit < 0.945 ? 0.945 : limit;
+		w[0] *= gain; w[1] *= gain;
+	}
+	a = p;
+	if (up > 2.0) a[2] += up;
+	TeleportEntity(c, a, NULL_VECTOR, w);
+	if (g_cvDebug.IntValue) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "GS %d sp %.0f left %d", c, sp, g_GsLeft[c]);
+}
 
 // How much longer the curve is than the straight line, flying in direction v to a point at (x, y)
 float Bend(const float v[3], float x, float y)
@@ -1708,7 +1739,7 @@ void MoveBot(int c, int &buttons, float vel[3])
 	}
 	// Bunny hop whenever a hop comes down on the path, round corners, over gaps, crates and edges too: that is how you
 	// move in this game.
-	if (ground && landed && g_GsLeft[c] <= 0 && sp > 245.0 && CanGs() && GetURandomFloat() < 0.12) g_GsLeft[c] = GetRandomInt(3, 9);
+	if (ground && landed && g_GsLeft[c] <= 0 && sp > 245.0 && CanGs() && GetURandomFloat() < (g_Gs2 ? 0.25 : 0.12)) g_GsLeft[c] = GetRandomInt(3, 9);
 	if (ground && !ladder && !g_GsDown[c] && g_GsLeft[c] <= 0 && g_Skill[c] >= 2 && sp > 200.0 && !(g_Info[g_Path[c][at]] & (1 << 22))) {
 		int k = Leap(c, p, v, at);
 		if (k > at) {
@@ -1793,13 +1824,14 @@ void MoveBot(int c, int &buttons, float vel[3])
 	if (g_GsDown[c]) {
 		g_GsDown[c] = false;                                   // let go: this is the hop
 		g_GsHops++;
+		if (g_Gs2) { GsHop(c, p, v); g_GsAt[c] = now; }
 		AirMove(c, p, v, t[0], t[1], 0.0, 9999.0, vel, buttons);
 		return;
 	}
-	float room = RoomOn(c, at, p);
-	if (g_Skill[c] >= 2 && !duck && CanGs() && sp > (g_GsLeft[c] > 0 ? 215.0 : 235.0) && room > sp * 0.24 + 25.0 && left > sp * 0.2) {
+	float room = RoomOn(c, at, p), gsT = g_Gs2 ? 0.3 : 0.24;
+	if (g_Skill[c] >= 2 && !duck && CanGs() && sp > (g_GsLeft[c] > 0 ? 215.0 : 235.0) && room > sp * gsT + 25.0 && left > sp * 0.2 && (now - g_GsAt[c] > 0.25 || now < g_GsAt[c])) {
 		bool fits = room > sp * 0.73 + 35.0;
-		if ((!fits || g_GsLeft[c] > 0) && Arc(c, p, v, t, 0.24, 18.0)) {
+		if ((!fits || g_GsLeft[c] > 0) && Arc(c, p, v, t, gsT, g_Gs2 ? 34.0 : 18.0)) {
 			g_GsLeft[c]--;
 			g_GsDown[c] = true;
 			buttons |= IN_DUCK;
@@ -2654,7 +2686,7 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 	// jump needs a fresh press
 	if (buttons & IN_JUMP && GetEntProp(client, Prop_Data, "m_nWaterLevel") < 2) { if (g_JumpHeld[client]) buttons &= ~IN_JUMP; else g_JumpHeld[client] = true; }
 	else if (!(buttons & IN_JUMP)) g_JumpHeld[client] = false;
-	if (g_Gs) KGs_Run(client, buttons);
+	if (g_Gs && !g_Gs2) KGs_Run(client, buttons);
 	angles[0] = g_Pitch[client];
 	angles[1] = g_Yaw[client];
 	angles[2] = 0.0;
