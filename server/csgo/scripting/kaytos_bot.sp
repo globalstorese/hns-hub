@@ -28,7 +28,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Bot (CS:GO)",
 	author = "KAYTOS",
 	description = "Learning Hide'n'Seek bot",
-	version = "0.10.1",
+	version = "0.11.0",
 	url = "https://kaytos.xyz"
 };
 
@@ -160,6 +160,7 @@ float g_LostAt[MAXPLAYERS + 1], g_LostPos[MAXPLAYERS + 1][3];
 #include "kaytos_bot_hunts.inc"
 #include "kaytos_bot_teach.inc"
 #include "kaytos_bot_tune.inc"
+#include "kaytos_bot_avoid.inc"
 
 // ---------------------------------------------------------------------------
 // start / files
@@ -197,6 +198,7 @@ public void OnPluginStart()
 	RegServerCmd("kt_bottakes", Cmd_Takes, "List the copied jumps: kt_bottakes [surf]");
 	RegServerCmd("kt_botstudy", Cmd_Study, "Learn from a recording: kt_botstudy <file in data/kt_moves>");
 	g_cvBrTest = CreateConVar("kt_bot_braintest", "0", "Tests: bots among themselves use another setting every life, times in logs/kt_brain.log");
+	g_cvAvoid = CreateConVar("kt_bot_avoid", "1", "Look ahead all the time and go round what is in the way");
 	g_cvTune = CreateConVar("kt_bot_tune", "1", "Learn tactics while playing among themselves");
 	g_cvFast = CreateConVar("kt_bot_fast", "4", "Nobody here: the bots practise at this many times the normal speed (1 = off)", _, true, 1.0, true, 10.0);
 	g_cvBrain = CreateConVar("kt_bot_brain", "3", "Use what the simulation learned: 1 hiders, 2 seekers, 3 both, 0 off", _, true, 0.0, true, 3.0);
@@ -1186,7 +1188,7 @@ public Action Timer_Manage(Handle t)
 	if (!humans && g_Want > 0) g_Want = 0;
 	bool practise = g_Ready && !humans && g_cvPractice.BoolValue && !Blocked();
 	bool self = practise && (g_cvSelf.IntValue == 1 || g_cvSelf.IntValue == 3 || (g_cvSelf.IntValue == 2 && (GetTime() / 600) % 3 > 0));
-	Hurry(!humans && (practise || self) && !Blocked());
+	Hurry(!humans && (practise || self) && !Blocked() && !Watched());       // the Watch page wants to see them as they are
 	HuntKeep();
 	TeachKeep();
 	BrTest(false);
@@ -1252,7 +1254,7 @@ public Action Cmd_Bot(int client, int args)
 
 void Stats(int client)
 {
-	if (!client) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "checked %d of %d, blocked %d, bumps %d, gs hops %d, no hop: end %d, reach %d, wall %d, hops %d | routes %d run %d, cuts %d, boxes %d of %d, people %d, jukes %d, fakes %d done %d (%d %d %d %d), drifts %d, free hops %d, stabs %d hit %d | brain %d %d stays %d freed %d rides %d off %d takes %d played %d flown %d made %d, hunts %d, reach %.1f %.1f %.1f %.1f, cover %.2f holds %d | tick %.2f ms, longest %.1f, late %.2f%%, search %.2f ms, longest %.1f", g_CheckAt, g_N, g_Blocked, g_Bumps, g_GsHops, g_Why2[0], g_Why2[1], g_Why2[3], g_Why2[2], g_RN, g_RoutesRun, g_Cuts, g_BoxedN, g_BoxTry, g_HabCount, g_Jukes, g_Fakes, g_FakesDone, g_FakeWhy[0], g_FakeWhy[1], g_FakeWhy[2], g_FakeWhy[3], g_Drifts, g_FreeHops, g_StabN, g_StabHit, g_BrUsed[0], g_BrUsed[1], g_Stays, g_Freed, g_Rides, g_RidesOff, g_TkN, g_TkPlayed, g_TkFlown, g_TkMade, g_HnSaved, g_Reach[0], g_Reach[1], g_Reach[2], g_Reach[3], g_CoverN ? g_CoverSum / g_CoverN : 0.0, g_Holds, g_FrameSum / (g_FrameN + 1) * 1000.0, g_FrameMax * 1000.0, 100.0 * g_FrameLate / (g_FrameN + 1), g_WorkSum / (g_FrameN + 1) * 1000.0, g_WorkMax * 1000.0);
+	if (!client) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "checked %d of %d, blocked %d, bumps %d, gs hops %d, no hop: end %d, reach %d, wall %d, hops %d | routes %d run %d, cuts %d, boxes %d of %d, people %d, jukes %d, fakes %d done %d (%d %d %d %d), drifts %d, free hops %d, stabs %d hit %d | avoid %d %d brain %d %d stays %d freed %d rides %d off %d takes %d played %d flown %d made %d, hunts %d, reach %.1f %.1f %.1f %.1f, cover %.2f holds %d | tick %.2f ms, longest %.1f, late %.2f%%, search %.2f ms, longest %.1f", g_CheckAt, g_N, g_Blocked, g_Bumps, g_GsHops, g_Why2[0], g_Why2[1], g_Why2[3], g_Why2[2], g_RN, g_RoutesRun, g_Cuts, g_BoxedN, g_BoxTry, g_HabCount, g_Jukes, g_Fakes, g_FakesDone, g_FakeWhy[0], g_FakeWhy[1], g_FakeWhy[2], g_FakeWhy[3], g_Drifts, g_FreeHops, g_StabN, g_StabHit, g_Avoids[0], g_Avoids[1], g_BrUsed[0], g_BrUsed[1], g_Stays, g_Freed, g_Rides, g_RidesOff, g_TkN, g_TkPlayed, g_TkFlown, g_TkMade, g_HnSaved, g_Reach[0], g_Reach[1], g_Reach[2], g_Reach[3], g_CoverN ? g_CoverSum / g_CoverN : 0.0, g_Holds, g_FrameSum / (g_FrameN + 1) * 1000.0, g_FrameMax * 1000.0, 100.0 * g_FrameLate / (g_FrameN + 1), g_WorkSum / (g_FrameN + 1) * 1000.0, g_WorkMax * 1000.0);
 	if (!client) { g_FrameSum = g_FrameMax = g_WorkSum = g_WorkMax = 0.0; g_FrameN = g_FrameLate = 0; }
 	int tried, mastered, never;
 	for (int l = 0; l < g_L; l++) if (WayTries(l)) { tried++; float r = WayRate(l); if (r > 0.75) mastered++; if (!WayOks(l) && WayTries(l) > 5) never++; }
@@ -1483,9 +1485,10 @@ void Result(int c, bool ok, const char[] why)
 	if (g_cvDebug.IntValue) {
 		float p[3], a[3], b[3];
 		GetClientAbsOrigin(c, p); NodePos(g_WA[l], a); NodePos(g_WB[l], b);
-		LogToFileEx("addons/sourcemod/logs/kt_bot.log", "way %d type %d v%.0f var %d %s (%s)%s %.2fs off %.0f z %.0f a %.0f %.0f %.0f b %.0f %.0f %.0f take %.0f %.0f %.0f sp %.0f need %.0f", l, g_WT[l], g_WV[l], v, ok ? "OK" : "FAIL", why, g_WT[l] == WAY_MOVE && g_TakeOf[g_WX[l]] >= 0 ? g_TkOn[c] ? " COPY" : " copy-off" : "", t, Flat(p, b), p[2], a[0], a[1], a[2], b[0], b[1], b[2], g_Take[c][0], g_Take[c][1], g_Take[c][2], g_TakeSp[c], g_WV[l]);
+		LogToFileEx("addons/sourcemod/logs/kt_bot.log", "way %d type %d v%.0f var %d %s (%s)%s ph %d i %d %.2fs off %.0f z %.0f a %.0f %.0f %.0f b %.0f %.0f %.0f take %.0f %.0f %.0f sp %.0f need %.0f", l, g_WT[l], g_WV[l], v, ok ? "OK" : "FAIL", why, g_WT[l] == WAY_MOVE && g_TakeOf[g_WX[l]] >= 0 ? g_TkOn[c] ? " COPY" : " copy-off" : "", g_TkPhase[c], g_TkI[c], t, Flat(p, b), p[2], a[0], a[1], a[2], b[0], b[1], b[2], g_Take[c][0], g_Take[c][1], g_Take[c][2], g_TakeSp[c], g_WV[l]);
 	}
 	TeachResult(c, l, ok);
+	{ float at[3], to[3]; GetClientAbsOrigin(c, at); NodePos(g_WB[l], to); TakeResult(c, l, ok, Flat(at, to) + FloatAbs(at[2] - to[2])); }
 	if (ok && g_WT[l] == WAY_MOVE && v == 0 && g_TakeOf[g_WX[l]] >= 0) g_TkMade++;
 	g_Way[c] = -1;
 	SetState(c, ST_WALK);
@@ -1509,6 +1512,7 @@ void StartWay(int c, int l)
 		for (int k = 0; k < VARIANTS; k++) { float r = (g_Ok[l][k] + 1.0) / (g_Try[l][k] + 1.5) - k * 0.001; if (r > best) { best = r; v = k; } }
 		if (g_Practice[c] && GetURandomFloat() < 0.2) v = GetRandomInt(0, VARIANTS - 1);
 	}
+	if (g_WT[l] == WAY_MOVE && g_TakeOf[g_WX[l]] >= 0 && g_TkSurf[g_TakeOf[g_WX[l]]]) v = 0;      // nobody surfs without knowing the line
 	g_Var[c] = v;
 	g_Run[c] = a;
 	g_TkOn[c] = false;
@@ -1622,7 +1626,7 @@ void MoveBot(int c, int &buttons, float vel[3])
 	if (now < g_WaitTill[c]) { g_WayAt[c] = now; g_StateAt[c] = now; g_StuckAt[c] = now; g_Yaw[c] = RadToDeg(ArcTangent2(g_Dir[c][1], g_Dir[c][0])); return; }
 	if (ladder && g_Way[c] < 0) { buttons |= IN_JUMP; return; }          // hanging on a ladder for no reason
 	int l = g_Way[c];
-	if (l >= 0 && l == g_OnlyWay && GetGameTickCount() % 6 == 0) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "  st %d left %d g%d p %.0f %.0f %.1f v %.0f %.0f %.0f sp %.0f yaw %.0f", g_State[c], g_Left[c], ground, p[0], p[1], p[2], v[0], v[1], v[2], sp, g_Yaw[c]);
+	if (l >= 0 && l == g_OnlyWay && !g_TkOn[c] && GetGameTickCount() % 6 == 0) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "  st %d left %d g%d p %.0f %.0f %.1f v %.0f %.0f %.0f sp %.0f yaw %.0f", g_State[c], g_Left[c], ground, p[0], p[1], p[2], v[0], v[1], v[2], sp, g_Yaw[c]);
 	if (l >= 0) {
 		if (now - g_WayAt[c] > 9.0) { Result(c, false, "too slow"); return; }
 		float a[3], b[3], d[3];
@@ -2555,6 +2559,18 @@ void Think(int c, int &buttons, float vel[3])
 }
 
 // alone: one way after the other, the ones tried least first, hard ones he sometimes makes more often
+// A place right at a wall or on a slope can be a hair inside it: the nearest one he fits in
+void FreeAt(int c, float a[3])
+{
+	static float ox[9] = { 0.0, 1.0, -1.0, 0.0, 0.0, 4.0, -4.0, 0.0, 0.0 }, oy[9] = { 0.0, 0.0, 0.0, 1.0, -1.0, 0.0, 0.0, 4.0, -4.0 };
+	float b[3];
+	for (int z = 0; z < 8; z++) for (int k = 0; k < 9; k++) {
+		b = a; b[0] += ox[k]; b[1] += oy[k]; b[2] += z * 3.0;
+		TR_TraceHullFilter(b, b, view_as<float>({ -16.1, -16.1, 0.0 }), view_as<float>({ 16.1, 16.1, 72.0 }), MASK_PLAYERSOLID, Filter_World, c);
+		if (!TR_DidHit() && !TR_StartSolid()) { a = b; return; }
+	}
+}
+
 void Practise(int c)
 {
 	if (g_TcStage == 3 && c == Student()) { TeachShow(c); return; }
@@ -2563,12 +2579,16 @@ void Practise(int c)
 	if (g_TcStage == 2) { best = TeachNext(); if (best < 0) { TeachRun(); return; } }
 	if (best < 0 || best >= g_L) {
 		float bs = -FAR;
-		for (int k = 0; k < 90; k++) {
-			int l = GetRandomInt(0, g_L - 1), n = WayTries(l);
+		bool surf = g_OnlyWay == -2 || GetURandomFloat() < 0.35;          // a third of the time: surfing
+		for (int k = 0; k < (surf ? 400 : 90); k++) {
+			int l = surf && g_TkN ? g_TkWay[GetRandomInt(0, g_TkN - 1)] : GetRandomInt(0, g_L - 1);
+			if (l < 0 || (surf && (g_WT[l] != WAY_MOVE || g_TakeOf[g_WX[l]] < 0 || !g_TkSurf[g_TakeOf[g_WX[l]]]))) continue;
+			int n = WayTries(l);
 			// what there is to win: often used by players, long, and he still misses it - but not the hopeless ones
 			float r = WayRate(l), use = g_WT[l] == WAY_MOVE ? (g_MoveUsed[g_WX[l]] > 6 ? 6.0 : float(g_MoveUsed[g_WX[l]])) : 1.0;
 			float s = (1.05 - r) * (1.0 + use * 0.35 + (g_WV[l] > 250.0 ? 0.6 : 0.0)) * (r < 0.12 && n > 15 ? 0.12 : 1.0) * (g_WT[l] == WAY_MOVE && g_WV[l] > 262.0 && g_TakeOf[g_WX[l]] < 0 ? 0.15 : 1.0) + 1.6 / SquareRoot(n + 1.0) + GetURandomFloat() * 0.3;
 			if (g_WT[l] == WAY_MOVE && g_TakeOf[g_WX[l]] >= 0 && g_Try[l][0] < 3) s += 2.0;
+			if (surf) s = GetURandomFloat() * (r > 0.85 ? 0.75 : 1.0);          // each its turn
 			if (g_WT[l] == WAY_JUMP && g_WV[l] > 300.0) s *= 0.5;
 			if (g_Z[g_WB[l]] - g_Z[g_WA[l]] < -430.0 || g_Info[g_WA[l]] & (1 << 21)) continue;     // deadly, or no room to stand at the start
 			if (s > bs) { bs = s; best = l; }
@@ -2590,7 +2610,7 @@ void Practise(int c)
 	// from the start of the run-up, like he would arrive there
 	StartWay(c, best);
 	if (g_State[c] == ST_RUNUP) { a = g_Run[c]; a[2] = g_Run[c][2] + 1.0; int n = NodeAt(a); if (n >= 0) a[2] = g_Z[n] + 1.0; TeleportEntity(c, a, NULL_VECTOR, stop); SetState(c, ST_GO); }
-	if (g_TkOn[c]) { a = g_TkFrom[c]; int n = NodeAt(a); if (n >= 0) a[2] = g_Z[n] + 1.0; TeleportEntity(c, a, NULL_VECTOR, stop); }
+	if (g_TkOn[c]) { a = g_TkFrom[c]; int n = NodeAt(a); if (n >= 0) a[2] = g_Z[n] + 2.0; FreeAt(c, a); TeleportEntity(c, a, NULL_VECTOR, stop); }
 	g_StuckAt[c] = GetGameTime();
 	g_WaitTill[c] = GetGameTime() + 0.3;
 	g_StuckPos[c] = a;
@@ -2683,6 +2703,7 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 	if (vel[0] == 0.0 && vel[1] == 0.0) MoveBot(client, buttons, vel);
 	int e = g_Enemy[client];
 	if (!g_Practice[client] && e && IsClientInGame(e) && IsPlayerAlive(e) && GetClientTeam(client) == CS_TEAM_CT) Stab(client, e, buttons, vel);
+	Avoid(client, vel, buttons);
 	// jump needs a fresh press
 	if (buttons & IN_JUMP && GetEntProp(client, Prop_Data, "m_nWaterLevel") < 2) { if (g_JumpHeld[client]) buttons &= ~IN_JUMP; else g_JumpHeld[client] = true; }
 	else if (!(buttons & IN_JUMP)) g_JumpHeld[client] = false;
