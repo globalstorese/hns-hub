@@ -13,7 +13,7 @@ public Action Cmd_Five(int c, int args)
 {
 	char a[8];
 	GetCmdArg(1, a, sizeof(a));
-	if (!g_Ready) { ReplyToCommand(c, " \x04[KAYTOS]\x01 The bots do not know this map yet. They play on queue_brick-world4."); return Plugin_Handled; }
+	if (!g_Ready) { ReplyToCommand(c, " \x04[KAYTOS]\x01 The bots do not know this map yet. They play on queue_brick-world5."); return Plugin_Handled; }
 	if (Blocked()) { ReplyToCommand(c, " \x04[KAYTOS]\x01 No bots during a match."); return Plugin_Handled; }
 	g_FiveOn = !StrEqual(a, "off", false) && !StrEqual(a, "0");
 	g_Want = 0;

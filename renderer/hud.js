@@ -152,7 +152,7 @@ function hudText(id, w, panel) {
     case 'sf': { const b = [...'-----------']; if (w.mark < 0) b[5] = '|'; else b[w.mark] = 'O'; return lab + b.join(''); }
     case 'pa': return lab + 'T 2  CT 3';
     case 'kd': return lab + '7-4';
-    case 'mp': return lab + 'queue_brick-world4';
+    case 'mp': return lab + 'queue_brick-world5';
     case 'vs': return lab + w.up;
     case 'gs': return w.gs ? lab + 'x' + w.gs : '';
     default: return panel ? `${lab}${k[0]} ${k[1]} ${k[2]} ${k[3]}  ${k[4]} ${k[5]}` : `  ${k[1]}   ${k[5]}\n${k[0]} ${k[2]} ${k[3]}  ${k[4]}`;

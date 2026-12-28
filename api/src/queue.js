@@ -68,10 +68,10 @@ async function withLock(db, fn) {
 
 // Maps for queue mixes: the 'queue_maps' setting (comma list) if set, otherwise
 // every [skill] map from hns-maps.ini except the 1v1 ones.
-export const CSGO_DEFAULT_MAPS = ['queue_brick-world4', 'queue_brickyard2', 'brick_virtual_kaytos', 'hns_sunset_sway-2_kaytos', 'hns_ruins_sway-2_kaytos'];
+export const CSGO_DEFAULT_MAPS = ['queue_brick-world5', 'queue_brickyard2', 'brick_virtual_kaytos', 'hns_sunset_sway-2_kaytos', 'hns_ruins_sway-2_kaytos'];
 
 // maps that got a new version under a new name
-const NEW_NAME = { 'queue_brick-world2': 'queue_brick-world4', 'queue_brick-world3': 'queue_brick-world4' };
+const NEW_NAME = Object.fromEntries(['queue_brick-world2', 'queue_brick-world3', 'queue_brick-world4'].map((n) => [n, 'queue_brick-world5']));
 export async function mapPool(db) {
   const custom = String((await getSetting(db, 'queue_maps')) || '')
     .split(',').map((s) => s.trim()).filter((s) => /^[\w.\-]{1,64}$/.test(s));

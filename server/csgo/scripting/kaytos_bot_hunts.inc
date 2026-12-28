@@ -165,7 +165,7 @@ public Action Cmd_Hunt(int c, int args)
 	char a[8], cmd[16];
 	GetCmdArg(1, a, sizeof(a)); GetCmdArg(0, cmd, sizeof(cmd));
 	int want = StrContains(cmd, "1v5", false) >= 0 ? 5 : 3;
-	if (!g_Ready) { ReplyToCommand(c, " \x04[KAYTOS]\x01 The bots do not know this map yet. They play on queue_brick-world4."); return Plugin_Handled; }
+	if (!g_Ready) { ReplyToCommand(c, " \x04[KAYTOS]\x01 The bots do not know this map yet. They play on queue_brick-world5."); return Plugin_Handled; }
 	if (Blocked()) { ReplyToCommand(c, " \x04[KAYTOS]\x01 No bots during a match."); return Plugin_Handled; }
 	if (!g_cvOn.BoolValue) { ReplyToCommand(c, " \x04[KAYTOS]\x01 The bots are switched off."); return Plugin_Handled; }
 	int now = GetClientOfUserId(g_HuntT);

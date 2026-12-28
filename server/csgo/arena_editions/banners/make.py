@@ -1,4 +1,4 @@
-# queue_brick-world4 = queue_brick-world2 with team coloured stadium halves and banners. The map itself, its light and its collision are not compiled again: only pictures, names and entities change
+# queue_brick-world5 = queue_brick-world2 with team coloured stadium halves and banners. The map itself, its light and its collision are not compiled again: only pictures, names and entities change
 import sys,struct,io; sys.path.insert(0,'/home/claude/shirt')
 import numpy as np
 from PIL import Image
@@ -6,7 +6,7 @@ from srctools.bsp import BSP
 from srctools.vmf import Entity
 from srctools.vtf import VTF,ImageFormats,VTFFlags
 from gs2s import write
-SRC='/tmp/cgmaps/maps/queue_brick-world2.bsp'; DST='queue_brick-world4.bsp'
+SRC='/tmp/cgmaps/maps/queue_brick-world2.bsp'; DST='queue_brick-world5.bsp'
 W,H=116.,232.
 def vtf(png,al=False):
     a=np.array(Image.open(png).convert('RGBA')); v=VTF(a.shape[1],a.shape[0],version=(7,4),fmt=ImageFormats.DXT5 if al else ImageFormats.DXT1,flags=VTFFlags.EIGHTBITALPHA if al else VTFFlags.EMPTY); v.get().copy_from(np.ascontiguousarray(a).tobytes()); v.compute_mipmaps(); f=io.BytesIO(); v.save(f); return f.getvalue()
@@ -41,11 +41,11 @@ def cloth():
 b=BSP(SRC); z=b.pakfile; have=set(z.namelist())
 new={}
 for c in('blue','red'):
-    new[f'materials/kaytos/brick_{c}_v2.vtf']=vtf(f'brick_{c}.png'); new[f'materials/kaytos/pan_{c}_v2.vtf']=vtf(f'pan_{c}.png'); new[f'materials/kaytos/paint_{c}.vtf']=vtf(f'paint_{c}.png'); new[f'materials/kaytos/seats_{c}_v2.vtf']=vtf(f'seats_{c}.png',True)
-    new[f'materials/kaytos/brick_{c}.vmt']='LightmappedGeneric\n{\n\t"$basetexture" "kaytos/brick_%s_v2"\n\t"$bumpmap" "brick/hr_brick/vertigo/hr_brick_white_01_normal"\n\t"$surfaceprop" "brick"\n}\n'%c
-    new[f'materials/kaytos/pan_{c}.vmt']='LightmappedGeneric\n{\n\t"$basetexture" "kaytos/pan_%s_v2"\n\t"$surfaceprop" "plastic"\n}\n'%c
-    new[f'materials/kaytos/paint_{c}.vmt']='LightmappedGeneric\n{\n\t"$basetexture" "kaytos/paint_%s"\n\t"$surfaceprop" "concrete"\n}\n'%c
-    new[f'materials/kaytos/seats_{c}.vmt']='LightmappedGeneric\n{\n\t"$basetexture" "kaytos/seats_%s_v2"\n\t"$alphatest" "1"\n\t"$surfaceprop" "plastic"\n}\n'%c
+    new[f'materials/kayto5/brick_{c}_v2.vtf']=vtf(f'brick_{c}.png'); new[f'materials/kayto5/pan_{c}_v2.vtf']=vtf(f'pan_{c}.png'); new[f'materials/kayto5/paint_{c}.vtf']=vtf(f'paint_{c}.png'); new[f'materials/kayto5/seats_{c}_v2.vtf']=vtf(f'seats_{c}.png',True)
+    new[f'materials/kayto5/brick_{c}.vmt']='LightmappedGeneric\n{\n\t"$basetexture" "kayto5/brick_%s_v2"\n\t"$bumpmap" "brick/hr_brick/vertigo/hr_brick_white_01_normal"\n\t"$surfaceprop" "brick"\n}\n'%c
+    new[f'materials/kayto5/pan_{c}.vmt']='LightmappedGeneric\n{\n\t"$basetexture" "kayto5/pan_%s_v2"\n\t"$surfaceprop" "plastic"\n}\n'%c
+    new[f'materials/kayto5/paint_{c}.vmt']='LightmappedGeneric\n{\n\t"$basetexture" "kayto5/paint_%s"\n\t"$surfaceprop" "concrete"\n}\n'%c
+    new[f'materials/kayto5/seats_{c}.vmt']='LightmappedGeneric\n{\n\t"$basetexture" "kayto5/seats_%s_v2"\n\t"$alphatest" "1"\n\t"$surfaceprop" "plastic"\n}\n'%c
 for t in('ct','t'):
     n=f'banner_{t}_v2'; print(n,write(cloth(),n,f'kaytos/{n}.mdl',(0,0,0),lambda k,n=n:[[n],['banner_rod_v2']][k],[('idle','ACT_IDLE',1,0,'idle',.2,.2)]))
     for e in('mdl','vvd','dx90.vtx'): new[f'models/kaytos/{n}.{e}']=open(f'{n}.{e}','rb').read()
@@ -55,7 +55,7 @@ new['materials/models/player/kaytos/banner_rod_v2.vtf']=vtf('banner_rod.png'); n
 import zipfile
 buf=io.BytesIO(); q=zipfile.ZipFile(buf,'w')
 for i in z.infolist():
-    if i.filename not in new and i.filename!='materials/kaytos/seats.vtf': q.writestr(i.filename,z.read(i))
+    if i.filename not in new and not any(i.filename.startswith('materials/kaytos/'+k) for k in ('brick_','pan_','seats')): q.writestr(i.filename,z.read(i))
 for k,v in new.items(): q.writestr(k,v)
 b.pakfile=q
 # ---- where they hang
@@ -73,6 +73,9 @@ b.save(DST); print('banners',len(P))
 # the painted concrete of the stadium gets names of its own (the map itself does not use it): same place in the list of names
 d=bytearray(open(DST,'rb').read()); o,l=struct.unpack('<ii',d[8+43*16:16+43*16]); s=bytes(d[o:o+l])
 for c in('red','blue'):
-    a=b'concrete/hr_c/hr_concrete_wall_painted_001_'+c.encode()+b'\0'; assert s.lower().count(a)==1,s.lower().count(a); n=(b'kaytos/paint_'+c.encode()).ljust(len(a),b'\0'); i=s.lower().index(a); s=s[:i]+n+s[i+len(a):]
+    a=b'concrete/hr_c/hr_concrete_wall_painted_001_'+c.encode()+b'\0'; assert s.lower().count(a)==1,s.lower().count(a); n=(b'kayto5/paint_'+c.encode()).ljust(len(a),b'\0'); i=s.lower().index(a); s=s[:i]+n+s[i+len(a):]
+for k in(b'brick',b'pan',b'seats'):
+    for c in(b'red',b'blue'):
+        a=b'kaytos/'+k+b'_'+c+b'\0'; assert s.count(a)==1,(a,s.count(a)); s=s.replace(a,b'kayto5'+a[6:])
 d[o:o+l]=s; open(DST,'wb').write(d)
 import json; json.dump(P,open('banners.json','w'))
