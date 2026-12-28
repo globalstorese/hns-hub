@@ -18,7 +18,18 @@
 #pragma semicolon 1
 #pragma newdecls required
 
-#define VERSION "1.0.0"
+#define VERSION "1.1.0"
+
+// text on the screen: channels, place and colours (T and CT as on the shirts, a little lighter to read well)
+#define HUD_HEAD 2
+#define HUD_T 3
+#define HUD_CT 4
+#define HUD_MID 5
+#define HUD_X 0.015
+#define RGB_HEAD 0xC8CDD6
+#define RGB_T 0xFF4A4F
+#define RGB_CT 0x5A96FF
+#define RGB_WAIT 0xFFC94D
 
 public Plugin myinfo = {
 	name = "KAYTOS Mix (CS:GO)",
@@ -207,7 +218,8 @@ public void OnPluginStart() {
 	g_fwJoin = new GlobalForward("KMix_OnPlayerJoinInMatch", ET_Ignore, Param_Cell, Param_Cell);
 	g_fwPlayerJoin = new GlobalForward("KMix_OnPlayerJoin", ET_Hook, Param_Cell, Param_CellByRef);
 
-	CreateTimer(1.0, Timer_Hud, _, TIMER_REPEAT);
+	CreateTimer(0.25, Timer_Hud, _, TIMER_REPEAT);
+	RegServerCmd("kt_mixhud_test", Cmd_HudTest, "Shows the look of the match timer for 30 seconds");
 	CreateTimer(30.0, Timer_CheckEmpty, _, TIMER_REPEAT);
 
 	for (int i = 1; i <= MaxClients; i++) {
@@ -716,8 +728,8 @@ public Action Timer_HideCountdown(Handle t) {
 	for (int i = 1; i <= MaxClients; i++) {
 		if (!IsClientInGame(i) || IsFakeClient(i)) continue;
 		int team = GetClientTeam(i);
-		if (team == CS_TEAM_CT) PrintCenterText(i, "Ts are hiding: %d", left);
-		else if (team == CS_TEAM_T) PrintCenterText(i, "Hide! CTs come out in %d", left);
+		if (team == CS_TEAM_CT) HudLine(i, HUD_MID, -1.0, 0.27, RGB_CT, 1.15, "Ts are hiding   %d", left);
+		else if (team == CS_TEAM_T) HudLine(i, HUD_MID, -1.0, 0.27, RGB_T, 1.15, "Hide!   %d", left);
 	}
 	return Plugin_Continue;
 }
@@ -1084,7 +1096,7 @@ public Action Timer_PauseHud(Handle t) {
 		g_hPauseHud = null;
 		return Plugin_Stop;
 	}
-	PrintCenterTextAll("GAME PAUSED");
+	for (int i = 1; i <= MaxClients; i++) HudLine(i, HUD_MID, -1.0, 0.27, RGB_WAIT, 2.2, "PAUSED");
 	return Plugin_Continue;
 }
 
@@ -2032,7 +2044,7 @@ public Action Timer_Afk(Handle t) {
 		ResetAfkData();
 		return Plugin_Stop;
 	}
-	char buffer[512] = "AFK players [wait time]:";
+	char buffer[200] = "Waiting for";
 	int left;
 	for (int i = 1; i <= MaxClients; i++) {
 		if (!g_Afk[i]) continue;
@@ -2043,7 +2055,7 @@ public Action Timer_Afk(Handle t) {
 		g_AfkTimer[i]++;
 		char s[16];
 		FormatTimeMs(float(g_AfkTimer[i]), s, sizeof(s), false);
-		Format(buffer, sizeof(buffer), "%s\n%N (%s)", buffer, i, s);
+		Format(buffer, sizeof(buffer), "%s\n%N   %s", buffer, i, s);
 		left++;
 	}
 	if (!left) {
@@ -2052,7 +2064,7 @@ public Action Timer_Afk(Handle t) {
 		ChatAll("LIVE! All players are here! Unpausing the match.");
 		return Plugin_Stop;
 	}
-	PrintHintTextToAll("%s", buffer);
+	for (int i = 1; i <= MaxClients; i++) HudLine(i, HUD_CT, HUD_X, 0.14, RGB_WAIT, 1.15, "%s", buffer);
 	return Plugin_Continue;
 }
 
@@ -2067,22 +2079,47 @@ void ResetAfkData() {
 }
 
 // ---------------------------------------------------------------------------
-// HUD: the time the T team still needs (1.6 showed it as money)
+// The match timer: plain text in the top left corner, a line for each side in its colour.
+// (It was the game's hint box in the middle of the screen, which hides what is behind it.)
 // ---------------------------------------------------------------------------
 
+int g_HudTest;
+float g_HudSent;
+char g_HudWas[64];
+
+void HudLine(int c, int channel, float x, float y, int rgb, float hold, const char[] fmt, any ...) {
+	if (!IsClientInGame(c) || IsFakeClient(c)) return;
+	char s[220];
+	VFormat(s, sizeof(s), fmt, 8);
+	SetHudTextParams(x, y, hold, rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255, 255, 0, 0.0, 0.0, 0.0);
+	ShowHudText(c, channel, "%s", s);
+}
+
+public Action Cmd_HudTest(int args) { g_HudTest = 120; return Plugin_Handled; }
+
 public Action Timer_Hud(Handle t) {
-	if (g_Mode != KMODE_MIX || g_Status != KSTATUS_STARTED || g_State == KSTATE_PAUSED || g_hAfkTimer != null) return Plugin_Continue;
-	char need[24], other[24];
-	if (g_Rules == KRULES_TIMER) {
+	bool test = g_HudTest > 0;
+	if (test) g_HudTest--;
+	else if (g_Mode != KMODE_MIX || g_Status != KSTATUS_STARTED || g_State == KSTATE_PAUSED || g_hAfkTimer != null) return Plugin_Continue;
+	char head[40], tt[16], ct[16], all[64];
+	float a = g_SidesTime[g_TeamTT], b = g_SidesTime[OtherTeam(g_TeamTT)];
+	if (test) { strcopy(head, sizeof(head), "TIME LEFT TO WIN"); a = 312.0 + float(g_HudTest) / 4.0; b = 425.0; }
+	else if (g_Rules == KRULES_TIMER) {
 		float cap = g_cvWintime.FloatValue * 60.0;
-		FormatTimeMs(cap - g_SidesTime[g_TeamTT], need, sizeof(need), false);
-		FormatTimeMs(cap - g_SidesTime[OtherTeam(g_TeamTT)], other, sizeof(other), false);
-		PrintHintTextToAll("<font color='#2ae4f8'>T needs %s</font>  ·  CT team needs %s", need, other);
-	} else {
-		FormatTimeMs(g_SidesTime[g_TeamTT], need, sizeof(need), false);
-		FormatTimeMs(g_SidesTime[OtherTeam(g_TeamTT)], other, sizeof(other), false);
-		PrintHintTextToAll("Round %d/%d  ·  <font color='#2ae4f8'>T %s</font>  ·  CT %s",
-			g_SidesRounds[KTEAM_A] + g_SidesRounds[KTEAM_B] + 1, g_MaxRounds * 2, need, other);
+		a = cap - a; b = cap - b;
+		strcopy(head, sizeof(head), "TIME LEFT TO WIN");
+	} else FormatEx(head, sizeof(head), "ROUND %d OF %d", g_SidesRounds[KTEAM_A] + g_SidesRounds[KTEAM_B] + 1, g_MaxRounds * 2);
+	FormatTimeMs(a, tt, sizeof(tt), false);
+	FormatTimeMs(b, ct, sizeof(ct), false);
+	// only when it reads different, and once a second for those who just came in
+	FormatEx(all, sizeof(all), "%s%s%s", head, tt, ct);
+	if (StrEqual(all, g_HudWas) && GetGameTime() - g_HudSent < 1.0 && GetGameTime() >= g_HudSent) return Plugin_Continue;
+	strcopy(g_HudWas, sizeof(g_HudWas), all);
+	g_HudSent = GetGameTime();
+	for (int i = 1; i <= MaxClients; i++) {
+		HudLine(i, HUD_HEAD, HUD_X, 0.02, RGB_HEAD, 1.6, "%s", head);
+		HudLine(i, HUD_T, HUD_X, 0.055, RGB_T, 1.6, "T      %s", tt);
+		HudLine(i, HUD_CT, HUD_X, 0.09, RGB_CT, 1.6, "CT   %s", ct);
 	}
 	return Plugin_Continue;
 }

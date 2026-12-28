@@ -86,6 +86,7 @@ async function routeCsgo(request, env, raw, url, method, rest) {
   if (method === 'GET' && a === 'ranked' && !b) return pub.ranked(db, url.searchParams.get('side'));
   if (method === 'GET' && a === 'duel' && !b) return pub.duel(db);
   if (method === 'GET' && a === 'live' && !b) return pub.liveMix(db);
+  if (method === 'GET' && a === 'queuemaps' && !b) return { maps: await queue.mapPool(db) };      // what the queue bans from
   // 3D live view and round replays (kaytos_live.smx)
   if (method === 'GET' && a === 'mix' && b === 'live' && !c) return mix.live(db);
   if (method === 'GET' && a === 'mix' && b === 'recordings' && !c) return mix.recordings(db);
