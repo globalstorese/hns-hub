@@ -18,7 +18,7 @@
 #pragma semicolon 1
 #pragma newdecls required
 
-public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Menu for the viewmodel and the Marine sets", version = "4.6.0", url = "https://kaytos.xyz" };
+public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Menu for the viewmodel and the Marine sets", version = "4.7.0", url = "https://kaytos.xyz" };
 
 #define ND 4
 #define NS 4
@@ -26,10 +26,10 @@ public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", descri
 #define NK 3
 #define VERSION "v2"
 #define VERSION16 "v4"
-#define NSETS 3
+#define NSETS 4
 
-char g_SetName[NSETS][] = { "Normal", "Marine", "Marine 1.6" };
-char g_Arms[NSETS][] = { "", "models/weapons/kaytos/marine_arms_v2.mdl", "models/weapons/kaytos/noarms_v4.mdl" };       // the 1.6 models have hands of their own
+char g_SetName[NSETS][] = { "Normal", "Marine", "Marine 1.6", "Hybrid (1.6 nades)" };
+char g_Arms[NSETS][] = { "", "models/weapons/kaytos/marine_arms_v2.mdl", "models/weapons/kaytos/noarms_v4.mdl", "models/weapons/kaytos/marine_arms_v2.mdl" };       // the 1.6 models have hands of their own
 
 char g_DistName[ND][] = { "Close", "Normal", "Far", "Very far" };
 char g_SideName[NS][] = { "Right", "Normal", "Middle", "Left" };
@@ -104,9 +104,9 @@ public void OnMapStart()
 	Need("materials/models/player/kaytos/m16_none_v4.vmt");
 	for (int r = 0; r < 2; r++) for (int k = 0; k < NK; k++) for (int d = 0; d < ND; d++) for (int s = 0; s < NS; s++) for (int h = 0; h < NH; h++) {
 		g_Model[r][k][d][s][h] = 0;
-		for (int e = 0; e < 3; e++) { FormatEx(p, sizeof(p), "models/weapons/kaytos/%s%c%d%d%d_%s.%s", r ? "r" : "", g_Kind[k], d, s, h, r ? VERSION16 : VERSION, g_Ext[e]); Need(p); }
+		for (int e = 0; e < 3; e++) { FormatEx(p, sizeof(p), "models/weapons/kaytos/%s%c%d%d%d_%s.%s", r ? "r" : "", g_Kind[k], d, s, h, r ? (k ? "v5" : VERSION16) : VERSION, g_Ext[e]); Need(p); }
 		if (!g_Ready) continue;
-		FormatEx(p, sizeof(p), "models/weapons/kaytos/%s%c%d%d%d_%s.mdl", r ? "r" : "", g_Kind[k], d, s, h, r ? VERSION16 : VERSION);
+		FormatEx(p, sizeof(p), "models/weapons/kaytos/%s%c%d%d%d_%s.mdl", r ? "r" : "", g_Kind[k], d, s, h, r ? (k ? "v5" : VERSION16) : VERSION);
 		g_Model[r][k][d][s][h] = PrecacheModel(p, true);
 	}
 	if (g_Ready) for (int i = 1; i < NSETS; i++) PrecacheModel(g_Arms[i], true);
@@ -224,10 +224,11 @@ public void Hook_Think(int c)
 		g_OrigRef[w] = -1;
 		return;
 	}
-	int now = GetEntProp(vm, Prop_Send, "m_nModelIndex"), skin = g_Set[c] == 1 ? 1 : 0;
-	int k = Kind(w);
+	int now = GetEntProp(vm, Prop_Send, "m_nModelIndex"), k = Kind(w);
+	bool old = g_Set[c] == 2 || (g_Set[c] == 3 && k > 0);        // from 1.6
+	int skin = g_Set[c] && !old ? 1 : 0;
 	if (k < 0) { if (GetEntProp(vm, Prop_Send, "m_nSkin") == 1) SetEntProp(vm, Prop_Send, "m_nSkin", 0); return; }
-	int want = g_Model[g_Set[c] == 2 ? 1 : 0][k][g_Pos[c][0]][g_Pos[c][1]][g_Pos[c][2]];
+	int want = g_Model[old ? 1 : 0][k][g_Pos[c][0]][g_Pos[c][1]][g_Pos[c][2]];
 	if (g_Mode[c] == 3 && k == 0) want = g_Plain;
 	if (!ours) { g_OrigRef[w] = ref; g_OrigView[w] = GetEntProp(w, Prop_Send, "m_iViewModelIndex"); g_OrigModel[w] = GetEntProp(w, Prop_Send, "m_nModelIndex"); }
 	if (GetEntProp(vm, Prop_Send, "m_nSkin") != skin) SetEntProp(vm, Prop_Send, "m_nSkin", skin);

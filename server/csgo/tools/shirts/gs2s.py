@@ -36,6 +36,9 @@ class GS:
                         a=(X[0],X[k-1],X[k]) if fan else ((X[k-2],X[k-1],X[k]) if k%2==0 else (X[k-1],X[k-2],X[k]))
                         if mirror: a=a[::-1]
                         s.tri.setdefault(t,[]).append([(tuple(P[v]),tuple(Nw[n]),(u/tw,w/th),vb[v]) for v,n,u,w in a])
+    def hide(s,names):
+        """bones with the names of CS:GO's arms, far behind the player: arms put on this model follow them and are not seen"""
+        s.real=len(s.name); n=len(names); s.name=s.name+list(names); s.par=s.par+[-1]*n; s.val=np.r_[s.val,[[-4000,0,0,0,0,0.]]*n]; s.sc=np.r_[s.sc,[[1/32.]*3+[1/1024.]*3]*n]; s.W=s.world(s.val)
     def longer(s,tex,by=26):
         """the open ends of the sleeves further back, so that they are not seen when the hands stand far away"""
         num={x[0].lower():i for i,x in enumerate(s.tex)}; t=num[tex]; key=lambda v:tuple(np.round(v[0],3)); up={}
@@ -69,6 +72,7 @@ class GS:
     def streams(s,n):
         o,fps,fr,ai=s.seq(n); R=[]
         for b in range(len(s.name)):
+            if b>=getattr(s,'real',1e9): R.append([b'']*6); continue
             q=ai+12*b; off=U('<6H',s.d,q); r=[]
             for c in off:
                 if not c: r.append(b''); continue
@@ -88,7 +92,7 @@ class GS:
         return s.world(v)
 def write(g,out,name,shift,texn,seqs,events={},pose=None):
     """texn: picture names per picture; seqs: (label, activity, weight, flags, 1.6 sequence, fade in, fade out)"""
-    base=np.array(shift,float); nb=len(g.name)+1; mats=sorted(g.tri); chk=(hash(name)&0x7fffffff)
+    base=np.array(shift,float); nb=len(g.name)+1; mats=sorted(g.tri); chk=__import__("zlib").crc32(name.encode())&0x7fffffff
     verts=[];meshes=[]
     for t in mats:
         seen={};idx=[];v0=len(verts)

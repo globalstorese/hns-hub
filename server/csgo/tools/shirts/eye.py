@@ -47,7 +47,7 @@ def draw(e,W,fovh43,off=(0,0,0),w=640,h=360,ss=2,bg=(70,76,86)):
 if __name__=='__main__':
     c=Image.new('RGB',(1920,1440))
     for r,(k,base,sh) in enumerate((('rk',(7.5,0,-1),((1,30,),(3,8),(9,14))),('rf',(6.5,0,-1),((0,5),(1,20),(3,10))))):
-        e=E(ROOT+f'models/weapons/kaytos/{k}311_v4')
+        e=E(ROOT+f'models/weapons/kaytos/{k}111_'+('v4' if k=='rk' else 'v5'))
         for i,(s,f) in enumerate(sh):
             n,W=e.pose(s,f); print(k,n)
             c.paste(draw(e,W,90,(base[0],0,0)),(i*640,r*720)); c.paste(draw(e,W,60),(i*640,r*720+360))
