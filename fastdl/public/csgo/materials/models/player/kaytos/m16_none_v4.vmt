@@ -1,0 +1,7 @@
+"VertexLitGeneric"
+{
+	"$basetexture" "models/player/kaytos/m16_skin_v4"
+	"$translucent" "1"
+	"$alpha" "0"
+	"$no_draw" "1"
+}

@@ -18,18 +18,18 @@
 #pragma semicolon 1
 #pragma newdecls required
 
-public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Menu for the viewmodel and the Marine sets", version = "4.5.0", url = "https://kaytos.xyz" };
+public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Menu for the viewmodel and the Marine sets", version = "4.6.0", url = "https://kaytos.xyz" };
 
 #define ND 4
 #define NS 4
 #define NH 2
 #define NK 3
 #define VERSION "v2"
-#define VERSION16 "v3"
+#define VERSION16 "v4"
 #define NSETS 3
 
 char g_SetName[NSETS][] = { "Normal", "Marine", "Marine 1.6" };
-char g_Arms[NSETS][] = { "", "models/weapons/kaytos/marine_arms_v2.mdl", "models/weapons/kaytos/noarms_v3.mdl" };       // the 1.6 models have hands of their own
+char g_Arms[NSETS][] = { "", "models/weapons/kaytos/marine_arms_v2.mdl", "models/weapons/kaytos/noarms_v4.mdl" };       // the 1.6 models have hands of their own
 
 char g_DistName[ND][] = { "Close", "Normal", "Far", "Very far" };
 char g_SideName[NS][] = { "Right", "Normal", "Middle", "Left" };
@@ -62,6 +62,7 @@ public void OnPluginStart()
 	RegConsoleCmd("sm_set", Cmd_Sets, "Choose a set");
 	RegConsoleCmd("sm_marine", Cmd_Sets, "Choose a set");
 	RegServerCmd("kt_view_log", Cmd_Log);
+	AddNormalSoundHook(Hook_Sound);
 	RegConsoleCmd("sm_setaccess", Cmd_Access, "Choose who may use the sets");
 	RegServerCmd("kt_view_info", Cmd_Info);
 	BuildPath(Path_SM, g_File, sizeof(g_File), "data/kaytos_sets.txt");
@@ -100,6 +101,7 @@ public void OnMapStart()
 		FormatEx(p, sizeof(p), "materials/models/player/kaytos/m16_%s_%s.vmt", g_Mat16[i], VERSION16); Need(p);
 		FormatEx(p, sizeof(p), "materials/models/player/kaytos/m16_%s_%s.vtf", g_Mat16[i], VERSION16); Need(p);
 	}
+	Need("materials/models/player/kaytos/m16_none_v4.vmt");
 	for (int r = 0; r < 2; r++) for (int k = 0; k < NK; k++) for (int d = 0; d < ND; d++) for (int s = 0; s < NS; s++) for (int h = 0; h < NH; h++) {
 		g_Model[r][k][d][s][h] = 0;
 		for (int e = 0; e < 3; e++) { FormatEx(p, sizeof(p), "models/weapons/kaytos/%s%c%d%d%d_%s.%s", r ? "r" : "", g_Kind[k], d, s, h, r ? VERSION16 : VERSION, g_Ext[e]); Need(p); }
@@ -162,8 +164,8 @@ int Kind(int w)
 // Whenever a player's game starts an animation of the weapon by itself (it does not wait for the server) it also puts the game's
 // own model back, until the server's answer comes: the hands jump for a few frames. The idle animation starts again and again, so
 // that was seen all the time. The player's game is told that the next idle is far away (it then comes from the server alone); the
-// server gets the real time back before it thinks. Way B does the same with attacks: no jump there either, but the player's own
-// knife is not heard by himself.
+// server gets the real time back before it thinks. The same with attacks: the slash is seen one ping later, but without the game's
+// own knife and hands in between; hits are the server's business and stay as they were. Way B leaves the attacks to the game.
 void Hide(int c, int w)
 {
 	if (g_IdleRef[c] != -1) return;
@@ -171,14 +173,30 @@ void Hide(int c, int w)
 	int q = GetEntProp(GetEntPropEnt(c, Prop_Send, "m_hViewModel"), Prop_Send, "m_nSequence");
 	if (Kind(w) ? q == 0 : q == 1 || q == 2) {
 		if (GetEntPropFloat(w, Prop_Send, "m_flTimeWeaponIdle") < GetGameTime() + 500.0) SetEntPropFloat(w, Prop_Send, "m_flTimeWeaponIdle", GetGameTime() + 2000.0);
-		if (g_Mode[c] != 1) return;
+		if (g_Mode[c] != 0) return;
 	}
 	g_IdleRef[c] = EntIndexToEntRef(w);
 	g_Idle[c] = GetEntPropFloat(w, Prop_Send, "m_flTimeWeaponIdle");
 	SetEntPropFloat(w, Prop_Send, "m_flTimeWeaponIdle", GetGameTime() + 1000.0);
-	if (g_Mode[c] != 1) return;
+	if (g_Mode[c] != 0) return;
 	g_Next[c] = GetEntPropFloat(c, Prop_Send, "m_flNextAttack");
 	SetEntPropFloat(c, Prop_Send, "m_flNextAttack", GetGameTime() + 1000.0);
+}
+
+// the server leaves out the player himself with these sounds, as his game makes them; here it does not
+int g_Heard;
+public Action Hook_Sound(int clients[MAXPLAYERS], int &n, char sample[PLATFORM_MAX_PATH], int &entity, int &channel, float &volume, int &level, int &pitch, int &flags, char entry[PLATFORM_MAX_PATH], int &seed)
+{
+	if (entity < 1 || StrContains(sample, "weapons/") == -1) return Plugin_Continue;
+	int c = entity;
+	if (c > MaxClients) { if (!HasEntProp(entity, Prop_Send, "m_hOwnerEntity")) return Plugin_Continue; c = GetEntPropEnt(entity, Prop_Send, "m_hOwnerEntity"); }
+	if (c < 1 || c > MaxClients || !IsClientInGame(c) || IsFakeClient(c) || !g_Ready || Normal(c) || g_Mode[c] != 0 || !IsPlayerAlive(c)) return Plugin_Continue;
+	int w = GetEntPropEnt(c, Prop_Send, "m_hActiveWeapon");
+	if (w < 1 || Kind(w) < 0) return Plugin_Continue;
+	for (int i = 0; i < n; i++) if (clients[i] == c) return Plugin_Continue;
+	if (n >= MAXPLAYERS) return Plugin_Continue;
+	clients[n++] = c; g_Heard++;
+	return Plugin_Changed;
 }
 
 public void Hook_Pre(int c)
@@ -454,7 +472,7 @@ public int SetsHandler(Menu m, MenuAction a, int c, int i)
 
 public Action Cmd_Info(int args)
 {
-	PrintToServer("view: ready %d", g_Ready);
+	PrintToServer("view: ready %d, own sounds given back %d", g_Ready, g_Heard);
 	for (int c = 1; c <= MaxClients; c++) if (IsClientInGame(c) && !IsFakeClient(c)) {
 		int vm = GetEntPropEnt(c, Prop_Send, "m_hViewModel"), w = GetEntPropEnt(c, Prop_Send, "m_hActiveWeapon");
 		char arms[PLATFORM_MAX_PATH]; GetEntPropString(c, Prop_Send, "m_szArmsModel", arms, sizeof(arms));

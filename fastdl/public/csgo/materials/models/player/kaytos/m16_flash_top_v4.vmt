@@ -1,0 +1,5 @@
+"VertexLitGeneric"
+{
+	"$basetexture" "models/player/kaytos/m16_flash_top_v4"
+	"$halflambert" "1"
+}

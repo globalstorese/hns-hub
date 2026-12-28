@@ -36,6 +36,25 @@ class GS:
                         a=(X[0],X[k-1],X[k]) if fan else ((X[k-2],X[k-1],X[k]) if k%2==0 else (X[k-1],X[k-2],X[k]))
                         if mirror: a=a[::-1]
                         s.tri.setdefault(t,[]).append([(tuple(P[v]),tuple(Nw[n]),(u/tw,w/th),vb[v]) for v,n,u,w in a])
+    def longer(s,tex,by=26):
+        """the open ends of the sleeves further back, so that they are not seen when the hands stand far away"""
+        num={x[0].lower():i for i,x in enumerate(s.tex)}; t=num[tex]; key=lambda v:tuple(np.round(v[0],3)); up={}
+        def root(k):
+            while up.setdefault(k,k)!=k: k=up[k]
+            return k
+        for tr in s.tri[t]:
+            for v in tr[1:]: up[root(key(v))]=root(key(tr[0]))
+        C={}
+        for k in list(up): C.setdefault(root(k),set()).add(k)
+        glove=np.array([v[0] for q in ('view_glove.bmp','view_finger.bmp') for tr in s.tri[num[q]] for v in tr]); mv={}
+        big=sorted(C.values(),key=len)[-2:]          # the two sleeves
+        for c in big:
+            K=np.array(sorted(c)); m=K.mean(0); ax=np.linalg.svd(K-m)[2][0]; p=(K-m)@ax
+            if np.linalg.norm(glove-(m+ax*p.max()),axis=1).min()<np.linalg.norm(glove-(m+ax*p.min()),axis=1).min(): ax=-ax; p=-p
+            for k,q in zip(K,p):
+                if q>p.max()-.12*np.ptp(p): mv[tuple(k)]=ax*by
+        s.tri[t]=[[(tuple(np.array(v[0])+mv[key(v)]) if key(v) in mv else v[0],)+tuple(v[1:]) for v in tr] for tr in s.tri[t]]
+        return len(mv),[len(c) for c in C.values()]
     def world(s,v):
         W=[]
         for i,p in enumerate(s.par):

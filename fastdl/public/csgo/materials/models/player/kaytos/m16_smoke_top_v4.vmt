@@ -1,0 +1,5 @@
+"VertexLitGeneric"
+{
+	"$basetexture" "models/player/kaytos/m16_smoke_top_v4"
+	"$halflambert" "1"
+}
