@@ -79,6 +79,7 @@ void NextPlan()
 
 void PlanDone(int left, float secs)
 {
+	if (!g_cvLearn.BoolValue) return;
 	g_PlSum[g_Plan] += secs + left * 12.0; g_PlN[g_Plan] += 1.0;
 	if (g_PlN[g_Plan] > 300.0) { g_PlSum[g_Plan] *= 0.5; g_PlN[g_Plan] *= 0.5; }       // they get better: newer games count more
 	char path[PLATFORM_MAX_PATH];
@@ -103,6 +104,24 @@ void LoadPlans()
 
 bool Plays(int i) { return IsClientInGame(i) && GetClientTeam(i) >= CS_TEAM_T; }
 
+// one respawn a tick: all ten at once made one tick take 17 ms
+int g_RsQ[MAXPLAYERS + 1], g_RsN; bool g_RsOn;
+void Respawn(int c)
+{
+	int id = GetClientUserId(c);
+	for (int i = 0; i < g_RsN; i++) if (g_RsQ[i] == id) return;
+	if (g_RsN < sizeof(g_RsQ)) g_RsQ[g_RsN++] = id;
+	if (!g_RsOn) { g_RsOn = true; RequestFrame(Frame_Respawn); }
+}
+public void Frame_Respawn(any none)
+{
+	if (g_RsN > 0) {
+		int c = GetClientOfUserId(g_RsQ[--g_RsN]);
+		if (c && Plays(c)) CS_RespawnPlayer(c);
+	}
+	if (g_RsN > 0) RequestFrame(Frame_Respawn); else g_RsOn = false;
+}
+
 // once a second
 void FiveKeep(bool on)
 {
@@ -120,13 +139,13 @@ void FiveKeep(bool on)
 		else PrintToChatAll(t ? " \x04[KAYTOS]\x01 Time is up: \x03%d\x01 T still alive. Sides change." : " \x04[KAYTOS]\x01 All five caught in \x03%d\x01 seconds. Sides change.", t ? t : RoundFloat(now - g_MtFrom));
 		g_Match = false;
 		g_MtWait = now + 2.0;
-		for (int i = 1; i <= MaxClients; i++) if (Plays(i)) { if (g_People) CS_SwitchTeam(i, 5 - GetClientTeam(i)); CS_RespawnPlayer(i); }
+		for (int i = 1; i <= MaxClients; i++) if (Plays(i)) { if (g_People) CS_SwitchTeam(i, 5 - GetClientTeam(i)); Respawn(i); }
 		return;
 	}
 	if (all < 10) return;
 	FiveTeams();
 	if (now < g_MtWait && g_MtWait - now < 5.0) return;
-	if (t != 5 || ct != 5) { for (int i = 1; i <= MaxClients; i++) if (Plays(i) && !IsPlayerAlive(i)) CS_RespawnPlayer(i); return; }
+	if (t != 5 || ct != 5) { for (int i = 1; i <= MaxClients; i++) if (Plays(i) && !IsPlayerAlive(i)) Respawn(i); return; }
 	if (!g_People) NextPlan(); else SetPlan(BestPlan());
 	g_Match = true; g_MtFrom = now; g_MtThird = 100.0; g_MtLeft = 5;
 }

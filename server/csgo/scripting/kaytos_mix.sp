@@ -820,7 +820,7 @@ public void Frame_SetRole(int userid) {
 	SetRoleState(client);
 	// New weapons for all ten in one tick took 8 ms (a tick has 7.8): one player per tick instead.
 	if (g_ArmN < sizeof(g_Arm)) g_Arm[g_ArmN++] = userid;
-	if (!g_ArmOn) { g_ArmOn = true; Frame_Arm(0); }
+	if (!g_ArmOn) { g_ArmOn = true; RequestFrame(Frame_Arm); }
 }
 
 public void Frame_Arm(any none) {
