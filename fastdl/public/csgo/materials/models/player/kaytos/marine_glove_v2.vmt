@@ -1,0 +1,13 @@
+"VertexLitGeneric"
+{
+	"$basetexture" "models/player/kaytos/marine_glove_v2"
+	"$bumpmap" "models/weapons/v_models/arms/ct_base_glove_normal"
+	"$phong" "1"
+	"$phongdisablehalflambert" "1"
+	"$phongexponent" "14"
+	"$phongboost" ".35"
+	"$phongfresnelranges" "[.3 .6 1]"
+	"$rimlight" "1"
+	"$rimlightexponent" "12"
+	"$rimlightboost" ".15"
+}
