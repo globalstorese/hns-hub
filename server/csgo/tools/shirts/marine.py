@@ -5,6 +5,7 @@ from mdl import M
 A='g/materials/models/weapons/v_models/'
 NAVY=np.array([17,38,92.]);GOLD=np.array([214,164,52.]);WHITE=np.array([214,212,204.]);SILVER=np.array([172,177,184.])
 SS=3
+LOGO=None          # a list: anchors and names are not drawn but noted here, for the team sets (team.py)
 def mask(size,draw,blur=.7):
     im=Image.new('L',(size[0]*SS,size[1]*SS)); draw(ImageDraw.Draw(im)); m=np.array(im.resize(size,Image.LANCZOS)).astype('f4')/255
     return cv2.GaussianBlur(m,(0,0),blur) if blur else m
@@ -21,6 +22,7 @@ def isl(model,tex,size):
     return im
 def anchor(d,cx,cy,h,rot=0,f=255):
     # ring, stock, shank, arms with flukes
+    if LOGO is not None: LOGO.append((cx,cy,h,rot)); return
     import math
     c,s=math.cos(math.radians(rot)),math.sin(math.radians(rot)); R=lambda x,y:((cx+(x*c-y*s)*h)*SS,(cy+(x*s+y*c)*h)*SS)
     L=lambda p,w:d.line([R(*q) for q in p],fill=f,width=max(1,int(w*h*SS)),joint='curve')
@@ -79,7 +81,8 @@ def knife():
         t=Image.new('L',(int(150*k*SS),int(46*k*SS))); q=ImageDraw.Draw(t); q.text((t.size[0]//2,t.size[1]//2),'B E N J I',font=font(31*k),fill=255,anchor='mm')
         if flip: t=t.transpose(Image.FLIP_LEFT_RIGHT)
         x=Image.new('L',(S*SS,S*SS)); x.paste(t,(int(462*k*SS),int((y-23)*k*SS))); return np.array(x.resize((S,S),Image.LANCZOS)).astype('f4')/255
-    for y,fl in ((87,0),(247,1)): o=mix(o,GOLD*.8,txt(y,fl))
+    if LOGO is None:
+        for y,fl in ((87,0),(247,1)): o=mix(o,GOLD*.8,txt(y,fl))
     # handle: navy cord with gold rings
     w=det(im,10,.55,.6,1.35)[...,None]; o=mix(o,NAVY*w,box(0,308,700,528))
     for x in (258,350,438,524): o=mix(o,GOLD*w,box(x-5,308,x+5,528))
@@ -105,7 +108,7 @@ def smoke():
     sh=np.clip(b/118,0,1.1)[...,None]
     for a,c in ((339,358),(606,625)): o=np.where(((yy>=a)&(yy<=c)&body)[...,None],GOLD*sh,o)
     for a,c in ((362,366),(598,602)): o=np.where(((yy>=a)&(yy<=c)&body)[...,None],WHITE*sh,o)
-    o=mix(o,WHITE,mask((S,S),lambda d:d.text((342*k*SS,548*k*SS),'KAYTOS',font=font(50*k),fill=255,anchor='mm')))
+    if LOGO is None: o=mix(o,WHITE,mask((S,S),lambda d:d.text((342*k*SS,548*k*SS),'KAYTOS',font=font(50*k),fill=255,anchor='mm')))
     o=mix(o,GOLD,mask((S,S),lambda d:anchor(d,342*k,445*k,118*k)))
     return np.clip(o,0,255)
 ALL=dict(marine_glove=glove,marine_sleeve=sleeve,marine_knife=knife,marine_flash=flash,marine_smoke=smoke)
