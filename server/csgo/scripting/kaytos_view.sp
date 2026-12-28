@@ -1,10 +1,12 @@
 // KAYTOS View (CS:GO): everybody has hands, knife, flash and smoke in the colours of his team (CT blue, T red, like the shirts).
 //   !sets       the style, for each team by itself: CS:GO models, the models of CS 1.6, or a hybrid (CS:GO knife, 1.6 grenades)
-//   !viewmodel  moves it all: closer or further, right or left, lower
+//   !viewmodel  moves it all: closer or further, right or left, lower; and "Hands when moving: still"
 //
 // A server can not change a player's own viewmodel settings (ClientCommand is refused), so these are models of our own with one extra
 // bone above all others, moved by a few units (tools/shirts/setteam.py): one model for each position, skin 0 = CT, 1 = T. The hands
 // follow the bones of the weapon; the 1.6 models have hands of their own and hide the others. The choices are kept in cookies.
+// Still: the player's game adds the bob in CalcViewModelView, through the weapon that the viewmodel belongs to (m_hWeapon). Without
+// one it adds nothing. The server itself does not need it: it takes the viewmodel from the player.
 // The Marine set that was here before: commit 8fea11d (tools/shirts/setbuild.py, set16.py).
 // sv_competitive_minspec must stay 1: it was 0 here for a while, to let viewmodel_offset_x/y/z go further, but that also lets go of
 // cl_bobcycle. Who has that at 0.1 (many have, from old configs) then sees his hands shake 10 times a second when he runs.
@@ -18,7 +20,7 @@
 #pragma semicolon 1
 #pragma newdecls required
 
-public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Team sets and a menu for the viewmodel", version = "5.1.0", url = "https://kaytos.xyz" };
+public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Team sets and a menu for the viewmodel", version = "5.2.0", url = "https://kaytos.xyz" };
 
 #define ND 4
 #define NS 4
@@ -41,6 +43,7 @@ int g_Model[2][NK][ND][NS][NH];           // 0: CS:GO, 1: from 1.6
 char g_MatOld[15][] = { "knife", "knife_m", "glove", "glove_m", "skin", "skin_m", "finger", "flash_body", "flash_body_m", "flash_top", "flash_spoon", "smoke_body", "smoke_body_m", "smoke_top", "smoke_spoon" };
 int g_Pos[MAXPLAYERS + 1][3];
 int g_Style[MAXPLAYERS + 1][2];            // for CT and for T
+bool g_Still[MAXPLAYERS + 1];             // no bob
 int g_Mode[MAXPLAYERS + 1];                // how it is shown, to find out which way is smooth: see Hook_Think
 
 int g_Log[MAXPLAYERS + 1]; char g_LogFile[PLATFORM_MAX_PATH];
@@ -128,6 +131,7 @@ public void OnClientCookiesCached(int c)
 	char s[8];
 	GetClientCookie(c, g_Cookie, s, sizeof(s));
 	int d = s[0] - '0', q = s[1] - '0', h = s[2] - '0';
+	g_Still[c] = strlen(s) > 3 && s[3] == '1';
 	if (strlen(s) > 2 && d >= 0 && d < ND && q >= 0 && q < NS && h >= 0 && h < NH) { g_Pos[c][0] = d; g_Pos[c][1] = q; g_Pos[c][2] = h; }
 	GetClientCookie(c, g_Cookie2, s, sizeof(s));
 	for (int t = 0; t < 2; t++) g_Style[c][t] = strlen(s) > 1 && s[t] >= '0' && s[t] < '0' + NSTYLES ? s[t] - '0' : 0;
@@ -136,7 +140,7 @@ public void OnClientCookiesCached(int c)
 void Save(int c)
 {
 	char s[8], id[32];
-	FormatEx(s, sizeof(s), "%d%d%d", g_Pos[c][0], g_Pos[c][1], g_Pos[c][2]);
+	FormatEx(s, sizeof(s), "%d%d%d%d", g_Pos[c][0], g_Pos[c][1], g_Pos[c][2], g_Still[c]);
 	SetClientCookie(c, g_Cookie, s);
 	// into the database at once: otherwise it is only written when he leaves, and a restart of the server forgets it
 	bool known = GetClientAuthId(c, AuthId_Engine, id, sizeof(id));
@@ -214,6 +218,7 @@ void Restore(int c)
 	SetEntProp(w, Prop_Send, "m_iViewModelIndex", g_OrigView[w]);
 	SetEntProp(vm, Prop_Send, "m_nModelIndex", g_OrigView[w]);
 	SetEntProp(vm, Prop_Send, "m_nSkin", 0);
+	SetEntPropEnt(vm, Prop_Send, "m_hWeapon", w);
 	g_OrigRef[w] = -1;
 }
 
@@ -222,7 +227,8 @@ public void Hook_Think(int c)
 	if (!g_Ready || !IsPlayerAlive(c)) return;
 	int vm = GetEntPropEnt(c, Prop_Send, "m_hViewModel"), w = GetEntPropEnt(c, Prop_Send, "m_hActiveWeapon");
 	if (vm < 1 || w < 1 || w > 2048) return;
-	int k = Kind(w), t = Side(c);
+	int k = Kind(w), t = Side(c), owner = g_Still[c] ? -1 : w;
+	if (GetEntPropEnt(vm, Prop_Send, "m_hWeapon") != owner) SetEntPropEnt(vm, Prop_Send, "m_hWeapon", owner);
 	if (k < 0) { if (GetEntProp(vm, Prop_Send, "m_nSkin") == 1) SetEntProp(vm, Prop_Send, "m_nSkin", 0); return; }
 	int want = g_Model[g_Style[c][t] == 1 || g_Style[c][t] == 2 && k > 0 ? 1 : 0][k][g_Pos[c][0]][g_Pos[c][1]][g_Pos[c][2]], ref = EntIndexToEntRef(w);
 	if (g_OrigRef[w] != ref) { g_OrigRef[w] = ref; g_OrigView[w] = GetEntProp(w, Prop_Send, "m_iViewModelIndex"); }
@@ -280,7 +286,7 @@ public Action Timer_Weapon(Handle t, DataPack p)
 	return Plugin_Stop;
 }
 
-public void OnClientDisconnect(int c) { g_Pos[c] = { 1, 1, 1 }; g_Style[c] = { 0, 0 }; g_Mode[c] = 0; }
+public void OnClientDisconnect(int c) { g_Pos[c] = { 1, 1, 1 }; g_Style[c] = { 0, 0 }; g_Mode[c] = 0; g_Still[c] = false; }
 
 public Action Cmd_Menu(int c, int args) { if (c) Show(c); return Plugin_Handled; }
 
@@ -293,6 +299,7 @@ void Show(int c)
 	FormatEx(s, sizeof(s), "Distance: %s", g_DistName[g_Pos[c][0]]); m.AddItem("1", s);
 	FormatEx(s, sizeof(s), "Side: %s", g_SideName[g_Pos[c][1]]); m.AddItem("2", s);
 	FormatEx(s, sizeof(s), "Height: %s", g_HighName[g_Pos[c][2]]); m.AddItem("3", s);
+	FormatEx(s, sizeof(s), "Hands when moving: %s", g_Still[c] ? "Still" : "Normal"); m.AddItem("5", s);
 	m.AddItem("4", "Position back to normal");
 	m.Display(c, MENU_TIME_FOREVER);
 }
@@ -305,6 +312,7 @@ public int Handler(Menu m, MenuAction a, int c, int i)
 		if (i == 1) g_Pos[c][0] = (g_Pos[c][0] + 1) % ND;
 		else if (i == 2) g_Pos[c][1] = (g_Pos[c][1] + 1) % NS;
 		else if (i == 3) g_Pos[c][2] = (g_Pos[c][2] + 1) % NH;
+		else if (i == 5) g_Still[c] = !g_Still[c];
 		else if (i == 4) g_Pos[c] = { 1, 1, 1 };
 		Save(c);
 		Show(c);
@@ -378,7 +386,7 @@ public Action Cmd_Info(int args)
 	for (int c = 1; c <= MaxClients; c++) if (IsClientInGame(c) && !IsFakeClient(c)) {
 		int vm = GetEntPropEnt(c, Prop_Send, "m_hViewModel"), w = GetEntPropEnt(c, Prop_Send, "m_hActiveWeapon");
 		char arms[PLATFORM_MAX_PATH]; GetEntPropString(c, Prop_Send, "m_szArmsModel", arms, sizeof(arms));
-		PrintToServer("%N way %d pos %d%d%d style %d model %d skin %d kind %d arms '%s'", c, g_Mode[c], g_Pos[c][0], g_Pos[c][1], g_Pos[c][2], g_Style[c][Side(c)], vm > 0 ? GetEntProp(vm, Prop_Send, "m_nModelIndex") : -1, vm > 0 ? GetEntProp(vm, Prop_Send, "m_nSkin") : -1, w > 0 ? Kind(w) : -1, arms);
+		PrintToServer("%N still %d pos %d%d%d style %d model %d skin %d kind %d arms '%s'", c, g_Still[c], g_Pos[c][0], g_Pos[c][1], g_Pos[c][2], g_Style[c][Side(c)], vm > 0 ? GetEntProp(vm, Prop_Send, "m_nModelIndex") : -1, vm > 0 ? GetEntProp(vm, Prop_Send, "m_nSkin") : -1, w > 0 ? Kind(w) : -1, arms);
 	}
 	return Plugin_Handled;
 }
