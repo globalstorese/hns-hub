@@ -7,7 +7,7 @@
 #pragma semicolon 1
 #pragma newdecls required
 
-public Plugin myinfo = { name = "KAYTOS Lag (CS:GO)", author = "KAYTOS", description = "Notes late ticks", version = "1.0.0", url = "https://kaytos.xyz" };
+public Plugin myinfo = { name = "KAYTOS Lag (CS:GO)", author = "KAYTOS", description = "Notes late ticks", version = "1.1.0", url = "https://kaytos.xyz" };
 
 #define KEEP 64
 float g_At, g_Dt, g_Start, g_Max[2];           // 0 = nobody or only bots here, 1 = with players
@@ -27,6 +27,10 @@ public void OnPluginStart()
 }
 
 public void OnMapStart() { GetCurrentMap(g_Map, sizeof(g_Map)); Reset(); }
+// Packing the data for a player who joins took 55 ms in one tick, for everybody (measured 28 Dec 2026). Sent unpacked it costs
+// some more bytes and no time.
+public void OnConfigsExecuted() { ConVar c = FindConVar("net_compresspackets"); if (c != null) c.IntValue = 0; }
+
 void Reset()
 {
 	g_Dt = GetTickInterval(); g_Start = GetEngineTime(); g_At = 0.0; g_Head = g_ENum = 0;
