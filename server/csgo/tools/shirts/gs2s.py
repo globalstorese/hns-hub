@@ -97,7 +97,7 @@ class GS:
                 while x[o+1]<=k: k-=x[o+1]; o+=2+2*x[o]
                 v[b][c]+=U('<h',x,o+2+2*min(k,x[o]-1))[0]*s.sc[b][c]
         return s.world(v)
-def write(g,out,name,shift,texn,seqs,events={},pose=None):
+def write(g,out,name,shift,texn,seqs,events={},pose=None,share=None):
     """texn: for a mesh its picture names, one for each skin; seqs: (label, activity, weight, flags, 1.6 sequence, fade in, fade out)"""
     base=np.array(shift,float); nb=len(g.name)+1; mats=sorted(g.tri); fam=len(texn(mats[0])); chk=__import__("zlib").crc32(name.encode())&0x7fffffff
     verts=[];meshes=[]
@@ -109,12 +109,12 @@ def write(g,out,name,shift,texn,seqs,events={},pose=None):
                 if k not in seen: seen[k]=len(verts)-v0; verts.append(v)
                 idx.append(seen[k])
         meshes.append((t,v0,len(verts)-v0,idx))
-    P=np.array([v[0] for v in verts])+base; N=np.array([v[1] for v in verts]); N/=np.linalg.norm(N,axis=1)[:,None]; UV=np.array([v[2] for v in verts]); B=[v[3]+1 for v in verts]
+    P=np.array([v[0] for v in verts]); N=np.array([v[1] for v in verts]); N/=np.linalg.norm(N,axis=1)[:,None]; UV=np.array([v[2] for v in verts]); B=[v[3]+1 for v in verts]
     # ---- vvd
     a=np.zeros(len(verts),np.dtype([('w','<f4',3),('b','i1',3),('n','u1'),('p','<f4',3),('nr','<f4',3),('uv','<f4',2)]))
     a['w'][:,0]=1; a['b'][:,0]=B; a['n']=1; a['p']=P; a['nr']=N; a['uv']=UV
     tan=np.cross(N,[0,0,1.]); l=np.linalg.norm(tan,axis=1); tan[l<.01]=[1,0,0]; tan/=np.linalg.norm(tan,axis=1)[:,None]; T=np.c_[tan,np.ones(len(N))].astype('<f4')
-    n=len(verts); open(out+'.vvd','wb').write(struct.pack('<4s3i8i4i',b'IDSV',4,chk,1,*[n]*8,0,64,64,64+48*n)+a.tobytes()+T.tobytes())
+    n=len(verts); open((share or out)+'.vvd','wb').write(struct.pack('<4s3i8i4i',b'IDSV',4,chk,1,*[n]*8,0,64,64,64+48*n)+a.tobytes()+T.tobytes())
     # ---- vtx
     x=bytearray(struct.pack('<2i2Hi4i',7,24,53,9,3,chk,1,0,1)+struct.pack('<i',0)); x[24:28]=struct.pack('<i',36+0)
     # header 36, body part 8, model 8, lod 12, mesh 9 each, then the rest
@@ -128,16 +128,16 @@ def write(g,out,name,shift,texn,seqs,events={},pose=None):
         struct.pack_into('<6iB2i',x,sg,nv,vo-sg,len(idx),io-sg,1,33,2,0,0)
         struct.pack_into('<4ihB4i',x,st,len(idx),0,nv,0,1,1,len(used),bo-st,0,0)
     mr=len(x); x+=struct.pack('<2i',0,8); struct.pack_into('<i',x,24,mr); struct.pack_into('<i',x,20,1)
-    open(out+'.dx90.vtx','wb').write(x)
+    open((share or out)+'.dx90.vtx','wb').write(x)
     # ---- mdl
     d=bytearray(408+256); Z=[]
     def al(k=4):
         while len(d)%k: d.append(0)
     def st(o,s,rel=0): Z.append((o,s,rel))
     I=lambda o,*v: struct.pack_into('<%di'%len(v),d,o,*v); F=lambda o,*v: struct.pack_into('<%df'%len(v),d,o,*v)
-    d[0:4]=b'IDST'; I(4,49,chk); d[12:76]=name.encode().ljust(64,b'\0'); lo,hi=P.min(0)-8,P.max(0)+8
+    d[0:4]=b'IDST'; I(4,49,chk); d[12:76]=name.encode().ljust(64,b'\0'); lo,hi=P.min(0)-8+base,P.max(0)+8+base
     F(80,0,0,0); F(92,*((lo+hi)/2)); F(104,*lo); F(116,*hi); I(152,1)
-    al(16); bo=len(d); d+=bytes(216*nb); W=[np.c_[np.eye(3),base]]+[np.c_[w[:,:3],w[:,3]+base] for w in g.W]
+    al(16); bo=len(d); d+=bytes(216*nb); W=[np.c_[np.eye(3),np.zeros(3)]]+list(g.W)          # the shape stands where it stood in 1.6; only the first bone is moved
     for b in range(nb):
         o=bo+216*b; st(o,'kaytos_move' if b==0 else g.name[b-1],o); I(o+4,-1 if b==0 else g.par[b-1]+1,*[-1]*6)
         v=np.r_[base,0,0,0] if b==0 else g.val[b-1]; s=np.r_[[1/32.]*3,[1/1024.]*3] if b==0 else g.sc[b-1]

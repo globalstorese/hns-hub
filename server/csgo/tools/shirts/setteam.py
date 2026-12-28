@@ -10,7 +10,7 @@ from set16 import TX,K as KS,N as NS,ev,SET
 from srctools.vtf import VTF,ImageFormats,VTFFlags
 from rend import vtf
 from mdl import M
-V='v7'; ROOT='/home/claude/hns-client/fastdl/public/csgo/'; O=ROOT+'models/weapons/kaytos/'; T=ROOT+'materials/models/player/kaytos/'; W='g/models/weapons/'; TP='models/player/kaytos/'; G='models/weapons/v_models/'
+V='v8'; ROOT='/home/claude/hns-client/fastdl/public/csgo/'; O=ROOT+'models/weapons/kaytos/'; T=ROOT+'materials/models/player/kaytos/'; W='g/models/weapons/'; TP='models/player/kaytos/'; G='models/weapons/v_models/'
 A='g/materials/'+G
 pic=lambda t,p:np.array(Image.open(f't/team/{t}_{p}.png').convert('RGB'))
 def wv(a,name,al_):
@@ -39,16 +39,16 @@ def arms():
         d=bytearray(open(W+'ct_arms_gign.mdl','rb').read()); nt,ti,ncd,cdi=I(d,204,4)
         for k,x in enumerate((f'team_glove_{t}_{V}',f'team_sleeve_{t}_{V}')): P(d,ti+64*k,add(d,x)-(ti+64*k))
         al(d); off=[add(d,c) for c in ['models\\player\\kaytos\\','models\\weapons\\v_models\\arms\\','']]; al(d); c=len(d); d.extend(struct.pack('<3i',*off)); P(d,212,3); P(d,216,c)
-        nm=f'weapons/kaytos/team_arms_{t}_{V}.mdl'; d[12:76]=nm.encode().ljust(64,b'\0'); h2=I(d,400)
+        nm=f'weapons/kaytos/team_arms_{V}.mdl'; d[12:76]=nm.encode().ljust(64,b'\0'); h2=I(d,400)
         if h2 and I(d,h2+20): P(d,h2+20,add(d,nm)-h2)
-        al(d); P(d,76,len(d)); n=O+f'team_arms_{t}_{V}'; open(n+'.mdl','wb').write(d); open(n+'.vvd','wb').write(v); shutil.copy(W+'ct_arms_gign.dx90.vtx',n+'.dx90.vtx')
+        al(d); P(d,76,len(d)); n=O+f'team_arms_{t}_{V}'; open(n+'.mdl','wb').write(d); open(O+f'team_arms_{V}.vvd','wb').write(v); shutil.copy(W+'ct_arms_gign.dx90.vtx',O+f'team_arms_{V}.dx90.vtx')
 def materials():
     ph=[('$phong','1'),('$phongdisablehalflambert','1')]; half=lambda x:cv2.resize(x,None,fx=.5,fy=.5,interpolation=cv2.INTER_AREA)
     n=vtf(A+'arms/ct_base_glove_normal.vtf'); wv(np.hstack([n,n]),'team_glove_normal_'+V,1); n=half(vtf(A+'arms/ct_arms_normal.vtf')); wv(np.hstack([n,n]),'team_sleeve_normal_'+V,1)
     for t in ('ct','t'):
         wv(rgba(np.hstack([pic(t,'cg_glove'),pic(t,'cgm_glove')])),f'team_glove_{t}_{V}',0); vmt(f'team_glove_{t}_{V}',[('$bumpmap',TP+'team_glove_normal_'+V),*ph,('$phongexponent','14'),('$phongboost','.5'),('$phongfresnelranges','[.3 .6 1]'),('$rimlight','1'),('$rimlightexponent','12'),('$rimlightboost','.15')])
         wv(rgba(half(np.hstack([pic(t,'cg_sleeve'),pic(t,'cgm_sleeve')]))),f'team_sleeve_{t}_{V}',0); vmt(f'team_sleeve_{t}_{V}',[('$bumpmap',TP+'team_sleeve_normal_'+V),*ph,('$phongexponent','12'),('$phongboost','.7'),('$phongfresnelranges','[.2 .2 1]'),('$rimlight','1'),('$rimlightexponent','15'),('$rimlightboost','.2')])
-        a=np.full((1024,1024),40,'u1'); a[:450]=210; wv(rgba(pic(t,'cg_knife'),a),f'team_knife_{t}_{V}',1); vmt(f'team_knife_{t}_{V}',[*ph,('$basemapalphaphongmask','1'),('$phongexponent','35'),('$phongboost','1.6'),('$phongfresnelranges','[.4 .7 1]'),('$phongalbedotint','1'),('$envmap','env_cubemap'),('$basealphaenvmapmask','1'),('$envmapfresnel','1'),('$envmaptint','[.12 .12 .13]')])
+        a=np.full((1024,1024),40,'u1'); a[:450]=210; wv(rgba(pic(t,'cg_knife'),a),f'team_knife_{t}_{V}',1); vmt(f'team_knife_{t}_{V}',[*ph,('$basemapalphaphongmask','1'),('$phongexponent','35'),('$phongboost','.9'),('$phongfresnelranges','[.4 .7 1]'),('$phongalbedotint','1'),('$envmap','env_cubemap'),('$basealphaenvmapmask','1'),('$envmapfresnel','1'),('$envmaptint','[.12 .12 .13]')])
         for x in ('flash','smoke'):
             a=np.full((1024,1024),90,'u1'); wv(rgba(pic(t,'cg_'+x),a),f'team_{x}_{t}_{V}',1); vmt(f'team_{x}_{t}_{V}',[*ph,('$basemapalphaphongmask','1'),('$phongexponent','25'),('$phongboost','1'),('$phongfresnelranges','[.4 .7 1]'),('$envmap','env_cubemap'),('$envmapfresnel','1'),('$envmaptint','[.03 .03 .03]')])
 LOGOS=('view_glove.bmp','view_skin.bmp','knifeskin.bmp','flash_body.bmp','smoke_body.bmp')
@@ -60,7 +60,7 @@ if __name__=='__main__':
         base(W+src,'t/b_'+c,[f'team_{x}_{t}_{V}' for t in ('ct','t')],inc)
         for i,dd in enumerate(D):
             for j,s in enumerate(S):
-                for k,h in enumerate(H): n=f'{c}{i}{j}{k}_{V}'; vm.move('t/b_'+c,O+n,'weapons/kaytos/'+n+'.mdl',(dd,s,h))
+                for k,h in enumerate(H): n=f'{c}{i}{j}{k}_{V}'; vm.move('t/b_'+c,O+n,'weapons/kaytos/'+c+'_'+V+'.mdl',(dd,s,h),share=O+c+'_'+V)
     d=open(W+'ct_arms_gign.mdl','rb').read(); q=lambda o,k=1:struct.unpack_from('<%di'%k,d,o); nb,bo=q(156,2); ARM=[d[bo+216*i+q(bo+216*i)[0]:].split(b'\0')[0].decode() for i in range(nb)]
     done=set()
     for c,src,seqs,e,pose,b in SET:
@@ -73,7 +73,7 @@ if __name__=='__main__':
             return r
         for i,dd in enumerate(D):
             for j,s in enumerate(S):
-                for k,h in enumerate(H): n=f'r{c}{i}{j}{k}_{V}'; r=write(g,O+n,'weapons/kaytos/'+n+'.mdl',(b[0]+dd,b[1]+s,b[2]+h),names,seqs,e,pose)
+                for k,h in enumerate(H): n=f'r{c}{i}{j}{k}_{V}'; r=write(g,O+n,'weapons/kaytos/r'+c+'_'+V+'.mdl',(b[0]+dd,b[1]+s,b[2]+h),names,seqs,e,pose,share=O+'r'+c+'_'+V)
         print(src,r,len(g.tri),'meshes')
     t=z=0
     for p in glob.glob(O+'*')+[x for x in glob.glob(T+'*') if os.path.basename(x).startswith(('team_','old_'))]:

@@ -1,0 +1,5 @@
+"VertexLitGeneric"
+{
+	"$basetexture" "models/player/kaytos/old_glove_m_ct_v8"
+	"$halflambert" "1"
+}

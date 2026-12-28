@@ -4,7 +4,8 @@ def I(d,o,k=1):
     r=struct.unpack_from('<%di'%k,d,o); return r[0] if k==1 else r
 def P(d,o,v): struct.pack_into('<i',d,o,v)
 def cstr(d,o): return bytes(d[o:d.index(b'\0',o)])
-def move(src,dst,name,shift,tex=None,cds=None):
+def move(src,dst,name,shift,tex=None,cds=None,share=None):
+    # share: the shape files (.vvd, .vtx) are the same for every position; the game finds them by the name written inside the .mdl
     d=bytearray(open(src+'.mdl','rb').read()); v=bytearray(open(src+'.vvd','rb').read()); x=open(src+'.dx90.vtx','rb').read()
     nb,bo=I(d,156,2)
     while len(d)%16: d.append(0)
@@ -78,5 +79,5 @@ def move(src,dst,name,shift,tex=None,cds=None):
                             q6=q5+sto+35*t; c=I(y,q6+19); co=I(y,q6+23)
                             for z in range(c):
                                 w=q6+co+8*z; P(y,w+4,I(y,w+4)+1); ch+=1
-    for e_,b_ in (('.mdl',bytes(d)),('.vvd',v),('.dx90.vtx',bytes(y))): open(dst+e_,'wb').write(b_)
+    for e_,b_ in (('.mdl',bytes(d)),('.vvd',v),('.dx90.vtx',bytes(y))): open((share if share and e_!='.mdl' else dst)+e_,'wb').write(b_)
     return ch

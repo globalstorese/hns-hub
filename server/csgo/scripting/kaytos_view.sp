@@ -18,16 +18,16 @@
 #pragma semicolon 1
 #pragma newdecls required
 
-public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Team sets and a menu for the viewmodel", version = "5.0.0", url = "https://kaytos.xyz" };
+public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Team sets and a menu for the viewmodel", version = "5.1.0", url = "https://kaytos.xyz" };
 
 #define ND 4
 #define NS 4
 #define NH 2
 #define NK 3
-#define VERSION "v7"
+#define VERSION "v8"
 #define NSTYLES 3
 char g_StyleName[NSTYLES][] = { "CS:GO style", "1.6 style", "Hybrid (CS:GO knife, 1.6 nades)" };
-char g_Arms[2][] = { "models/weapons/kaytos/team_arms_ct_v7.mdl", "models/weapons/kaytos/team_arms_t_v7.mdl" };
+char g_Arms[2][] = { "models/weapons/kaytos/team_arms_ct_v8.mdl", "models/weapons/kaytos/team_arms_t_v8.mdl" };
 
 char g_DistName[ND][] = { "Close", "Normal", "Far", "Very far" };
 char g_SideName[NS][] = { "Right", "Normal", "Middle", "Left" };
@@ -85,14 +85,19 @@ public void OnMapStart()
 	char p[PLATFORM_MAX_PATH];
 	for (int i = 0; i < 2049; i++) g_OrigRef[i] = -1;
 	for (int t = 0; t < 2; t++) {
-		for (int e = 0; e < 3; e++) { FormatEx(p, sizeof(p), "models/weapons/kaytos/team_arms_%s_%s.%s", g_Team[t], VERSION, g_Ext[e]); Need(p); }
+		FormatEx(p, sizeof(p), "models/weapons/kaytos/team_arms_%s_%s.mdl", g_Team[t], VERSION); Need(p);
 		for (int i = 0; i < 5; i++) for (int f = 0; f < 2; f++) { FormatEx(p, sizeof(p), "materials/models/player/kaytos/team_%s_%s_%s.%s", g_Mat[i], g_Team[t], VERSION, f ? "vtf" : "vmt"); Need(p); }
 		for (int i = 0; i < 15; i++) for (int f = 0; f < 2; f++) { FormatEx(p, sizeof(p), "materials/models/player/kaytos/old_%s_%s_%s.%s", g_MatOld[i], g_Team[t], VERSION, f ? "vtf" : "vmt"); Need(p); }
 	}
-	Need("materials/models/player/kaytos/team_glove_normal_v7.vtf"); Need("materials/models/player/kaytos/team_sleeve_normal_v7.vtf");
+	Need("materials/models/player/kaytos/team_glove_normal_v8.vtf"); Need("materials/models/player/kaytos/team_sleeve_normal_v8.vtf");
+	// the shape (.vvd, .vtx) is the same for all positions: one copy, which the game finds by the name inside the .mdl files
+	for (int e = 1; e < 3; e++) {
+		FormatEx(p, sizeof(p), "models/weapons/kaytos/team_arms_%s.%s", VERSION, g_Ext[e]); Need(p);
+		for (int r = 0; r < 2; r++) for (int k = 0; k < NK; k++) { FormatEx(p, sizeof(p), "models/weapons/kaytos/%s%c_%s.%s", r ? "r" : "", g_Kind[k], VERSION, g_Ext[e]); Need(p); }
+	}
 	for (int r = 0; r < 2; r++) for (int k = 0; k < NK; k++) for (int d = 0; d < ND; d++) for (int s = 0; s < NS; s++) for (int h = 0; h < NH; h++) {
 		g_Model[r][k][d][s][h] = 0;
-		for (int e = 0; e < 3; e++) { FormatEx(p, sizeof(p), "models/weapons/kaytos/%s%c%d%d%d_%s.%s", r ? "r" : "", g_Kind[k], d, s, h, VERSION, g_Ext[e]); Need(p); }
+		FormatEx(p, sizeof(p), "models/weapons/kaytos/%s%c%d%d%d_%s.mdl", r ? "r" : "", g_Kind[k], d, s, h, VERSION); Need(p);
 		if (!g_Ready) continue;
 		FormatEx(p, sizeof(p), "models/weapons/kaytos/%s%c%d%d%d_%s.mdl", r ? "r" : "", g_Kind[k], d, s, h, VERSION);
 		g_Model[r][k][d][s][h] = PrecacheModel(p, true);
