@@ -77,6 +77,7 @@ Handle g_hHideTimer;
 Handle g_hRoundTimer;
 Handle g_hMixTimer;
 Handle g_hPauseHud;
+int g_HudOn[6];          // is something on this channel; counts down while it is taken away
 bool g_bTeamsHadPlayers;
 
 // Settings bound to cvars
@@ -221,6 +222,7 @@ public void OnPluginStart() {
 
 	CreateTimer(0.25, Timer_Hud, _, TIMER_REPEAT);
 	for (int i = 1; i < 6; i++) g_HudOn[i] = 4;          // of the plugin before a reload
+	RegServerCmd("kt_mix_info", Cmd_MixInfo, "Is a mix running");
 	RegServerCmd("kt_mixhud_test", Cmd_HudTest, "Shows the look of the match timer for 30 seconds");
 	CreateTimer(30.0, Timer_CheckEmpty, _, TIMER_REPEAT);
 
@@ -2089,7 +2091,6 @@ int g_HudTest;
 float g_HudSent;
 char g_HudWas[64];
 
-int g_HudOn[6];          // is something on this channel; counts down while it is taken away
 
 // The player's game counts the time a text stays from the first time it was sent, and sending it again only changes the words.
 // So a text is sent with a long time, and taken away when it is over (a few times, as a message can get lost).
@@ -2108,6 +2109,8 @@ void HudLine(int c, int channel, float x, float y, int rgb, const char[] fmt, an
 	SetHudTextParams(x, y, 3600.0, rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255, 255, 0, 0.0, 0.0, 0.0);
 	ShowHudText(c, channel, "%s", s);
 }
+
+public Action Cmd_MixInfo(int args) { PrintToServer("mix: running %d, mode %d status %d state %d", g_Mode == KMODE_MIX || g_Mode == KMODE_KNIFE, g_Mode, g_Status, g_State); return Plugin_Handled; }
 
 public Action Cmd_HudTest(int args) { g_HudTest = 120; return Plugin_Handled; }
 
