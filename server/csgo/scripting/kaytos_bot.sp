@@ -28,7 +28,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Bot (CS:GO)",
 	author = "KAYTOS",
 	description = "Learning Hide'n'Seek bot",
-	version = "0.18.1",
+	version = "0.18.2",
 	url = "https://kaytos.xyz"
 };
 
@@ -240,6 +240,11 @@ public void OnAllPluginsLoaded() { g_Gs = LibraryExists("kaytos_gstrafe"); g_Mix
 
 public void OnMapStart()
 {
+	// a new map starts the game clock at zero again: every "not before ..." from the old map would hold for up to an hour
+	// (bots that chase and never stab). A fresh start of the plugin forgets them all.
+	static bool played;
+	if (played) { ServerCommand("sm plugins reload kaytos_bot"); return; }
+	played = true;
 	g_Dt = GetTickInterval();
 	LoadMap();
 }
