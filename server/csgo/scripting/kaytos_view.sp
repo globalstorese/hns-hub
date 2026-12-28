@@ -18,7 +18,7 @@
 #pragma semicolon 1
 #pragma newdecls required
 
-public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Menu for the viewmodel and the Marine sets", version = "4.7.0", url = "https://kaytos.xyz" };
+public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Menu for the viewmodel and the Marine sets", version = "4.8.0", url = "https://kaytos.xyz" };
 
 #define ND 4
 #define NS 4
@@ -44,7 +44,7 @@ int g_Pos[MAXPLAYERS + 1][3];
 int g_Set[MAXPLAYERS + 1];
 bool g_Checked[MAXPLAYERS + 1];             // the admin flags are known
 int g_Mode[MAXPLAYERS + 1];                // how it is shown, to find out which way is smooth: see Hook_Think
-char g_ModeName[4][] = { "A", "B", "C", "D (game's own T knife)" };
+
 int g_Plain, g_Log[MAXPLAYERS + 1]; char g_LogFile[PLATFORM_MAX_PATH];
 float g_Idle[MAXPLAYERS + 1], g_Next[MAXPLAYERS + 1];   // the real times, while the player's game is told others: see Hide
 int g_IdleRef[MAXPLAYERS + 1] = { -1, ... };
@@ -123,9 +123,8 @@ public void OnConfigsExecuted()
 
 public void OnClientPutInServer(int c)
 {
-	g_Pos[c] = { 1, 1, 1 };
-	g_Set[c] = 0;
-	g_Mode[c] = 0;
+	// the saved choice is often there before the player is: read it here again, do not start from nothing
+	if (!IsFakeClient(c) && AreClientCookiesCached(c)) OnClientCookiesCached(c);
 	g_IdleRef[c] = -1; g_Next[c] = 0.0;
 	if (!IsFakeClient(c)) { SDKHook(c, SDKHook_PostThinkPost, Hook_Think); SDKHook(c, SDKHook_PreThink, Hook_Pre); }
 }
@@ -147,6 +146,9 @@ void Save(int c)
 	char s[8];
 	FormatEx(s, sizeof(s), "%d%d%d%d", g_Pos[c][0], g_Pos[c][1], g_Pos[c][2], g_Set[c]);
 	SetClientCookie(c, g_Cookie, s);
+	// into the database at once: otherwise it is only written when he leaves, and a restart of the server forgets it
+	char id[32];
+	if (GetClientAuthId(c, AuthId_Engine, id, sizeof(id))) SetAuthIdCookie(id, g_Cookie, s);
 }
 
 bool Normal(int c) { return !g_Set[c] && g_Pos[c][0] == 1 && g_Pos[c][1] == 1 && g_Pos[c][2] == 1; }
@@ -329,7 +331,7 @@ void Check(int c)
 	Save(c); Arms(c);
 }
 
-public void OnClientDisconnect(int c) { g_Checked[c] = false; }
+public void OnClientDisconnect(int c) { g_Checked[c] = false; g_Pos[c] = { 1, 1, 1 }; g_Set[c] = 0; g_Mode[c] = 0; }
 
 public void OnClientPostAdminCheck(int c) { g_Checked[c] = true; if (!IsFakeClient(c) && AreClientCookiesCached(c)) Check(c); }
 
@@ -405,7 +407,6 @@ void Show(int c)
 	FormatEx(s, sizeof(s), "Side: %s", g_SideName[g_Pos[c][1]]); m.AddItem("2", s);
 	FormatEx(s, sizeof(s), "Height: %s", g_HighName[g_Pos[c][2]]); m.AddItem("3", s);
 	m.AddItem("4", "Position back to normal");
-	FormatEx(s, sizeof(s), "Stutter test: %s", g_ModeName[g_Mode[c]]); m.AddItem("5", s);
 	m.Display(c, MENU_TIME_FOREVER);
 }
 
