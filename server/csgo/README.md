@@ -80,6 +80,10 @@ The thinking runs in a second thread of the extension (1.2.0): `plan()` was near
 
 A map change sets the game clock back to zero, and kaytos_freshmap reloads the map every hour: the bot plugin reloads itself on every new map after its first, or old "not before" times keep the bots from stabbing for up to an hour.
 
+No plugin may write to the disk while people play: on this host one write took 1.4 s and the whole server stood still (seen with `sm prof`, vprof). `kaytos_io.inc` (`IoLine`, `KIo_Bytes`) hands it to a thread of the planner extension (1.3.0); moves, stab list and hunt list use it. The bots' own files (`Save()`) are only written while nobody plays, at the end of a map and of the plugin.
+
+`kaytos_view.sp`: `!viewmodel`. A server can not change a client's viewmodel cvars (tested: ClientCommand is refused), so this version needs the arrow keys bound once.
+
 Boxing (`ct_area*`, `squeeze()` in tools/train/env.h): two chase, each of the others takes the place where he shuts off most of what the hider can still reach. Simulation, one hider against five: caught in 8.5 s +-0.3 instead of 10.1 +-0.5, room left 19% instead of 32%; five against five no worse (41.3 +-1.9 against 42.3 +-1.8). `tools/train/bx.c` measures it.
 
 A bot that ends up inside a player of the other team (one lands on the other, a gstrafe lifts it into him, a respawn) is not solid until they are apart (`NoStick`), so nobody gets stuck in it.

@@ -25,6 +25,8 @@
 #include <sdkhooks>
 #include <cstrike>
 
+#include <kaytos_io>
+
 #pragma semicolon 1
 #pragma newdecls required
 
@@ -32,7 +34,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Stab (CS:GO)",
 	author = "KAYTOS",
 	description = "Stabs that should hit do hit",
-	version = "1.1.0",
+	version = "1.2.0",
 	url = "https://kaytos.xyz"
 };
 
@@ -81,6 +83,8 @@ float g_LastAt[MAXPLAYERS + 1];
 ConVar g_cvLog;
 
 ConVar g_cvOn, g_cvReach, g_cvDebug, g_cvFfa;
+
+public APLRes AskPluginLoad2(Handle self, bool late, char[] error, int len) { KIo_Optional(); return APLRes_Success; }
 
 public void OnPluginStart()
 {
@@ -450,10 +454,6 @@ void Record(int client, const StabRec r, const char[] result, const char[] cause
 	if (!r.target || !IsClientInGame(r.target)) return;
 	char path[PLATFORM_MAX_PATH], map[64], a[32], v[32];
 	LogPath(path, sizeof(path));
-	bool fresh = !FileExists(path);
-	File f = OpenFile(path, "a");
-	if (f == null) return;
-	if (fresh) f.WriteLine("id,time,map,result,cause,attacker,victim,ping_ms,rewind_ticks,dist,aim_off,reach,box,box_now,wall,mate,victim_moved,in_sight,speed_a,speed_v,air_a,air_v,duck_a,duck_v,eye_x,eye_y,eye_z,pitch,yaw,victim_x,victim_y,victim_z,victim_h");
 	GetCurrentMap(map, sizeof(map));
 	Who(client, a, sizeof(a));
 	Who(r.target, v, sizeof(v));
@@ -465,8 +465,7 @@ void Record(int client, const StabRec r, const char[] result, const char[] cause
 	char line[512];
 	FormatEx(line, sizeof(line), "%d,%d,%s,%s,%s,%s,%s,%d,%d,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%d", id, GetTime(), map, result, cause, a, v, ping, r.seenAgo, r.dist, r.aimOff, r.reach, r.boxT, r.boxNow, r.wallT, r.mateT, r.moved, r.clear);
 	Format(line, sizeof(line), "%s,%.0f,%.0f,%d,%d,%d,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.0f", line, r.spdA, r.spdV, !(r.flagsA & FL_ONGROUND), !(r.flagsV & FL_ONGROUND), !!(r.flagsA & FL_DUCKING), !!(r.flagsV & FL_DUCKING), r.eye[0], r.eye[1], r.eye[2], r.ang[0], r.ang[1], r.pos[0], r.pos[1], r.pos[2], r.top);
-	f.WriteLine("%s", line);
-	delete f;
+	IoLine(path, "id,time,map,result,cause,attacker,victim,ping_ms,rewind_ticks,dist,aim_off,reach,box,box_now,wall,mate,victim_moved,in_sight,speed_a,speed_v,air_a,air_v,duck_a,duck_v,eye_x,eye_y,eye_z,pitch,yaw,victim_x,victim_y,victim_z,victim_h", line);
 }
 
 // "that one should have hit"
@@ -479,12 +478,10 @@ public Action Cmd_Ghost(int client, int args)
 	}
 	char path[PLATFORM_MAX_PATH], a[32];
 	LogPath(path, sizeof(path));
-	File f = OpenFile(path, "a");
-	if (f != null) {
-		Who(client, a, sizeof(a));
-		f.WriteLine("%d,%d,,flag,,%s", g_LastId[client], GetTime(), a);
-		delete f;
-	}
+	char line[96];
+	Who(client, a, sizeof(a));
+	FormatEx(line, sizeof(line), "%d,%d,,flag,,%s", g_LastId[client], GetTime(), a);
+	IoLine(path, "", line);
 	ReplyToCommand(client, " \x04[KAYTOS]\x01 Thanks, that stab is marked.");
 	g_LastId[client] = 0;
 	return Plugin_Handled;

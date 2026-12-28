@@ -99,10 +99,6 @@ void HuntEnd(int c, int by)
 	char path[PLATFORM_MAX_PATH], day[8], what[16], his[16], line[400];
 	FormatTime(day, sizeof(day), "%Y%m");
 	BuildPath(Path_SM, path, sizeof(path), "logs/kt_hunts_%s.csv", day);
-	bool fresh = !FileExists(path);
-	File f = OpenFile(path, "a");
-	if (f == null) return;
-	if (fresh) f.WriteLine("time,map,hider,seeker,seconds,seekers,nearest_before,seconds_close,tricks,x,y,z,hider_speed,seeker_speed,hider_air,hider_doing,seeker_doing,boxed_in,on_ladder");
 	float p[3], v[3], w[3];
 	GetClientAbsOrigin(c, p);
 	GetEntPropVector(c, Prop_Data, "m_vecAbsVelocity", v);
@@ -110,8 +106,7 @@ void HuntEnd(int c, int by)
 	Doing(c, what, sizeof(what)); Doing(by, his, sizeof(his));
 	FormatEx(line, sizeof(line), "%d,%s,%s,%s,%.1f,%d,%.0f,%.1f,%d,%.0f,%.0f,%.0f,%.0f,%.0f,%d,%s,%s,%.2f,%d", GetTime(), g_Map, Person(c) ? "player" : "bot", Person(by) ? "player" : "bot", secs, g_HnMost[c], g_HnNear[c], g_HnClose[c], g_HnJukes[c], p[0], p[1], p[2],
 		SquareRoot(v[0] * v[0] + v[1] * v[1]), SquareRoot(w[0] * w[0] + w[1] * w[1]), !(GetEntityFlags(c) & FL_ONGROUND), what, his, g_TmCover[c], GetEntityMoveType(c) == MOVETYPE_LADDER);
-	f.WriteLine("%s", line);
-	delete f;
+	IoLine(path, "time,map,hider,seeker,seconds,seekers,nearest_before,seconds_close,tricks,x,y,z,hider_speed,seeker_speed,hider_air,hider_doing,seeker_doing,boxed_in,on_ladder", line);
 	g_HnSaved++;
 	// caught there by a person: not a good way out
 	if (Person(by)) { int n = NodeAt(p, 20.0, 120.0); if (n >= 0) { g_Bad[n] += 3; g_Dirty = true; } }

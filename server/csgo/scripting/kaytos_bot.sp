@@ -21,6 +21,8 @@
 native bool KGs_On();
 native void KGs_Run(int client, int &buttons);
 
+#include <kaytos_io>
+
 #pragma semicolon 1
 #pragma newdecls required
 
@@ -28,7 +30,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Bot (CS:GO)",
 	author = "KAYTOS",
 	description = "Learning Hide'n'Seek bot",
-	version = "0.18.2",
+	version = "0.18.4",
 	url = "https://kaytos.xyz"
 };
 
@@ -170,6 +172,7 @@ float g_LostAt[MAXPLAYERS + 1], g_LostPos[MAXPLAYERS + 1][3];
 
 public APLRes AskPluginLoad2(Handle self, bool late, char[] err, int len)
 {
+	KIo_Optional();
 	MarkNativeAsOptional("KMix_GetMode");
 	MarkNativeAsOptional("KMix_InHideTime");
 	MarkNativeAsOptional("KGs_On");
@@ -265,7 +268,14 @@ public void OnPluginEnd()
 	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i) && g_Bot[i]) KickClient(i, "KAYTOS bot off");
 }
 
-public Action Timer_Save(Handle t) { Save(); return Plugin_Continue; }
+// writing it all down stops the game for a moment (a var spike), so only while nobody plays. With people on it waits:
+// for an empty server, the end of the map (every hour) or the end of the plugin, which save too.
+public Action Timer_Save(Handle t)
+{
+	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i) && !IsFakeClient(i)) return Plugin_Continue;
+	Save();
+	return Plugin_Continue;
+}
 
 void DataPath(char[] out, int len, const char[] ext)
 {
@@ -811,7 +821,7 @@ void NoStick()
 		if (inside == g_Ghost[i]) continue;
 		g_Ghost[i] = inside;
 		SetEntProp(i, Prop_Send, "m_CollisionGroup", inside ? 2 : 5);
-		if (inside) { g_Stuck++; LogToFileEx("addons/sourcemod/logs/kt_bot.log", "inside somebody: %N at %.0f %.0f %.0f, life %.1f s", i, a[0], a[1], a[2], GetGameTime() - g_HnFrom[i]); }
+		if (inside) { g_Stuck++; if (g_cvDebug.IntValue) LogToFileEx("addons/sourcemod/logs/kt_bot.log", "inside somebody: %N at %.0f %.0f %.0f, life %.1f s", i, a[0], a[1], a[2], GetGameTime() - g_HnFrom[i]); }
 	}
 }
 float GetClientTall(int c) { float m[3]; GetClientMaxs(c, m); return m[2]; }
@@ -2745,6 +2755,13 @@ bool Lost(int c, int &buttons, float vel[3])
 	return false;
 }
 
+bool Foe(int c)
+{
+	int t = GetClientTeam(c);
+	for (int i = 1; i <= MaxClients; i++) if (i != c && IsClientInGame(i) && IsPlayerAlive(i) && GetClientTeam(i) >= 2 && GetClientTeam(i) != t) return true;
+	return false;
+}
+
 public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3], float angles[3], int &weapon)
 {
 	if (!g_Bot[client] || !g_Ready || !IsPlayerAlive(client)) return Plugin_Continue;
@@ -2761,12 +2778,13 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 		GetClientAbsOrigin(client, bp); GetEntPropVector(client, Prop_Data, "m_vecAbsVelocity", bv);
 		Bump(client, bp, bv);
 	} else g_WasV[client][0] = g_WasV[client][1] = 0.0;
-	bool lost, planned = PlanFor(client) && (g_PlHold[client] || !(lost = Lost(client, buttons, vel))) && PlanRun(client, buttons, vel);
+	bool rest, lost, planned = PlanFor(client) && (g_PlHold[client] || !(lost = Lost(client, buttons, vel))) && PlanRun(client, buttons, vel);
 	if (!g_Practice[client]) PlanCount(client, planned);
 	if (planned) { }
 	else if (g_Practice[client]) Practise(client);
+	else if (PlanFor(client) && !Foe(client)) rest = true;     // nobody to chase or flee from: wait, the route search over the whole map costs milliseconds
 	else if (!lost && !Lost(client, buttons, vel)) Think(client, buttons, vel);
-	if (!planned && vel[0] == 0.0 && vel[1] == 0.0) MoveBot(client, buttons, vel);
+	if (!planned && !rest && vel[0] == 0.0 && vel[1] == 0.0) MoveBot(client, buttons, vel);
 	int e = g_Enemy[client];
 	if (!g_Practice[client] && e && IsClientInGame(e) && IsPlayerAlive(e) && GetClientTeam(client) == CS_TEAM_CT) Stab(client, e, buttons, vel);
 	if (!planned) { Avoid(client, vel, buttons); LetGo(client, vel, buttons); }

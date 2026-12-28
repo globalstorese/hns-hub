@@ -11,6 +11,8 @@
 #undef REQUIRE_PLUGIN
 #include <kaytos_mix>
 
+#include <kaytos_io>
+
 #pragma semicolon 1
 #pragma newdecls required
 
@@ -18,7 +20,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Moves (CS:GO)",
 	author = "KAYTOS",
 	description = "Movement recordings for the learning bot",
-	version = "1.0.0",
+	version = "1.1.0",
 	url = "https://kaytos.xyz"
 };
 
@@ -32,7 +34,7 @@ public Plugin myinfo = {
 #define F_LADDER  (1 << 12)
 #define F_WATER   (1 << 13)
 
-File g_File;
+char g_Path[PLATFORM_MAX_PATH];          // file of this map, empty = none yet
 ConVar g_cvOn, g_cvBots, g_cvMax;
 bool g_Mix;
 char g_Map[64];
@@ -46,6 +48,7 @@ int g_FirstPos[MAXPLAYERS + 1][3], g_FirstAng[MAXPLAYERS + 1][2], g_FirstKeys[MA
 
 public APLRes AskPluginLoad2(Handle self, bool late, char[] error, int len)
 {
+	KIo_Optional();
 	MarkNativeAsOptional("KMix_GetMode");
 	MarkNativeAsOptional("KMix_GetState");
 	return APLRes_Success;
@@ -76,14 +79,6 @@ public void OnMapStart()
 	GetCurrentMap(g_Map, sizeof(g_Map));
 	g_Bytes = g_Ticks = 0;
 	g_FolderMB = FolderMB();
-	CreateTimer(30.0, Timer_Check, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
-}
-
-public Action Timer_Check(Handle t)
-{
-	if (g_File != null) g_File.Flush();
-	g_FolderMB = FolderMB();
-	return Plugin_Continue;
 }
 
 float FolderMB()
@@ -109,8 +104,8 @@ public void OnPluginEnd() { Close(); }
 void Close()
 {
 	for (int i = 1; i <= MaxClients; i++) EndChunk(i);
-	if (g_File != null) {
-		delete g_File;
+	if (g_Path[0]) {
+		g_Path[0] = 0;
 		LogMessage("[KAYTOS] Moves: %.1f player minutes on %s, %.2f MB.", g_Ticks * GetTickInterval() / 60.0, g_Map, g_Bytes / 1048576.0);
 	}
 }
@@ -118,16 +113,16 @@ void Close()
 // opened with the first thing worth writing, so an empty server makes no files
 bool Open()
 {
-	if (g_File != null) return true;
-	if (g_FolderMB >= g_cvMax.FloatValue) return false;
+	if (g_Path[0]) return true;
+	if (!KIo_There()) return false;                 // never write straight to the disk here: that can stop the server for a second
+	if (g_FolderMB + g_Bytes / 1048576.0 >= g_cvMax.FloatValue) return false;
 	char path[PLATFORM_MAX_PATH], map[64], when[32];
 	GetCurrentMap(map, sizeof(map));
 	strcopy(g_Map, sizeof(g_Map), map);
 	ReplaceString(map, sizeof(map), "/", "_");
 	FormatTime(when, sizeof(when), "%Y%m%d_%H%M%S");
 	BuildPath(Path_SM, path, sizeof(path), DIR ... "/%s_%s.ktm", map, when);
-	g_File = OpenFile(path, "wb");
-	if (g_File == null) { LogError("[KAYTOS] Moves: cannot write %s", path); return false; }
+	strcopy(g_Path, sizeof(g_Path), path);
 	int h[96], n;
 	h[n++] = 'K'; h[n++] = 'T'; h[n++] = 'M'; h[n++] = 1;
 	n = Put32(h, n, RoundToNearest(1.0 / GetTickInterval()));
@@ -136,7 +131,7 @@ bool Open()
 	int len = strlen(map);
 	h[n++] = len;
 	for (int i = 0; i < len; i++) h[n++] = map[i];
-	g_File.Write(h, n, 1);
+	KIo_Bytes(g_Path, h, n);
 	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i)) Who(i);
 	return true;
 }
@@ -147,23 +142,23 @@ int Put32(int[] b, int n, int v) { b[n++] = v & 255; b[n++] = (v >> 8) & 255; b[
 // 2: who is in which slot
 void Who(int client)
 {
-	if (g_File == null || (IsFakeClient(client) && !Bots()) || IsClientSourceTV(client)) return;
+	if (!g_Path[0] || (IsFakeClient(client) && !Bots()) || IsClientSourceTV(client)) return;
 	int h[12], n;
 	h[n++] = 2;
 	h[n++] = client;
 	n = Put32(h, n, IsFakeClient(client) ? 0 : GetSteamAccountID(client));
-	g_File.Write(h, n, 1);
+	KIo_Bytes(g_Path, h, n);
 }
 
 // 3: something happened
 void Mark(int kind, int a, int b, int c)
 {
-	if (g_File == null) return;
+	if (!g_Path[0]) return;
 	int h[12], n;
 	h[n++] = 3;
 	n = Put32(h, n, GetGameTickCount());
 	h[n++] = kind; h[n++] = a; h[n++] = b; h[n++] = c;
-	g_File.Write(h, n, 1);
+	KIo_Bytes(g_Path, h, n);
 }
 
 public void OnClientPutInServer(int client) { g_Len[client] = g_Count[client] = g_Idle[client] = 0; g_Keys[client] = -1; }
@@ -277,7 +272,7 @@ void EndChunk(int client)
 {
 	int count = g_Count[client];
 	g_Count[client] = 0;
-	if (count < 2 || g_File == null) return;
+	if (count < 2 || !g_Path[0]) return;
 	int h[40], n;
 	h[n++] = 1;
 	h[n++] = client;
@@ -289,8 +284,8 @@ void EndChunk(int client)
 	for (int k = 0; k < 3; k++) n = Put32(h, n, g_FirstPos[client][k]);
 	for (int k = 0; k < 2; k++) n = Put16(h, n, g_FirstAng[client][k]);
 	n = Put16(h, n, g_FirstKeys[client]);
-	g_File.Write(h, n, 1);
-	g_File.Write(g_Buf[client], g_Len[client], 1);
+	KIo_Bytes(g_Path, h, n);
+	KIo_Bytes(g_Path, g_Buf[client], g_Len[client]);
 	g_Bytes += n + g_Len[client];
 	g_Ticks += count;
 }
@@ -302,5 +297,8 @@ public Action Cmd_Info(int client, int args)
 	g_FolderMB = FolderMB();
 	ReplyToCommand(client, "[KAYTOS] Moves: recording %s%s", g_cvOn.BoolValue ? "on" : "off", g_FolderMB >= g_cvMax.FloatValue ? " (paused, folder full)" : "");
 	ReplyToCommand(client, "[KAYTOS] This map: %.1f player minutes, %.2f MB. All recordings: %.2f MB", g_Ticks * GetTickInterval() / 60.0, g_Bytes / 1048576.0, g_FolderMB);
+	int io[3];
+	if (KIo_There()) { KIo_Info(io); ReplyToCommand(client, "[KAYTOS] Written by the second thread: %d bytes, waiting %d, lost %d", io[1], io[0], io[2]); }
+	else ReplyToCommand(client, "[KAYTOS] The planner extension is not there: nothing is recorded");
 	return Plugin_Handled;
 }
