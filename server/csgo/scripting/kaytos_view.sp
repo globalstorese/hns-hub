@@ -1,42 +1,62 @@
-// KAYTOS View (CS:GO): !viewmodel, a menu to move the first-person hands and weapon: left, right, closer, further, up, down, size.
+// KAYTOS View (CS:GO): !viewmodel, a menu that moves the hands and the knife: closer or further, right or left, lower.
 //
-// A server can not change a player's own settings, so his arrow keys do it. They are bound once (kaytos_view.cfg, or the
-// lines !viewmodel prints into the console) and stay in his config for good; the menu shows the numbers as they are now.
-// sv_competitive_minspec 0 takes away the game's narrow limits (68, +-2.5).
+// A server can not change a player's own viewmodel settings (ClientCommand is refused), so the knife is a model of our own:
+// the game's CT knife with one extra bone above all others, moved by a few units (tools/shirts/vm.py). The hands follow the
+// knife's bones, so they move too. One model for each position; the choice is kept in a cookie.
+// For those who want it finer: sv_competitive_minspec 0 takes away the narrow limits of viewmodel_offset_x/y/z and viewmodel_fov.
 
 #include <sourcemod>
+#include <sdktools>
+#include <sdkhooks>
+#include <cstrike>
 #include <clientprefs>
 
 #pragma semicolon 1
 #pragma newdecls required
 
-public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Menu for the viewmodel", version = "1.1.1", url = "https://kaytos.xyz" };
+public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Menu for the viewmodel", version = "2.0.0", url = "https://kaytos.xyz" };
 
-char g_Var[4][] = { "viewmodel_offset_x", "viewmodel_offset_y", "viewmodel_offset_z", "viewmodel_fov" };
-float g_V[MAXPLAYERS + 1][4];
-int g_Got[MAXPLAYERS + 1], g_Ask[MAXPLAYERS + 1];
-bool g_Open[MAXPLAYERS + 1];
-Handle g_Keys;                              // cookie: his keys are bound
+#define ND 4
+#define NS 4
+#define NH 2
+#define VERSION "v1"
 
-char g_Lines[][] = {
-	"bind LEFTARROW \"incrementvar viewmodel_offset_x -40 40 -0.5;sm_vmr\"",
-	"bind RIGHTARROW \"incrementvar viewmodel_offset_x -40 40 0.5;sm_vmr\"",
-	"bind UPARROW \"incrementvar viewmodel_offset_z -40 40 0.5;sm_vmr\"",
-	"bind DOWNARROW \"incrementvar viewmodel_offset_z -40 40 -0.5;sm_vmr\"",
-	"bind PGUP \"incrementvar viewmodel_offset_y -40 40 0.5;sm_vmr\"",
-	"bind PGDN \"incrementvar viewmodel_offset_y -40 40 -0.5;sm_vmr\"",
-	"bind HOME \"incrementvar viewmodel_fov 20 140 -2;sm_vmr\"",
-	"bind END \"incrementvar viewmodel_fov 20 140 2;sm_vmr\"",
-	"bind DEL \"viewmodel_offset_x 1;viewmodel_offset_y 1;viewmodel_offset_z -1;viewmodel_fov 60;sm_vmr\"",
-	"sm_vmr"
-};
+char g_DistName[ND][] = { "Close", "Normal", "Far", "Very far" };
+char g_SideName[NS][] = { "Right", "Normal", "Middle", "Left" };
+char g_HighName[NH][] = { "Low", "Normal" };
+char g_Ext[3][] = { "mdl", "vvd", "dx90.vtx" };
+
+int g_Model[ND][NS][NH];                   // 0 = the game's own
+int g_Pos[MAXPLAYERS + 1][3];
+bool g_Ready;
+Handle g_Cookie;
 
 public void OnPluginStart()
 {
-	RegConsoleCmd("sm_viewmodel", Cmd_Menu, "The viewmodel menu");
-	RegConsoleCmd("sm_vm", Cmd_Menu, "The viewmodel menu");
-	RegConsoleCmd("sm_vmr", Cmd_Moved);
-	g_Keys = RegClientCookie("kaytos_view_keys", "The viewmodel keys are bound", CookieAccess_Private);
+	RegConsoleCmd("sm_viewmodel", Cmd_Menu, "Move your hands and knife");
+	RegConsoleCmd("sm_vm", Cmd_Menu, "Move your hands and knife");
+	RegServerCmd("kt_view_info", Cmd_Info);
+	for (int i = 0; i <= MAXPLAYERS; i++) g_Pos[i] = { 1, 1, 1 };
+	g_Cookie = RegClientCookie("kaytos_view_pos", "Position of hands and knife", CookieAccess_Private);
+	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i)) { OnClientPutInServer(i); if (AreClientCookiesCached(i)) OnClientCookiesCached(i); }
+}
+
+public void OnMapStart()
+{
+	g_Ready = true;
+	char p[PLATFORM_MAX_PATH];
+	for (int d = 0; d < ND; d++) for (int s = 0; s < NS; s++) for (int h = 0; h < NH; h++) {
+		g_Model[d][s][h] = 0;
+		if (d == 1 && s == 1 && h == 1) continue;
+		for (int e = 0; e < 3; e++) {
+			FormatEx(p, sizeof(p), "models/weapons/kaytos/k%d%d%d_%s.%s", d, s, h, VERSION, g_Ext[e]);
+			if (!FileExists(p)) { if (g_Ready) LogError("missing: %s", p); g_Ready = false; continue; }
+			AddFileToDownloadsTable(p);
+		}
+		if (!g_Ready) continue;
+		FormatEx(p, sizeof(p), "models/weapons/kaytos/k%d%d%d_%s.mdl", d, s, h, VERSION);
+		g_Model[d][s][h] = PrecacheModel(p, true);
+	}
 }
 
 public void OnConfigsExecuted()
@@ -49,72 +69,85 @@ public void OnConfigsExecuted()
 	if ((c = FindConVar("sv_minupdaterate")) != null) c.IntValue = 128;
 }
 
-public void OnClientPutInServer(int c) { g_Open[c] = false; g_Ask[c]++; }
-
-public Action Cmd_Menu(int c, int args)
+public void OnClientPutInServer(int c)
 {
-	if (!c) return Plugin_Handled;
+	g_Pos[c] = { 1, 1, 1 };
+	if (!IsFakeClient(c)) SDKHook(c, SDKHook_PostThinkPost, Hook_Think);
+}
+
+public void OnClientCookiesCached(int c)
+{
 	char s[8];
-	if (AreClientCookiesCached(c)) GetClientCookie(c, g_Keys, s, sizeof(s));
-	if (s[0] != '1') Lines(c);
-	Ask(c);
-	return Plugin_Handled;
+	GetClientCookie(c, g_Cookie, s, sizeof(s));
+	if (strlen(s) < 3) return;
+	int d = s[0] - '0', q = s[1] - '0', h = s[2] - '0';
+	if (d >= 0 && d < ND && q >= 0 && q < NS && h >= 0 && h < NH) { g_Pos[c][0] = d; g_Pos[c][1] = q; g_Pos[c][2] = h; }
 }
 
-void Lines(int c)
+public void Hook_Think(int c)
 {
-	PrintToConsole(c, " \n// ---- KAYTOS viewmodel keys: copy from here ----");
-	for (int i = 0; i < sizeof(g_Lines); i++) PrintToConsole(c, "%s", g_Lines[i]);
-	PrintToConsole(c, "// ---- to here, paste it below and press enter (only once) ----");
-	PrintToChat(c, " \x04[KAYTOS]\x01 First time? Your arrow keys need to be set once: open the console, copy the lines there, paste them and press enter.");
+	int want = g_Ready ? g_Model[g_Pos[c][0]][g_Pos[c][1]][g_Pos[c][2]] : 0;
+	if (!want || !IsPlayerAlive(c)) return;
+	int vm = GetEntPropEnt(c, Prop_Send, "m_hViewModel"), w = GetEntPropEnt(c, Prop_Send, "m_hActiveWeapon");
+	if (vm < 1 || w < 1 || GetEntProp(vm, Prop_Send, "m_nModelIndex") == want) return;
+	char cls[24];
+	GetEntityClassname(w, cls, sizeof(cls));
+	if (StrContains(cls, "knife") == -1 && StrContains(cls, "bayonet") == -1) return;
+	SetEntProp(w, Prop_Send, "m_nModelIndex", 0);
+	SetEntProp(vm, Prop_Send, "m_nModelIndex", want);
 }
 
-// one of his keys moved it
-public Action Cmd_Moved(int c, int args)
-{
-	if (!c || !IsClientInGame(c) || IsFakeClient(c)) return Plugin_Handled;
-	if (AreClientCookiesCached(c)) SetClientCookie(c, g_Keys, "1");
-	Ask(c);
-	return Plugin_Handled;
-}
-
-void Ask(int c)
-{
-	g_Open[c] = true;
-	g_Got[c] = 0;
-	int ask = ++g_Ask[c];
-	for (int i = 0; i < 4; i++) QueryClientConVar(c, g_Var[i], Got, ask * 4 + i);
-}
-
-public void Got(QueryCookie q, int c, ConVarQueryResult r, const char[] name, const char[] value, any data)
-{
-	if (!IsClientInGame(c) || data / 4 != g_Ask[c] || !g_Open[c]) return;
-	if (r == ConVarQuery_Okay) g_V[c][data % 4] = StringToFloat(value);
-	if (++g_Got[c] == 4) Show(c);
-}
+public Action Cmd_Menu(int c, int args) { if (c) Show(c); return Plugin_Handled; }
 
 void Show(int c)
 {
-	Panel p = new Panel();
-	char s[96];
-	p.SetTitle("VIEWMODEL   (use your arrow keys)");
-	p.DrawText(" ");
-	FormatEx(s, sizeof(s), "Arrow left / right:  %.1f", g_V[c][0]); p.DrawText(s);
-	FormatEx(s, sizeof(s), "Arrow up / down:  %.1f", g_V[c][2]); p.DrawText(s);
-	FormatEx(s, sizeof(s), "Page up / down (further / closer):  %.1f", g_V[c][1]); p.DrawText(s);
-	FormatEx(s, sizeof(s), "Home / End (bigger / smaller):  %.0f", g_V[c][3]); p.DrawText(s);
-	p.DrawText("Delete: like the game has it");
-	p.DrawText(" ");
-	p.CurrentKey = 8;
-	p.DrawItem("My keys do nothing");
-	p.CurrentKey = 9;
-	p.DrawItem("Done");
-	p.Send(c, Handler, 30);
-	delete p;
+	if (!g_Ready) { PrintToChat(c, " \x04[KAYTOS]\x01 The knife positions come with the next map."); return; }
+	Menu m = new Menu(Handler);
+	char s[64];
+	m.SetTitle("Viewmodel");
+	FormatEx(s, sizeof(s), "Distance: %s", g_DistName[g_Pos[c][0]]); m.AddItem("0", s);
+	FormatEx(s, sizeof(s), "Side: %s", g_SideName[g_Pos[c][1]]); m.AddItem("1", s);
+	FormatEx(s, sizeof(s), "Height: %s", g_HighName[g_Pos[c][2]]); m.AddItem("2", s);
+	m.AddItem("3", "Back to normal");
+	m.Display(c, MENU_TIME_FOREVER);
 }
+
 public int Handler(Menu m, MenuAction a, int c, int i)
 {
-	if (a == MenuAction_Select && i == 8) { Lines(c); g_Open[c] = false; }
-	else if (a == MenuAction_Select) g_Open[c] = false;
+	if (a == MenuAction_End) delete m;
+	else if (a == MenuAction_Select) {
+		if (i == 0) g_Pos[c][0] = (g_Pos[c][0] + 1) % ND;
+		else if (i == 1) g_Pos[c][1] = (g_Pos[c][1] + 1) % NS;
+		else if (i == 2) g_Pos[c][2] = (g_Pos[c][2] + 1) % NH;
+		else g_Pos[c] = { 1, 1, 1 };
+		char s[8];
+		FormatEx(s, sizeof(s), "%d%d%d", g_Pos[c][0], g_Pos[c][1], g_Pos[c][2]);
+		SetClientCookie(c, g_Cookie, s);
+		if (!g_Model[g_Pos[c][0]][g_Pos[c][1]][g_Pos[c][2]]) Own(c);
+		Show(c);
+	}
 	return 0;
+}
+
+// back to the game's own knife: draw it again
+void Own(int c)
+{
+	int w = IsPlayerAlive(c) ? GetPlayerWeaponSlot(c, CS_SLOT_KNIFE) : -1;
+	if (w < 1) return;
+	char cls[32];
+	GetEntityClassname(w, cls, sizeof(cls));
+	RemovePlayerItem(c, w);
+	AcceptEntityInput(w, "Kill");
+	GivePlayerItem(c, "weapon_knife");
+}
+
+public Action Cmd_Info(int args)
+{
+	PrintToServer("view: ready %d", g_Ready);
+	for (int c = 1; c <= MaxClients; c++) if (IsClientInGame(c) && !IsFakeClient(c)) {
+		int vm = GetEntPropEnt(c, Prop_Send, "m_hViewModel");
+		char arms[PLATFORM_MAX_PATH]; GetEntPropString(c, Prop_Send, "m_szArmsModel", arms, sizeof(arms));
+		PrintToServer("%N pos %d%d%d wants %d has %d arms '%s'", c, g_Pos[c][0], g_Pos[c][1], g_Pos[c][2], g_Model[g_Pos[c][0]][g_Pos[c][1]][g_Pos[c][2]], vm > 0 ? GetEntProp(vm, Prop_Send, "m_nModelIndex") : -1, arms);
+	}
+	return Plugin_Handled;
 }
