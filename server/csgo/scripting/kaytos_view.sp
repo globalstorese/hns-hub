@@ -18,7 +18,7 @@
 #pragma semicolon 1
 #pragma newdecls required
 
-public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Menu for the viewmodel and the Marine sets", version = "4.8.0", url = "https://kaytos.xyz" };
+public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Menu for the viewmodel and the Marine sets", version = "4.8.1", url = "https://kaytos.xyz" };
 
 #define ND 4
 #define NS 4
@@ -110,6 +110,7 @@ public void OnMapStart()
 		g_Model[r][k][d][s][h] = PrecacheModel(p, true);
 	}
 	if (g_Ready) for (int i = 1; i < NSETS; i++) PrecacheModel(g_Arms[i], true);
+	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i) && !IsFakeClient(i)) Arms(i);         // the plugin was loaded while people play
 }
 
 public void OnConfigsExecuted()
