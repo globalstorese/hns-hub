@@ -68,12 +68,14 @@ async function withLock(db, fn) {
 
 // Maps for queue mixes: the 'queue_maps' setting (comma list) if set, otherwise
 // every [skill] map from hns-maps.ini except the 1v1 ones.
-export const CSGO_DEFAULT_MAPS = ['queue_brick-world2', 'queue_brickyard2', 'brick_virtual_kaytos', 'hns_sunset_sway-2_kaytos', 'hns_ruins_sway-2_kaytos'];
+export const CSGO_DEFAULT_MAPS = ['queue_brick-world3', 'queue_brickyard2', 'brick_virtual_kaytos', 'hns_sunset_sway-2_kaytos', 'hns_ruins_sway-2_kaytos'];
 
+// maps that got a new version under a new name
+const NEW_NAME = { 'queue_brick-world2': 'queue_brick-world3' };
 export async function mapPool(db) {
   const custom = String((await getSetting(db, 'queue_maps')) || '')
     .split(',').map((s) => s.trim()).filter((s) => /^[\w.\-]{1,64}$/.test(s));
-  if (custom.length) return [...new Set(custom)];
+  if (custom.length) return [...new Set(custom.map((n) => NEW_NAME[n] || n))];
   const [rows] = await db.query("SELECT name FROM kt_maps WHERE category = 'skill' ORDER BY name");
   const maps = rows.map((r) => r.name).filter((n) => !/1v1/i.test(n));
   // CS:GO before its server has reported any maps: the usual CS:GO HNS maps.
