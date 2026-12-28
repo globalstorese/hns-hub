@@ -5,6 +5,7 @@
 // knife's bones, so they move too. One model for each position and
 // weapon (knife, flash, smoke), each with two skins: the game's and the Marine set. A third set is the real one from
 // CS 1.6: its hands, weapons and animations, turned into CS:GO models (tools/shirts/gs2s.py). The choice is kept in a cookie.
+// The sets are for admins and for those a head admin picks with !setaccess (data/kaytos_sets.txt); the position is for everyone.
 // For those who want it finer: sv_competitive_minspec 0 takes away the narrow limits of viewmodel_offset_x/y/z and viewmodel_fov.
 
 #include <sourcemod>
@@ -16,7 +17,7 @@
 #pragma semicolon 1
 #pragma newdecls required
 
-public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Menu for the viewmodel and the Marine sets", version = "4.0.0", url = "https://kaytos.xyz" };
+public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Menu for the viewmodel and the Marine sets", version = "4.1.0", url = "https://kaytos.xyz" };
 
 #define ND 4
 #define NS 4
@@ -40,10 +41,13 @@ int g_Model[2][NK][ND][NS][NH];           // 0: CS:GO, 1: from 1.6
 char g_Mat16[10][] = { "knife", "glove", "finger", "skin", "flash_body", "flash_top", "flash_spoon", "smoke_body", "smoke_top", "smoke_spoon" };
 int g_Pos[MAXPLAYERS + 1][3];
 int g_Set[MAXPLAYERS + 1];
+bool g_Checked[MAXPLAYERS + 1];             // the admin flags are known
 int g_Mode[MAXPLAYERS + 1];                // how it is shown, to find out which way is smooth: see Hook_Think
 char g_ModeName[3][] = { "A", "B", "C" };
 int g_OrigRef[2049] = { -1, ... }, g_OrigView[2049], g_OrigModel[2049];     // what a weapon looked like before us
 bool g_Ready;
+StringMap g_Picked;                        // steam id -> name of those who were given the sets
+char g_File[PLATFORM_MAX_PATH];
 Handle g_Cookie;
 
 public void OnPluginStart()
@@ -51,11 +55,14 @@ public void OnPluginStart()
 	RegConsoleCmd("sm_viewmodel", Cmd_Menu, "Move your hands and weapons, choose a set");
 	RegConsoleCmd("sm_vm", Cmd_Menu, "Move your hands and weapons, choose a set");
 	RegConsoleCmd("sm_marine", Cmd_Marine, "The next set");
+	RegAdminCmd("sm_setaccess", Cmd_Access, ADMFLAG_ROOT, "Choose who may use the sets");
 	RegServerCmd("kt_view_info", Cmd_Info);
+	BuildPath(Path_SM, g_File, sizeof(g_File), "data/kaytos_sets.txt");
+	LoadPicked();
 	for (int i = 0; i <= MAXPLAYERS; i++) g_Pos[i] = { 1, 1, 1 };
 	g_Cookie = RegClientCookie("kaytos_view_pos", "Position of hands and weapons, set", CookieAccess_Private);
 	HookEvent("player_spawn", Event_Spawn);
-	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i)) { OnClientPutInServer(i); if (AreClientCookiesCached(i)) OnClientCookiesCached(i); }
+	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i)) { OnClientPutInServer(i); g_Checked[i] = IsClientAuthorized(i); if (AreClientCookiesCached(i)) OnClientCookiesCached(i); }
 }
 
 public void OnPluginEnd()
@@ -121,6 +128,7 @@ public void OnClientCookiesCached(int c)
 	int d = s[0] - '0', q = s[1] - '0', h = s[2] - '0';
 	if (d >= 0 && d < ND && q >= 0 && q < NS && h >= 0 && h < NH) { g_Pos[c][0] = d; g_Pos[c][1] = q; g_Pos[c][2] = h; }
 	g_Set[c] = s[3] >= '0' && s[3] < '0' + NSETS ? s[3] - '0' : 0;
+	if (g_Checked[c]) Check(c);
 	Arms(c);
 }
 
@@ -211,12 +219,109 @@ public Action Timer_Weapon(Handle t, DataPack p)
 	return Plugin_Stop;
 }
 
+// ------------------------------------------------ who may use the sets
+
+void LoadPicked()
+{
+	g_Picked = new StringMap();
+	KeyValues kv = new KeyValues("sets");
+	if (kv.ImportFromFile(g_File) && kv.GotoFirstSubKey(false)) do {
+		char id[32], n[64];
+		kv.GetSectionName(id, sizeof(id)); kv.GetString(NULL_STRING, n, sizeof(n));
+		g_Picked.SetString(id, n);
+	} while (kv.GotoNextKey(false));
+	delete kv;
+}
+
+void SavePicked()
+{
+	KeyValues kv = new KeyValues("sets");
+	StringMapSnapshot q = g_Picked.Snapshot();
+	for (int i = 0; i < q.Length; i++) { char id[32], n[64]; q.GetKey(i, id, sizeof(id)); g_Picked.GetString(id, n, sizeof(n)); kv.SetString(id, n); }
+	delete q;
+	kv.ExportToFile(g_File);
+	delete kv;
+}
+
+bool IsPicked(int c) { char id[32], n[64]; return GetClientAuthId(c, AuthId_SteamID64, id, sizeof(id)) && g_Picked.GetString(id, n, sizeof(n)); }
+
+bool May(int c) { return CheckCommandAccess(c, "kaytos_sets", ADMFLAG_GENERIC, true) || IsPicked(c); }
+
+// takes the set off somebody who may not have it (any more); the admin flags can come later than the cookies
+void Check(int c)
+{
+	if (!g_Set[c] || May(c)) return;
+	g_Set[c] = 0;
+	Save(c); Arms(c);
+}
+
+public void OnClientDisconnect(int c) { g_Checked[c] = false; }
+
+public void OnClientPostAdminCheck(int c) { g_Checked[c] = true; if (!IsFakeClient(c) && AreClientCookiesCached(c)) Check(c); }
+
+public Action Cmd_Access(int c, int args) { if (c) ShowAccess(c, 0); return Plugin_Handled; }
+
+void ShowAccess(int c, int at)
+{
+	Menu m = new Menu(AccessHandler);
+	char id[32], n[64], s[96];
+	m.SetTitle("Who may use the sets?\nAdmins always may. Press to give or take.");
+	for (int i = 1; i <= MaxClients; i++) {
+		if (!IsClientInGame(i) || IsFakeClient(i) || !GetClientAuthId(i, AuthId_SteamID64, id, sizeof(id))) continue;
+		bool admin = CheckCommandAccess(i, "kaytos_sets", ADMFLAG_GENERIC, true);
+		GetClientName(i, n, sizeof(n));
+		FormatEx(s, sizeof(s), "[%s] %s%s", admin || IsPicked(i) ? "x" : "  ", n, admin ? " (admin)" : "");
+		m.AddItem(id, s, admin ? ITEMDRAW_DISABLED : ITEMDRAW_DEFAULT);
+	}
+	StringMapSnapshot q = g_Picked.Snapshot();
+	for (int i = 0; i < q.Length; i++) {
+		q.GetKey(i, id, sizeof(id));
+		if (ById(id)) continue;
+		g_Picked.GetString(id, n, sizeof(n));
+		FormatEx(s, sizeof(s), "[x] %s (not here now)", n);
+		m.AddItem(id, s);
+	}
+	delete q;
+	m.DisplayAt(c, at, MENU_TIME_FOREVER);
+}
+
+int ById(const char[] id)
+{
+	char o[32];
+	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i) && !IsFakeClient(i) && GetClientAuthId(i, AuthId_SteamID64, o, sizeof(o)) && StrEqual(o, id)) return i;
+	return 0;
+}
+
+public int AccessHandler(Menu m, MenuAction a, int c, int i)
+{
+	if (a == MenuAction_End) delete m;
+	else if (a == MenuAction_Select && CheckCommandAccess(c, "sm_setaccess", ADMFLAG_ROOT)) {
+		char id[32], n[64];
+		m.GetItem(i, id, sizeof(id));
+		int t = ById(id);
+		if (g_Picked.GetString(id, n, sizeof(n))) {
+			g_Picked.Remove(id);
+			PrintToChat(c, " \x04[KAYTOS]\x01 %s can no longer use the sets.", n);
+			if (t) Check(t);
+		} else if (t) {
+			GetClientName(t, n, sizeof(n));
+			g_Picked.SetString(id, n);
+			PrintToChat(c, " \x04[KAYTOS]\x01 %s can now use the sets.", n);
+			PrintToChat(t, " \x04[KAYTOS]\x01 You can now use the sets: write \x04!viewmodel\x01.");
+		}
+		SavePicked();
+		ShowAccess(c, m.Selection);
+	}
+	return 0;
+}
+
 public Action Cmd_Menu(int c, int args) { if (c) Show(c); return Plugin_Handled; }
 
 public Action Cmd_Marine(int c, int args)
 {
 	if (!c) return Plugin_Handled;
 	if (!g_Ready) { Show(c); return Plugin_Handled; }
+	if (!May(c)) { PrintToChat(c, " \x04[KAYTOS]\x01 The sets are for admins and picked players."); return Plugin_Handled; }
 	g_Set[c] = (g_Set[c] + 1) % NSETS; Save(c); Arms(c);
 	PrintToChat(c, " \x04[KAYTOS]\x01 Set: %s.", g_SetName[g_Set[c]]);
 	return Plugin_Handled;
@@ -228,7 +333,7 @@ void Show(int c)
 	Menu m = new Menu(Handler);
 	char s[64];
 	m.SetTitle("Viewmodel");
-	FormatEx(s, sizeof(s), "Set: %s", g_SetName[g_Set[c]]); m.AddItem("0", s);
+	FormatEx(s, sizeof(s), "Set: %s", g_SetName[g_Set[c]]); if (May(c)) m.AddItem("0", s);
 	FormatEx(s, sizeof(s), "Distance: %s", g_DistName[g_Pos[c][0]]); m.AddItem("1", s);
 	FormatEx(s, sizeof(s), "Side: %s", g_SideName[g_Pos[c][1]]); m.AddItem("2", s);
 	FormatEx(s, sizeof(s), "Height: %s", g_HighName[g_Pos[c][2]]); m.AddItem("3", s);
@@ -241,7 +346,9 @@ public int Handler(Menu m, MenuAction a, int c, int i)
 {
 	if (a == MenuAction_End) delete m;
 	else if (a == MenuAction_Select) {
-		if (i == 0) { g_Set[c] = (g_Set[c] + 1) % NSETS; Arms(c); }
+		char item[4]; m.GetItem(i, item, sizeof(item)); i = StringToInt(item);
+		if (i == 0 && !May(c)) g_Set[c] = 0;
+		else if (i == 0) { g_Set[c] = (g_Set[c] + 1) % NSETS; Arms(c); }
 		else if (i == 1) g_Pos[c][0] = (g_Pos[c][0] + 1) % ND;
 		else if (i == 2) g_Pos[c][1] = (g_Pos[c][1] + 1) % NS;
 		else if (i == 3) g_Pos[c][2] = (g_Pos[c][2] + 1) % NH;
