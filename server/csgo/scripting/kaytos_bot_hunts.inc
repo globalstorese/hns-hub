@@ -45,7 +45,7 @@ void HuntStart(int c) { g_HnFrom[c] = GetGameTime(); g_HnNear[c] = 9999.0; g_HnC
 
 public Action Timer_Hunts(Handle t)
 {
-	if (!g_Ready) return Plugin_Continue;
+	if (!g_Ready || !Awake()) return Plugin_Continue;
 	float now = GetGameTime(), p[3], q[3];
 	for (int c = 1; c <= MaxClients; c++) {
 		// he lived through the trick

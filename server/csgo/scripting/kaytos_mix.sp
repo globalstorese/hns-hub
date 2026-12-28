@@ -559,25 +559,23 @@ void ChangeGameplay(Gameplay gp) {
 
 void SetRole(int client) {
 	if (!IsValidPlayer(client) || !IsPlayerAlive(client)) return;
+	SetRoleWeapons(client);
+	SetRoleState(client);
+}
+
+void SetRoleWeapons(int client) {
+	if (!IsValidPlayer(client) || !IsPlayerAlive(client)) return;
 	StripWeapons(client);
-	switch (g_Gameplay) {
-		case GP_TRAINING: {
-			SetGodmode(client, true);
-			GivePlayerItem(client, "weapon_knife");
-		}
-		case GP_KNIFE: {
-			SetGodmode(client, false);
-			GivePlayerItem(client, "weapon_knife");
-		}
-		case GP_HNS: {
-			SetGodmode(client, false);
-			GivePlayerItem(client, "weapon_knife");
-			if (GetClientTeam(client) == CS_TEAM_T) {
-				GiveGrenades(client, "weapon_flashbang", g_Flash);
-				GiveGrenades(client, "weapon_smokegrenade", g_Smoke);
-			}
-		}
+	GivePlayerItem(client, "weapon_knife");
+	if (g_Gameplay == GP_HNS && GetClientTeam(client) == CS_TEAM_T) {
+		GiveGrenades(client, "weapon_flashbang", g_Flash);
+		GiveGrenades(client, "weapon_smokegrenade", g_Smoke);
 	}
+}
+
+void SetRoleState(int client) {
+	if (!IsValidPlayer(client) || !IsPlayerAlive(client)) return;
+	SetGodmode(client, g_Gameplay == GP_TRAINING);
 	SetEntProp(client, Prop_Send, "m_ArmorValue", 0);
 	SetEntProp(client, Prop_Send, "m_bHasHelmet", 0);
 	if (g_Gameplay == GP_HNS && g_cvOneHp.BoolValue) SetEntityHealth(client, 1);
@@ -813,9 +811,26 @@ public void Event_PlayerSpawn(Event e, const char[] name, bool dontBroadcast) {
 	RequestFrame(Frame_SetRole, GetClientUserId(client));
 }
 
+int g_Arm[64], g_ArmN;
+bool g_ArmOn;
+
 public void Frame_SetRole(int userid) {
 	int client = GetClientOfUserId(userid);
-	if (IsValidPlayer(client)) SetRole(client);
+	if (!IsValidPlayer(client)) return;
+	SetRoleState(client);
+	// New weapons for all ten in one tick took 8 ms (a tick has 7.8): one player per tick instead.
+	if (g_ArmN < sizeof(g_Arm)) g_Arm[g_ArmN++] = userid;
+	if (!g_ArmOn) { g_ArmOn = true; Frame_Arm(0); }
+}
+
+public void Frame_Arm(any none) {
+	if (g_ArmN > 0) {
+		int client = GetClientOfUserId(g_Arm[0]);
+		g_ArmN--;
+		for (int i = 0; i < g_ArmN; i++) g_Arm[i] = g_Arm[i + 1];
+		if (IsValidPlayer(client)) SetRoleWeapons(client);
+	}
+	if (g_ArmN > 0) RequestFrame(Frame_Arm); else g_ArmOn = false;
 }
 
 public void Event_PlayerDeath(Event e, const char[] name, bool dontBroadcast) {

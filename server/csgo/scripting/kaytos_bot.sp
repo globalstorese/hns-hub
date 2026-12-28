@@ -30,7 +30,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Bot (CS:GO)",
 	author = "KAYTOS",
 	description = "Learning Hide'n'Seek bot",
-	version = "0.18.4",
+	version = "0.19.0",
 	url = "https://kaytos.xyz"
 };
 
@@ -184,12 +184,12 @@ public APLRes AskPluginLoad2(Handle self, bool late, char[] err, int len)
 public void OnPluginStart()
 {
 	g_cvOn = CreateConVar("kt_bot", "1", "1 = players may add the HNS bot (!bot)", _, true, 0.0, true, 1.0);
-	g_cvPractice = CreateConVar("kt_bot_practice", "6", "How many bots practise alone while the server is empty (0 = none)", _, true, 0.0, true, 10.0);
-	g_cvSelf = CreateConVar("kt_bot_selfplay", "4", "Empty server: 0 = only practise ways, 1 = two against two, 2 = practise, two against two and three after one in turns of 10 minutes, 3 = three after one, 4 = five against five; 2 plays that too", _, true, 0.0, true, 4.0);
+	g_cvPractice = CreateConVar("kt_bot_practice", "0", "How many bots practise alone while the server is empty (0 = none)", _, true, 0.0, true, 10.0);
+	g_cvSelf = CreateConVar("kt_bot_selfplay", "0", "Empty server: 0 = only practise ways, 1 = two against two, 2 = practise, two against two and three after one in turns of 10 minutes, 3 = three after one, 4 = five against five; 2 plays that too", _, true, 0.0, true, 4.0);
 	g_cvSelf.SetBounds(ConVarBound_Upper, true, 3.0);
 	g_cvSelf.SetBounds(ConVarBound_Upper, true, 4.0);          // a reload keeps the old limits
 	g_cvMax = CreateConVar("kt_bot_max", "3", "Most bots at the same time", _, true, 0.0, true, 8.0);
-	g_cvLearn = CreateConVar("kt_bot_learn", "1", "1 = learn ways and tricks from players", _, true, 0.0, true, 1.0);
+	g_cvLearn = CreateConVar("kt_bot_learn", "0", "1 = learn from players and from their own games, 0 = they stay as they are and nothing is written", _, true, 0.0, true, 1.0);
 	g_cvDebug = CreateConVar("kt_bot_debug", "0", "1 = tell what the bot does in the server console", _, true, 0.0, true, 2.0);
 	g_cvBudget = CreateConVar("kt_bot_budget", "500", "Spots the route search looks at per tick", _, true, 200.0, true, 20000.0);
 	g_cvTurn = CreateConVar("kt_bot_turn", "330", "How fast the bot turns in air strafes, degrees per second", _, true, 60.0, true, 1000.0);
@@ -439,7 +439,7 @@ void Save()
 {
 	PlanSave();
 	SaveTune();
-	if (!g_Ready || !g_Dirty) return;
+	if (!g_Ready || !g_Dirty || !g_cvLearn.BoolValue) return;           // they have learned enough: the files stay as they are
 	g_Dirty = false;
 	SaveHide();
 	SaveRoutes();
@@ -826,10 +826,16 @@ void NoStick()
 }
 float GetClientTall(int c) { float m[3]; GetClientMaxs(c, m); return m[2]; }
 
+// No bot here and nothing to learn: the plugin does not do anything at all
+int g_BotN;
+void CountBots() { g_BotN = 0; for (int i = 1; i <= MaxClients; i++) if (g_Bot[i] && IsClientInGame(i)) g_BotN++; }
+bool Awake() { return g_BotN > 0 || g_StFile != null || g_cvLearn.BoolValue || g_Ready && g_CheckAt < g_N && !g_People; }
+
 public void OnGameFrame()
 {
 	float t0 = GetEngineTime(), gap = t0 - g_FrameAt;
 	g_FrameAt = t0;
+	if (!Awake()) return;
 	if (gap < 1.0) { g_FrameSum += gap; g_FrameN++; if (gap > g_FrameMax) g_FrameMax = gap; if (gap > g_Dt * 1.6) g_FrameLate++; }
 	Frame();
 	PlanFrame();
@@ -1164,6 +1170,7 @@ public void OnClientPutInServer(int client)
 	if (!IsFakeClient(client)) CreateTimer(20.0, Timer_HuntTell, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
 	if (!IsFakeClient(client) || IsClientSourceTV(client) || IsClientReplay(client)) return;
 	g_Bot[client] = true;
+	g_BotN++;
 	g_Practice[client] = false;
 	ResetBot(client);
 	SDKHook(client, SDKHook_OnTakeDamage, Hook_Damage);
@@ -1203,6 +1210,7 @@ void ResetBot(int c)
 
 public void Event_Spawn(Event e, const char[] n, bool d)
 {
+	if (!Awake()) return;
 	int c = GetClientOfUserId(e.GetInt("userid"));
 	if (IsMine(c)) { ResetBot(c); g_WasV[c][0] = g_WasV[c][1] = 0.0; }
 	if (c) { g_PGround[c] = -1; HuntStart(c); HuntSpawn(c); }
@@ -1210,6 +1218,7 @@ public void Event_Spawn(Event e, const char[] n, bool d)
 
 public void Event_Death(Event e, const char[] n, bool d)
 {
+	if (!Awake()) return;
 	int c = GetClientOfUserId(e.GetInt("userid")), by = GetClientOfUserId(e.GetInt("attacker"));
 	if (c && by && by != c && IsClientInGame(by)) HuntEnd(c, by);
 	if (c) HuntDied(c, by);
@@ -1245,7 +1254,8 @@ public Action Timer_Manage(Handle t)
 	static ConVar aa;
 	if (aa == null) aa = FindConVar("sv_airaccelerate");
 	if (aa != null && aa.FloatValue > 1.0) g_AirAcc = aa.FloatValue;
-	NoteHiders();
+	CountBots();
+	if (g_cvLearn.BoolValue) NoteHiders();
 	int have, humans = Humans();
 	if (g_HuntTest) { if (humans) { HuntOff(false); g_Want = 0; } else humans = 1; }
 	g_People = humans;
@@ -3000,7 +3010,7 @@ public void Q_Done(Database db, DBResultSet rs, const char[] error, any data) { 
 
 public Action Timer_Watched(Handle t)
 {
-	if (g_Db != null) g_Db.Query(Q_Watched, "SELECT UNIX_TIMESTAMP() - updated FROM cg_bot_feed WHERE id = 0", _, DBPrio_Low);
+	if (g_Db != null && Awake()) g_Db.Query(Q_Watched, "SELECT UNIX_TIMESTAMP() - updated FROM cg_bot_feed WHERE id = 0", _, DBPrio_Low);
 	return Plugin_Continue;
 }
 

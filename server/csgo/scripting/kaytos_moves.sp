@@ -56,7 +56,7 @@ public APLRes AskPluginLoad2(Handle self, bool late, char[] error, int len)
 
 public void OnPluginStart()
 {
-	g_cvOn = CreateConVar("kt_rec", "1", "1 = record how players move for the learning bot", _, true, 0.0, true, 1.0);
+	g_cvOn = CreateConVar("kt_rec", "0", "1 = record how players move for the learning bot", _, true, 0.0, true, 1.0);
 	g_cvBots = CreateConVar("kt_rec_bots", "2", "0 = never record bots, 1 = always (tests), 2 = while a real player is on the server", _, true, 0.0, true, 2.0);
 	g_cvBots.SetBounds(ConVarBound_Upper, true, 2.0);
 	g_cvMax = CreateConVar("kt_rec_maxmb", "1500", "Pause recording when all recordings together are this big (MB)", _, true, 1.0);
