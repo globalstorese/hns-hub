@@ -2,8 +2,7 @@
 //
 // The game has 16 places for such texts (HudMsg), for all channels together, and every sending takes one until its time is over;
 // when they are full, others are not shown. So a text is sent often and with a time of two sendings at most (as in kaytos_mix).
-// Simple MHUD sends 50 times a second with half a second, which alone fills them: who has this one on does not get its
-// texts, for the rest their time is cut.
+// Simple MHUD (movementhud.smx) sends 50 times a second with half a second, which alone fills them: it can not run next to this one.
 // Channels: 0 speed, 1 pre and the lines under it; 2 to 5 belong to kaytos_mix.
 
 #include <sourcemod>
@@ -30,14 +29,13 @@ int g_Set[MAXPLAYERS + 1][SETS];
 float g_Speed[MAXPLAYERS + 1], g_Was[MAXPLAYERS + 1], g_Pre[MAXPLAYERS + 1], g_Ground[MAXPLAYERS + 1];
 int g_Trend[MAXPLAYERS + 1];
 bool g_OnGround[MAXPLAYERS + 1];
-bool g_Mine;
 Handle g_Cookie;
 
 public void OnPluginStart()
 {
 	RegConsoleCmd("sm_speed", Cmd_Menu, "Your speed text: look, colours, place");
+	RegConsoleCmd("sm_mhud", Cmd_Menu, "Your speed text: look, colours, place");
 	g_Cookie = RegClientCookie("kaytos_speed", "Look of the speed text", CookieAccess_Private);
-	HookUserMessage(GetUserMessageId("HudMsg"), Msg_Hud, true);
 	for (int i = 1; i <= MaxClients; i++) { Standard(i); if (IsClientInGame(i) && AreClientCookiesCached(i)) OnClientCookiesCached(i); }
 }
 
@@ -62,17 +60,6 @@ void Save(int c)
 	for (int k = 0; k < SETS; k++) Format(s, sizeof(s), "%s%d", s, g_Set[c][k]);
 	SetClientCookie(c, g_Cookie, s);
 	if (GetClientAuthId(c, AuthId_Engine, id, sizeof(id))) SetAuthIdCookie(id, g_Cookie, s);
-}
-
-// ---- texts of others
-public Action Msg_Hud(UserMsg id, Protobuf m, const int[] players, int n, bool reliable, bool init)
-{
-	if (g_Mine || n != 1) return Plugin_Continue;
-	int ch = m.ReadInt("channel"), c = players[0];
-	if (ch > 1) return Plugin_Continue;
-	if (g_Set[c][S_ON]) return Plugin_Handled;
-	m.SetFloat("hold_time", 0.06);
-	return Plugin_Changed;
 }
 
 // ---- measuring
@@ -159,7 +146,7 @@ void Bar(float s, char[] out, int len)
 void Say(int c, int ch, float y, int rgb, const char[] t)
 {
 	SetHudTextParams(-1.0, y, HOLD, rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255, 255, 0, 0.0, 0.0, 0.0);
-	g_Mine = true; ShowHudText(c, ch, "%s", t); g_Mine = false;
+	ShowHudText(c, ch, "%s", t);
 }
 
 // ---- menu
