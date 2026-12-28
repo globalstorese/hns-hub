@@ -1320,7 +1320,7 @@ public Action Cmd_Bot(int client, int args)
 	char a[16];
 	GetCmdArg(1, a, sizeof(a));
 	if (StrEqual(a, "stats")) { Stats(client); return Plugin_Handled; }
-	if (!g_Ready) { ReplyToCommand(client, " \x04[KAYTOS]\x01 The bot does not know this map yet. It plays on queue_brick-world3."); return Plugin_Handled; }
+	if (!g_Ready) { ReplyToCommand(client, " \x04[KAYTOS]\x01 The bot does not know this map yet. It plays on queue_brick-world4."); return Plugin_Handled; }
 	if (Blocked()) { ReplyToCommand(client, " \x04[KAYTOS]\x01 No bots during a match."); return Plugin_Handled; }
 	if (!g_cvOn.BoolValue) { ReplyToCommand(client, " \x04[KAYTOS]\x01 The bot is switched off."); return Plugin_Handled; }
 	if (StrEqual(a, "off") || StrEqual(a, "0")) { g_Want = 0; g_FiveOn = false; PrintToChatAll(" \x04[KAYTOS]\x01 Bot off."); return Plugin_Handled; }

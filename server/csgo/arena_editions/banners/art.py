@@ -42,12 +42,12 @@ def tinted(png,c,lo,hi,gain=1.,size=None):
     r=np.clip(c*l[...,None],0,255); return np.dstack([r,a[...,3]]).astype('u1')
 if __name__=='__main__':
     for t,(n,c) in TEAM.items():
-        Image.fromarray(banner(t)).resize((512,1024),Image.LANCZOS).save(O+f'banner_{t}.png')
+        Image.fromarray(banner(t)).save(O+f'banner_{t}.png')
         Image.fromarray(tinted('brick_hr_brick_vertigo_hr_brick_white_01.png',c*.74+4,.35,1.4,1.5)).convert('RGB').save(O+f'brick_{n}.png')
         Image.fromarray(tinted('concrete_hr_c_hr_concrete_wall_painted_001_color.png',c,.6,1.3)).convert('RGB').save(O+f'pan_{n}.png')
         Image.fromarray(tinted('concrete_hr_c_hr_concrete_wall_painted_001_color.png',WH*.93,.7,1.1)).convert('RGB').save(O+f'paint_{n}.png')
         s=tinted('kaytos_seats.png',c*1.08,.25,1.3); Image.fromarray(s).save(O+f'seats_{n}.png')
     g=np.ones((32,32,3))*GO; g[:]*=np.linspace(1.15,.6,32)[:,None,None]; Image.fromarray(np.clip(g,0,255).astype('u1')).save(O+'banner_rod.png')
-    L=[Image.open(O+x).convert('RGB') for x in('banner_ct.png','banner_t.png','brick_blue.png','brick_red.png','seats_blue.png')]; c=Image.new('RGB',(1700,1024),(128,)*3); x=0
+    L=[Image.open(O+x).convert('RGB').resize((512,1024)) for x in('banner_ct.png','banner_t.png','brick_blue.png','brick_red.png','seats_blue.png')]; c=Image.new('RGB',(1700,1024),(128,)*3); x=0
     for i in L: c.paste(i,(x,0)); x+=i.width if i.width==512 and i.height==1024 else 200
     c.save(O+'sheet.png')

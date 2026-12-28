@@ -1,4 +1,4 @@
-# queue_brick-world3 = queue_brick-world2 with team coloured stadium halves and banners. The map itself, its light and its collision are not compiled again: only pictures, names and entities change
+# queue_brick-world4 = queue_brick-world2 with team coloured stadium halves and banners. The map itself, its light and its collision are not compiled again: only pictures, names and entities change
 import sys,struct,io; sys.path.insert(0,'/home/claude/shirt')
 import numpy as np
 from PIL import Image
@@ -6,7 +6,7 @@ from srctools.bsp import BSP
 from srctools.vmf import Entity
 from srctools.vtf import VTF,ImageFormats,VTFFlags
 from gs2s import write
-SRC='/tmp/cgmaps/maps/queue_brick-world2.bsp'; DST='queue_brick-world3.bsp'
+SRC='/tmp/cgmaps/maps/queue_brick-world2.bsp'; DST='queue_brick-world4.bsp'
 W,H=116.,232.
 def vtf(png,al=False):
     a=np.array(Image.open(png).convert('RGBA')); v=VTF(a.shape[1],a.shape[0],version=(7,4),fmt=ImageFormats.DXT5 if al else ImageFormats.DXT1,flags=VTFFlags.EIGHTBITALPHA if al else VTFFlags.EMPTY); v.get().copy_from(np.ascontiguousarray(a).tobytes()); v.compute_mipmaps(); f=io.BytesIO(); v.save(f); return f.getvalue()
@@ -47,10 +47,10 @@ for c in('blue','red'):
     new[f'materials/kaytos/paint_{c}.vmt']='LightmappedGeneric\n{\n\t"$basetexture" "kaytos/paint_%s"\n\t"$surfaceprop" "concrete"\n}\n'%c
     new[f'materials/kaytos/seats_{c}.vmt']='LightmappedGeneric\n{\n\t"$basetexture" "kaytos/seats_%s_v2"\n\t"$alphatest" "1"\n\t"$surfaceprop" "plastic"\n}\n'%c
 for t in('ct','t'):
-    n=f'banner_{t}_v1'; print(n,write(cloth(),n,f'kaytos/{n}.mdl',(0,0,0),lambda k,n=n:[[n],['banner_rod_v1']][k],[('idle','ACT_IDLE',1,0,'idle',.2,.2)]))
+    n=f'banner_{t}_v2'; print(n,write(cloth(),n,f'kaytos/{n}.mdl',(0,0,0),lambda k,n=n:[[n],['banner_rod_v2']][k],[('idle','ACT_IDLE',1,0,'idle',.2,.2)]))
     for e in('mdl','vvd','dx90.vtx'): new[f'models/kaytos/{n}.{e}']=open(f'{n}.{e}','rb').read()
     new[f'materials/models/player/kaytos/{n}.vtf']=vtf(f'banner_{t}.png'); new[f'materials/models/player/kaytos/{n}.vmt']='VertexLitGeneric\n{\n\t"$basetexture" "models/player/kaytos/%s"\n\t"$nocull" "1"\n}\n'%n
-new['materials/models/player/kaytos/banner_rod_v1.vtf']=vtf('banner_rod.png'); new['materials/models/player/kaytos/banner_rod_v1.vmt']='VertexLitGeneric\n{\n\t"$basetexture" "models/player/kaytos/banner_rod_v1"\n}\n'
+new['materials/models/player/kaytos/banner_rod_v2.vtf']=vtf('banner_rod.png'); new['materials/models/player/kaytos/banner_rod_v2.vmt']='VertexLitGeneric\n{\n\t"$basetexture" "models/player/kaytos/banner_rod_v2"\n}\n'
 # the pictures that changed are taken out of the map's own archive first
 import zipfile
 buf=io.BytesIO(); q=zipfile.ZipFile(buf,'w')
@@ -66,17 +66,9 @@ def hang(side,a,d,ztopb,s):
     zc=ztopb-H/2*s
     x,y,yaw={'south':(a,iy0-d,90),'north':(a,iy1+d,270),'west':(ix0-d,a,0),'east':(ix1+d,a,180)}[side]
     t='t' if x<cx else 'ct'; P.append((x,y,zc,yaw,t,s))
-for side in('south','north'):
-    for o in(190,570,950):
-        for sg in(-1,1): hang(side,cx+sg*o,-5,ztop-6,1.)
-    for o in(380,760,1120):
-        for sg in(-1,1): hang(side,cx+sg*o,240,620,1.3)
-for side in('west','east'):
-    for o in(-960,-480,0,480,960): 
-        low=side=='east' and cy+o<-1150; hang(side,cy+o,-5,ztop-6,.75 if low else 1.)
-    for o in(-720,-240,240,720): hang(side,cy+o,240,620,1.3)
+hang('west',-110.,-6,ztop-4,1.8); hang('east',-15.,-6,ztop-4,1.8)            # one for each side, face to face, down to just above the ground
 for x,y,zc,yaw,t,s in P:
-    b.ents.create_ent('prop_dynamic',targetname='kaytos_banner',origin=f'{x:g} {y:g} {zc:g}',angles=f'0 {yaw} 0',model=f'models/kaytos/banner_{t}_v1.mdl',solid='0',disableshadows='1',disablereceiveshadows='0',fademindist='-1',fademaxdist='0',fadescale='0',skin='0',spawnflags='0',MinAnimTime='5',MaxAnimTime='10',modelscale=f'{s:g}',rendercolor='255 255 255',renderamt='255',DefaultAnim='idle')
+    b.ents.create_ent('prop_dynamic',targetname='kaytos_banner',origin=f'{x:g} {y:g} {zc:g}',angles=f'0 {yaw} 0',model=f'models/kaytos/banner_{t}_v2.mdl',solid='0',disableshadows='1',disablereceiveshadows='0',fademindist='-1',fademaxdist='0',fadescale='0',skin='0',spawnflags='0',MinAnimTime='5',MaxAnimTime='10',modelscale=f'{s:g}',rendercolor='255 255 255',renderamt='255',DefaultAnim='idle')
 b.save(DST); print('banners',len(P))
 # the painted concrete of the stadium gets names of its own (the map itself does not use it): same place in the list of names
 d=bytearray(open(DST,'rb').read()); o,l=struct.unpack('<ii',d[8+43*16:16+43*16]); s=bytes(d[o:o+l])

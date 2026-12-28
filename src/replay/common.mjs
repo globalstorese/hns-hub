@@ -24,7 +24,7 @@ export async function ensureData() {
 // Each map is its own file: maps/<map>/map.js sets window.KT_MAPS[map] = { groups, ladders, sky }
 // CS:GO maps with the same map inside: shown with the newest version's 3D map
 const SAME_MAP = {
-  'queue_brick-world2': 'queue_brick-world3', mixk_brickworld: 'queue_brick-world3', mixk_brickworld_kaytos: 'queue_brick-world3', 'queue_brick-world': 'queue_brick-world3',
+  'queue_brick-world2': 'queue_brick-world4', mixk_brickworld: 'queue_brick-world4', mixk_brickworld_kaytos: 'queue_brick-world4', 'queue_brick-world': 'queue_brick-world4',
   cpflag_brickyard: 'queue_brickyard2', queue_brickyard: 'queue_brickyard2', brick_virtual: 'brick_virtual_kaytos',
   'hns_ruins_sway-2': 'hns_ruins_sway-2_kaytos', 'hns_sunset_sway-2': 'hns_sunset_sway-2_kaytos'
 };
