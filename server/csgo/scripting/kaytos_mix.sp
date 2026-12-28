@@ -18,9 +18,10 @@
 #pragma semicolon 1
 #pragma newdecls required
 
-#define VERSION "1.1.0"
+#define VERSION "1.1.1"
 
 // text on the screen: channels, place and colours (T and CT as on the shirts, a little lighter to read well)
+#define HUD_AFK 1
 #define HUD_HEAD 2
 #define HUD_T 3
 #define HUD_CT 4
@@ -219,6 +220,7 @@ public void OnPluginStart() {
 	g_fwPlayerJoin = new GlobalForward("KMix_OnPlayerJoin", ET_Hook, Param_Cell, Param_CellByRef);
 
 	CreateTimer(0.25, Timer_Hud, _, TIMER_REPEAT);
+	for (int i = 1; i < 6; i++) g_HudOn[i] = 4;          // of the plugin before a reload
 	RegServerCmd("kt_mixhud_test", Cmd_HudTest, "Shows the look of the match timer for 30 seconds");
 	CreateTimer(30.0, Timer_CheckEmpty, _, TIMER_REPEAT);
 
@@ -728,8 +730,8 @@ public Action Timer_HideCountdown(Handle t) {
 	for (int i = 1; i <= MaxClients; i++) {
 		if (!IsClientInGame(i) || IsFakeClient(i)) continue;
 		int team = GetClientTeam(i);
-		if (team == CS_TEAM_CT) HudLine(i, HUD_MID, -1.0, 0.27, RGB_CT, 1.15, "Ts are hiding   %d", left);
-		else if (team == CS_TEAM_T) HudLine(i, HUD_MID, -1.0, 0.27, RGB_T, 1.15, "Hide!   %d", left);
+		if (team == CS_TEAM_CT) HudLine(i, HUD_MID, -1.0, 0.27, RGB_CT, "Ts are hiding   %d", left);
+		else if (team == CS_TEAM_T) HudLine(i, HUD_MID, -1.0, 0.27, RGB_T, "Hide!   %d", left);
 	}
 	return Plugin_Continue;
 }
@@ -1096,7 +1098,7 @@ public Action Timer_PauseHud(Handle t) {
 		g_hPauseHud = null;
 		return Plugin_Stop;
 	}
-	for (int i = 1; i <= MaxClients; i++) HudLine(i, HUD_MID, -1.0, 0.27, RGB_WAIT, 2.2, "PAUSED");
+	for (int i = 1; i <= MaxClients; i++) HudLine(i, HUD_MID, -1.0, 0.27, RGB_WAIT, "PAUSED");
 	return Plugin_Continue;
 }
 
@@ -2064,7 +2066,7 @@ public Action Timer_Afk(Handle t) {
 		ChatAll("LIVE! All players are here! Unpausing the match.");
 		return Plugin_Stop;
 	}
-	for (int i = 1; i <= MaxClients; i++) HudLine(i, HUD_CT, HUD_X, 0.14, RGB_WAIT, 1.15, "%s", buffer);
+	for (int i = 1; i <= MaxClients; i++) HudLine(i, HUD_AFK, HUD_X, 0.14, RGB_WAIT, "%s", buffer);
 	return Plugin_Continue;
 }
 
@@ -2087,20 +2089,35 @@ int g_HudTest;
 float g_HudSent;
 char g_HudWas[64];
 
-void HudLine(int c, int channel, float x, float y, int rgb, float hold, const char[] fmt, any ...) {
+int g_HudOn[6];          // is something on this channel; counts down while it is taken away
+
+// The player's game counts the time a text stays from the first time it was sent, and sending it again only changes the words.
+// So a text is sent with a long time, and taken away when it is over (a few times, as a message can get lost).
+void HudKeep(int channel, bool keep) {
+	if (keep || !g_HudOn[channel]) return;
+	g_HudOn[channel]--;
+	SetHudTextParams(0.0, 0.0, 0.01, 0, 0, 0, 0, 0, 0.0, 0.0, 0.0);
+	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i) && !IsFakeClient(i)) ShowHudText(i, channel, " ");
+}
+
+void HudLine(int c, int channel, float x, float y, int rgb, const char[] fmt, any ...) {
 	if (!IsClientInGame(c) || IsFakeClient(c)) return;
 	char s[220];
-	VFormat(s, sizeof(s), fmt, 8);
-	SetHudTextParams(x, y, hold, rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255, 255, 0, 0.0, 0.0, 0.0);
+	VFormat(s, sizeof(s), fmt, 7);
+	g_HudOn[channel] = 4;
+	SetHudTextParams(x, y, 3600.0, rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255, 255, 0, 0.0, 0.0, 0.0);
 	ShowHudText(c, channel, "%s", s);
 }
 
 public Action Cmd_HudTest(int args) { g_HudTest = 120; return Plugin_Handled; }
 
 public Action Timer_Hud(Handle t) {
-	bool test = g_HudTest > 0;
+	bool test = g_HudTest > 0, on = test || (g_Mode == KMODE_MIX && g_Status == KSTATUS_STARTED && g_State != KSTATE_PAUSED && g_hAfkTimer == null);
+	HudKeep(HUD_HEAD, on); HudKeep(HUD_T, on); HudKeep(HUD_CT, on);
+	HudKeep(HUD_MID, g_Hide || g_hPauseHud != null);
+	HudKeep(HUD_AFK, g_hAfkTimer != null);
+	if (!on) return Plugin_Continue;
 	if (test) g_HudTest--;
-	else if (g_Mode != KMODE_MIX || g_Status != KSTATUS_STARTED || g_State == KSTATE_PAUSED || g_hAfkTimer != null) return Plugin_Continue;
 	char head[40], tt[16], ct[16], all[64];
 	float a = g_SidesTime[g_TeamTT], b = g_SidesTime[OtherTeam(g_TeamTT)];
 	if (test) { strcopy(head, sizeof(head), "TIME LEFT TO WIN"); a = 312.0 + float(g_HudTest) / 4.0; b = 425.0; }
@@ -2117,9 +2134,9 @@ public Action Timer_Hud(Handle t) {
 	strcopy(g_HudWas, sizeof(g_HudWas), all);
 	g_HudSent = GetGameTime();
 	for (int i = 1; i <= MaxClients; i++) {
-		HudLine(i, HUD_HEAD, HUD_X, 0.02, RGB_HEAD, 1.6, "%s", head);
-		HudLine(i, HUD_T, HUD_X, 0.055, RGB_T, 1.6, "T     %s", tt);
-		HudLine(i, HUD_CT, HUD_X, 0.09, RGB_CT, 1.6, "CT   %s", ct);
+		HudLine(i, HUD_HEAD, HUD_X, 0.02, RGB_HEAD, "%s", head);
+		HudLine(i, HUD_T, HUD_X, 0.055, RGB_T, "T     %s", tt);
+		HudLine(i, HUD_CT, HUD_X, 0.09, RGB_CT, "CT   %s", ct);
 	}
 	return Plugin_Continue;
 }
