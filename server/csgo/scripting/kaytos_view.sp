@@ -17,7 +17,7 @@
 #pragma semicolon 1
 #pragma newdecls required
 
-public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Menu for the viewmodel and the Marine sets", version = "4.1.0", url = "https://kaytos.xyz" };
+public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Menu for the viewmodel and the Marine sets", version = "4.2.0", url = "https://kaytos.xyz" };
 
 #define ND 4
 #define NS 4
@@ -44,6 +44,8 @@ int g_Set[MAXPLAYERS + 1];
 bool g_Checked[MAXPLAYERS + 1];             // the admin flags are known
 int g_Mode[MAXPLAYERS + 1];                // how it is shown, to find out which way is smooth: see Hook_Think
 char g_ModeName[3][] = { "A", "B", "C" };
+float g_Idle[MAXPLAYERS + 1], g_Next[MAXPLAYERS + 1];   // the real times, while the player's game is told others: see Hide
+int g_IdleRef[MAXPLAYERS + 1] = { -1, ... };
 int g_OrigRef[2049] = { -1, ... }, g_OrigView[2049], g_OrigModel[2049];     // what a weapon looked like before us
 bool g_Ready;
 StringMap g_Picked;                        // steam id -> name of those who were given the sets
@@ -55,7 +57,7 @@ public void OnPluginStart()
 	RegConsoleCmd("sm_viewmodel", Cmd_Menu, "Move your hands and weapons, choose a set");
 	RegConsoleCmd("sm_vm", Cmd_Menu, "Move your hands and weapons, choose a set");
 	RegConsoleCmd("sm_marine", Cmd_Marine, "The next set");
-	RegAdminCmd("sm_setaccess", Cmd_Access, ADMFLAG_ROOT, "Choose who may use the sets");
+	RegConsoleCmd("sm_setaccess", Cmd_Access, "Choose who may use the sets");
 	RegServerCmd("kt_view_info", Cmd_Info);
 	BuildPath(Path_SM, g_File, sizeof(g_File), "data/kaytos_sets.txt");
 	LoadPicked();
@@ -67,7 +69,7 @@ public void OnPluginStart()
 
 public void OnPluginEnd()
 {
-	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i) && !IsFakeClient(i)) { g_Pos[i] = { 1, 1, 1 }; g_Set[i] = 0; Hook_Think(i); }
+	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i) && !IsFakeClient(i)) { g_Pos[i] = { 1, 1, 1 }; g_Set[i] = 0; Hook_Pre(i); Hook_Think(i); }
 }
 
 bool Need(const char[] p)
@@ -117,7 +119,8 @@ public void OnClientPutInServer(int c)
 	g_Pos[c] = { 1, 1, 1 };
 	g_Set[c] = 0;
 	g_Mode[c] = 0;
-	if (!IsFakeClient(c)) SDKHook(c, SDKHook_PostThinkPost, Hook_Think);
+	g_IdleRef[c] = -1; g_Next[c] = 0.0;
+	if (!IsFakeClient(c)) { SDKHook(c, SDKHook_PostThinkPost, Hook_Think); SDKHook(c, SDKHook_PreThink, Hook_Pre); }
 }
 
 public void OnClientCookiesCached(int c)
@@ -151,6 +154,31 @@ int Kind(int w)
 	return -1;
 }
 
+// Whenever a player's game starts an animation of the weapon by itself (it does not wait for the server) it also puts the game's
+// own model back, until the server's answer comes: the hands jump for a few frames. The idle animation starts again and again, so
+// that was seen all the time. The player's game is told that the next idle is far away (it then comes from the server alone); the
+// server gets the real time back before it thinks. Way B does the same with attacks: no jump there either, but the player's own
+// knife is not heard by himself.
+void Hide(int c, int w)
+{
+	if (g_IdleRef[c] != -1) return;
+	g_IdleRef[c] = EntIndexToEntRef(w);
+	g_Idle[c] = GetEntPropFloat(w, Prop_Send, "m_flTimeWeaponIdle");
+	SetEntPropFloat(w, Prop_Send, "m_flTimeWeaponIdle", GetGameTime() + 1000.0);
+	if (g_Mode[c] != 1) return;
+	g_Next[c] = GetEntPropFloat(c, Prop_Send, "m_flNextAttack");
+	SetEntPropFloat(c, Prop_Send, "m_flNextAttack", GetGameTime() + 1000.0);
+}
+
+public void Hook_Pre(int c)
+{
+	if (g_IdleRef[c] == -1) return;
+	int w = EntRefToEntIndex(g_IdleRef[c]);
+	if (w > 0) SetEntPropFloat(w, Prop_Send, "m_flTimeWeaponIdle", g_Idle[c]);
+	if (g_Next[c] != 0.0) SetEntPropFloat(c, Prop_Send, "m_flNextAttack", g_Next[c]);
+	g_IdleRef[c] = -1; g_Next[c] = 0.0;
+}
+
 public void Hook_Think(int c)
 {
 	if (!g_Ready || !IsPlayerAlive(c)) return;
@@ -173,12 +201,11 @@ public void Hook_Think(int c)
 	int want = g_Model[g_Set[c] == 2 ? 1 : 0][k][g_Pos[c][0]][g_Pos[c][1]][g_Pos[c][2]];
 	if (!ours) { g_OrigRef[w] = ref; g_OrigView[w] = GetEntProp(w, Prop_Send, "m_iViewModelIndex"); g_OrigModel[w] = GetEntProp(w, Prop_Send, "m_nModelIndex"); }
 	if (GetEntProp(vm, Prop_Send, "m_nSkin") != skin) SetEntProp(vm, Prop_Send, "m_nSkin", skin);
-	// A: the weapon is told too which model it is shown with, so the player's game expects the same as the server
-	// B: only the hands' model. C: the weapon's own model taken away as well (the usual way of other plugins)
-	int view = g_Mode[c] == 0 ? want : g_OrigView[w], own = g_Mode[c] == 2 ? 0 : g_OrigModel[w];
+	// the weapon is told too which model it is shown with, so the player's game expects the same as the server
+	int view = want;
 	if (GetEntProp(w, Prop_Send, "m_iViewModelIndex") != view) SetEntProp(w, Prop_Send, "m_iViewModelIndex", view);
-	if (g_Mode[c] == 2 && GetEntProp(w, Prop_Send, "m_nModelIndex") != own) SetEntProp(w, Prop_Send, "m_nModelIndex", own);
 	if (now != want) SetEntProp(vm, Prop_Send, "m_nModelIndex", want);
+	if (g_Mode[c] != 2) Hide(c, w);
 }
 
 public void Event_Spawn(Event e, const char[] name, bool dont)
@@ -245,7 +272,22 @@ void SavePicked()
 
 bool IsPicked(int c) { char id[32], n[64]; return GetClientAuthId(c, AuthId_SteamID64, id, sizeof(id)) && g_Picked.GetString(id, n, sizeof(n)); }
 
-bool May(int c) { return CheckCommandAccess(c, "kaytos_sets", ADMFLAG_GENERIC, true) || IsPicked(c); }
+// head admins, and the steam ids in data/kaytos_sets_owners.txt (one on each line)
+bool Owner(int c)
+{
+	if (CheckCommandAccess(c, "sm_setaccess_root", ADMFLAG_ROOT, true)) return true;
+	char p[PLATFORM_MAX_PATH], id[32], l[64];
+	BuildPath(Path_SM, p, sizeof(p), "data/kaytos_sets_owners.txt");
+	if (!GetClientAuthId(c, AuthId_SteamID64, id, sizeof(id))) return false;
+	File f = OpenFile(p, "r");
+	if (f == null) return false;
+	bool yes;
+	while (!yes && f.ReadLine(l, sizeof(l))) { TrimString(l); yes = StrEqual(l, id); }
+	delete f;
+	return yes;
+}
+
+bool May(int c) { return Owner(c) || CheckCommandAccess(c, "kaytos_sets", ADMFLAG_GENERIC, true) || IsPicked(c); }
 
 // takes the set off somebody who may not have it (any more); the admin flags can come later than the cookies
 void Check(int c)
@@ -259,7 +301,11 @@ public void OnClientDisconnect(int c) { g_Checked[c] = false; }
 
 public void OnClientPostAdminCheck(int c) { g_Checked[c] = true; if (!IsFakeClient(c) && AreClientCookiesCached(c)) Check(c); }
 
-public Action Cmd_Access(int c, int args) { if (c) ShowAccess(c, 0); return Plugin_Handled; }
+public Action Cmd_Access(int c, int args) {
+	if (c && Owner(c)) ShowAccess(c, 0);
+	else if (c) PrintToChat(c, " \x04[KAYTOS]\x01 Only the owner can choose who has the sets.");
+	return Plugin_Handled;
+}
 
 void ShowAccess(int c, int at)
 {
@@ -268,7 +314,7 @@ void ShowAccess(int c, int at)
 	m.SetTitle("Who may use the sets?\nAdmins always may. Press to give or take.");
 	for (int i = 1; i <= MaxClients; i++) {
 		if (!IsClientInGame(i) || IsFakeClient(i) || !GetClientAuthId(i, AuthId_SteamID64, id, sizeof(id))) continue;
-		bool admin = CheckCommandAccess(i, "kaytos_sets", ADMFLAG_GENERIC, true);
+		bool admin = Owner(i) || CheckCommandAccess(i, "kaytos_sets", ADMFLAG_GENERIC, true);
 		GetClientName(i, n, sizeof(n));
 		FormatEx(s, sizeof(s), "[%s] %s%s", admin || IsPicked(i) ? "x" : "  ", n, admin ? " (admin)" : "");
 		m.AddItem(id, s, admin ? ITEMDRAW_DISABLED : ITEMDRAW_DEFAULT);
@@ -295,7 +341,7 @@ int ById(const char[] id)
 public int AccessHandler(Menu m, MenuAction a, int c, int i)
 {
 	if (a == MenuAction_End) delete m;
-	else if (a == MenuAction_Select && CheckCommandAccess(c, "sm_setaccess", ADMFLAG_ROOT)) {
+	else if (a == MenuAction_Select && Owner(c)) {
 		char id[32], n[64];
 		m.GetItem(i, id, sizeof(id));
 		int t = ById(id);
