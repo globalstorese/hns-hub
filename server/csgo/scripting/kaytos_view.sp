@@ -17,7 +17,7 @@
 #pragma semicolon 1
 #pragma newdecls required
 
-public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Menu for the viewmodel and the Marine sets", version = "4.2.0", url = "https://kaytos.xyz" };
+public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Menu for the viewmodel and the Marine sets", version = "4.4.0", url = "https://kaytos.xyz" };
 
 #define ND 4
 #define NS 4
@@ -43,7 +43,8 @@ int g_Pos[MAXPLAYERS + 1][3];
 int g_Set[MAXPLAYERS + 1];
 bool g_Checked[MAXPLAYERS + 1];             // the admin flags are known
 int g_Mode[MAXPLAYERS + 1];                // how it is shown, to find out which way is smooth: see Hook_Think
-char g_ModeName[3][] = { "A", "B", "C" };
+char g_ModeName[4][] = { "A", "B", "C", "D (game's own T knife)" };
+int g_Plain, g_Log[MAXPLAYERS + 1]; char g_LogFile[PLATFORM_MAX_PATH];
 float g_Idle[MAXPLAYERS + 1], g_Next[MAXPLAYERS + 1];   // the real times, while the player's game is told others: see Hide
 int g_IdleRef[MAXPLAYERS + 1] = { -1, ... };
 int g_OrigRef[2049] = { -1, ... }, g_OrigView[2049], g_OrigModel[2049];     // what a weapon looked like before us
@@ -56,7 +57,10 @@ public void OnPluginStart()
 {
 	RegConsoleCmd("sm_viewmodel", Cmd_Menu, "Move your hands and weapons, choose a set");
 	RegConsoleCmd("sm_vm", Cmd_Menu, "Move your hands and weapons, choose a set");
-	RegConsoleCmd("sm_marine", Cmd_Marine, "The next set");
+	RegConsoleCmd("sm_sets", Cmd_Sets, "Choose a set");
+	RegConsoleCmd("sm_set", Cmd_Sets, "Choose a set");
+	RegConsoleCmd("sm_marine", Cmd_Sets, "Choose a set");
+	RegServerCmd("kt_view_log", Cmd_Log);
 	RegConsoleCmd("sm_setaccess", Cmd_Access, "Choose who may use the sets");
 	RegServerCmd("kt_view_info", Cmd_Info);
 	BuildPath(Path_SM, g_File, sizeof(g_File), "data/kaytos_sets.txt");
@@ -82,6 +86,7 @@ bool Need(const char[] p)
 public void OnMapStart()
 {
 	g_Ready = true;
+	g_Plain = PrecacheModel("models/weapons/v_knife_default_t.mdl", true);
 	char p[PLATFORM_MAX_PATH];
 	for (int i = 0; i < 2049; i++) g_OrigRef[i] = -1;
 	for (int e = 0; e < 3; e++) { FormatEx(p, sizeof(p), "models/weapons/kaytos/marine_arms_%s.%s", VERSION, g_Ext[e]); Need(p); }
@@ -162,6 +167,12 @@ int Kind(int w)
 void Hide(int c, int w)
 {
 	if (g_IdleRef[c] != -1) return;
+	// once the hands stand still they stay so: the server does not start the idle animation again either (it did every 1 to 2 seconds)
+	int q = GetEntProp(GetEntPropEnt(c, Prop_Send, "m_hViewModel"), Prop_Send, "m_nSequence");
+	if (Kind(w) ? q == 0 : q == 1 || q == 2) {
+		if (GetEntPropFloat(w, Prop_Send, "m_flTimeWeaponIdle") < GetGameTime() + 500.0) SetEntPropFloat(w, Prop_Send, "m_flTimeWeaponIdle", GetGameTime() + 2000.0);
+		if (g_Mode[c] != 1) return;
+	}
 	g_IdleRef[c] = EntIndexToEntRef(w);
 	g_Idle[c] = GetEntPropFloat(w, Prop_Send, "m_flTimeWeaponIdle");
 	SetEntPropFloat(w, Prop_Send, "m_flTimeWeaponIdle", GetGameTime() + 1000.0);
@@ -199,12 +210,14 @@ public void Hook_Think(int c)
 	int k = Kind(w);
 	if (k < 0) { if (GetEntProp(vm, Prop_Send, "m_nSkin") == 1) SetEntProp(vm, Prop_Send, "m_nSkin", 0); return; }
 	int want = g_Model[g_Set[c] == 2 ? 1 : 0][k][g_Pos[c][0]][g_Pos[c][1]][g_Pos[c][2]];
+	if (g_Mode[c] == 3 && k == 0) want = g_Plain;
 	if (!ours) { g_OrigRef[w] = ref; g_OrigView[w] = GetEntProp(w, Prop_Send, "m_iViewModelIndex"); g_OrigModel[w] = GetEntProp(w, Prop_Send, "m_nModelIndex"); }
 	if (GetEntProp(vm, Prop_Send, "m_nSkin") != skin) SetEntProp(vm, Prop_Send, "m_nSkin", skin);
 	// the weapon is told too which model it is shown with, so the player's game expects the same as the server
 	int view = want;
 	if (GetEntProp(w, Prop_Send, "m_iViewModelIndex") != view) SetEntProp(w, Prop_Send, "m_iViewModelIndex", view);
 	if (now != want) SetEntProp(vm, Prop_Send, "m_nModelIndex", want);
+	if (g_Log[c] > 0) Log(c, vm, w, now, want);
 	if (g_Mode[c] != 2) Hide(c, w);
 }
 
@@ -353,7 +366,7 @@ public int AccessHandler(Menu m, MenuAction a, int c, int i)
 			GetClientName(t, n, sizeof(n));
 			g_Picked.SetString(id, n);
 			PrintToChat(c, " \x04[KAYTOS]\x01 %s can now use the sets.", n);
-			PrintToChat(t, " \x04[KAYTOS]\x01 You can now use the sets: write \x04!viewmodel\x01.");
+			PrintToChat(t, " \x04[KAYTOS]\x01 You can now use the sets: write \x04!sets\x01.");
 		}
 		SavePicked();
 		ShowAccess(c, m.Selection);
@@ -363,23 +376,12 @@ public int AccessHandler(Menu m, MenuAction a, int c, int i)
 
 public Action Cmd_Menu(int c, int args) { if (c) Show(c); return Plugin_Handled; }
 
-public Action Cmd_Marine(int c, int args)
-{
-	if (!c) return Plugin_Handled;
-	if (!g_Ready) { Show(c); return Plugin_Handled; }
-	if (!May(c)) { PrintToChat(c, " \x04[KAYTOS]\x01 The sets are for admins and picked players."); return Plugin_Handled; }
-	g_Set[c] = (g_Set[c] + 1) % NSETS; Save(c); Arms(c);
-	PrintToChat(c, " \x04[KAYTOS]\x01 Set: %s.", g_SetName[g_Set[c]]);
-	return Plugin_Handled;
-}
-
 void Show(int c)
 {
 	if (!g_Ready) { PrintToChat(c, " \x04[KAYTOS]\x01 This comes with the next map."); return; }
 	Menu m = new Menu(Handler);
 	char s[64];
 	m.SetTitle("Viewmodel");
-	FormatEx(s, sizeof(s), "Set: %s", g_SetName[g_Set[c]]); if (May(c)) m.AddItem("0", s);
 	FormatEx(s, sizeof(s), "Distance: %s", g_DistName[g_Pos[c][0]]); m.AddItem("1", s);
 	FormatEx(s, sizeof(s), "Side: %s", g_SideName[g_Pos[c][1]]); m.AddItem("2", s);
 	FormatEx(s, sizeof(s), "Height: %s", g_HighName[g_Pos[c][2]]); m.AddItem("3", s);
@@ -393,19 +395,59 @@ public int Handler(Menu m, MenuAction a, int c, int i)
 	if (a == MenuAction_End) delete m;
 	else if (a == MenuAction_Select) {
 		char item[4]; m.GetItem(i, item, sizeof(item)); i = StringToInt(item);
-		if (i == 0 && !May(c)) g_Set[c] = 0;
-		else if (i == 0) { g_Set[c] = (g_Set[c] + 1) % NSETS; Arms(c); }
-		else if (i == 1) g_Pos[c][0] = (g_Pos[c][0] + 1) % ND;
+		if (i == 1) g_Pos[c][0] = (g_Pos[c][0] + 1) % ND;
 		else if (i == 2) g_Pos[c][1] = (g_Pos[c][1] + 1) % NS;
 		else if (i == 3) g_Pos[c][2] = (g_Pos[c][2] + 1) % NH;
 		else if (i == 4) g_Pos[c] = { 1, 1, 1 };
 		else {
-			g_Mode[c] = (g_Mode[c] + 1) % 3;
+			g_Mode[c] = (g_Mode[c] + 1) % 4;
 			int w = GetEntPropEnt(c, Prop_Send, "m_hActiveWeapon");
 			if (w > 0 && w < 2049 && g_OrigRef[w] == EntIndexToEntRef(w)) SetEntProp(w, Prop_Send, "m_nModelIndex", g_OrigModel[w]);
 		}
 		Save(c);
 		Show(c);
+	}
+	return 0;
+}
+
+// writes down for some seconds, every tick, what is sent about the hands
+void Log(int c, int vm, int w, int before, int want)
+{
+	if (--g_Log[c] < 0) return;
+	float v[3], e[3]; GetEntPropVector(c, Prop_Data, "m_vecAbsVelocity", v); GetClientEyePosition(c, e);
+	LogToFileEx(g_LogFile, "t%d m%d set%d before%d want%d seq%d par%d cyc%.3f idle%.3f next%.3f skin%d fx%d v%.0f,%.0f hw%d", GetGameTickCount(), g_Mode[c], g_Set[c], before, want, GetEntProp(vm, Prop_Send, "m_nSequence"), GetEntProp(vm, Prop_Send, "m_nNewSequenceParity"), GetEntPropFloat(vm, Prop_Data, "m_flCycle"), GetEntPropFloat(w, Prop_Send, "m_flTimeWeaponIdle") - GetGameTime(), GetEntPropFloat(c, Prop_Send, "m_flNextAttack") - GetGameTime(), GetEntProp(vm, Prop_Send, "m_nSkin"), GetEntProp(vm, Prop_Send, "m_fEffects"), v[0], v[1], GetEntPropEnt(vm, Prop_Send, "m_hWeapon") == w);
+}
+
+public Action Cmd_Log(int args)
+{
+	BuildPath(Path_SM, g_LogFile, sizeof(g_LogFile), "logs/kt_view.log"); DeleteFile(g_LogFile);
+	for (int c = 1; c <= MaxClients; c++) if (IsClientInGame(c) && !IsFakeClient(c)) g_Log[c] = 1280;
+	return Plugin_Handled;
+}
+
+public Action Cmd_Sets(int c, int args) { if (c) ShowSets(c); return Plugin_Handled; }
+
+void ShowSets(int c)
+{
+	if (!g_Ready) { PrintToChat(c, " \x04[KAYTOS]\x01 This comes with the next map."); return; }
+	if (!May(c)) { PrintToChat(c, " \x04[KAYTOS]\x01 The sets are for admins and picked players."); return; }
+	Menu m = new Menu(SetsHandler);
+	char s[64];
+	m.SetTitle("Sets");
+	for (int i = 0; i < NSETS; i++) { FormatEx(s, sizeof(s), "%s%s", g_SetName[i], g_Set[c] == i ? "  <" : ""); m.AddItem("", s); }
+	if (Owner(c)) m.AddItem("", "Who may use them");
+	m.Display(c, MENU_TIME_FOREVER);
+}
+
+public int SetsHandler(Menu m, MenuAction a, int c, int i)
+{
+	if (a == MenuAction_End) delete m;
+	else if (a == MenuAction_Select) {
+		if (i >= NSETS) { if (Owner(c)) ShowAccess(c, 0); return 0; }
+		if (!May(c)) return 0;
+		g_Set[c] = i;
+		Save(c); Arms(c);
+		ShowSets(c);
 	}
 	return 0;
 }
