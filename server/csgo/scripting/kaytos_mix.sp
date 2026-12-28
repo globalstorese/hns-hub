@@ -27,8 +27,8 @@
 #define HUD_MID 5
 #define HUD_X 0.015
 #define RGB_HEAD 0xC8CDD6
-#define RGB_T 0xFF4A4F
-#define RGB_CT 0x5A96FF
+#define RGB_T 0xFF6B6B
+#define RGB_CT 0x8CBBFF
 #define RGB_WAIT 0xFFC94D
 
 public Plugin myinfo = {
@@ -2118,7 +2118,7 @@ public Action Timer_Hud(Handle t) {
 	g_HudSent = GetGameTime();
 	for (int i = 1; i <= MaxClients; i++) {
 		HudLine(i, HUD_HEAD, HUD_X, 0.02, RGB_HEAD, 1.6, "%s", head);
-		HudLine(i, HUD_T, HUD_X, 0.055, RGB_T, 1.6, "T      %s", tt);
+		HudLine(i, HUD_T, HUD_X, 0.055, RGB_T, 1.6, "T     %s", tt);
 		HudLine(i, HUD_CT, HUD_X, 0.09, RGB_CT, 1.6, "CT   %s", ct);
 	}
 	return Plugin_Continue;
