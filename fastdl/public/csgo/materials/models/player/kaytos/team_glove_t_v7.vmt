@@ -1,0 +1,13 @@
+"VertexLitGeneric"
+{
+	"$basetexture" "models/player/kaytos/team_glove_t_v7"
+	"$bumpmap" "models/player/kaytos/team_glove_normal_v7"
+	"$phong" "1"
+	"$phongdisablehalflambert" "1"
+	"$phongexponent" "14"
+	"$phongboost" ".5"
+	"$phongfresnelranges" "[.3 .6 1]"
+	"$rimlight" "1"
+	"$rimlightexponent" "12"
+	"$rimlightboost" ".15"
+}

@@ -36,6 +36,13 @@ class GS:
                         a=(X[0],X[k-1],X[k]) if fan else ((X[k-2],X[k-1],X[k]) if k%2==0 else (X[k-1],X[k-2],X[k]))
                         if mirror: a=a[::-1]
                         s.tri.setdefault(t,[]).append([(tuple(P[v]),tuple(Nw[n]),(u/tw,w/th),vb[v]) for v,n,u,w in a])
+    def sides(s,which):
+        """surfaces that show their picture mirrored get a mesh of their own: key (picture, mirrored)"""
+        R={}
+        for t,L in s.tri.items():
+            for tr in L:
+                p=np.array([v[0] for v in tr]); u=np.array([v[2] for v in tr]); a,b=u[1]-u[0],u[2]-u[0]; R.setdefault((t,1 if a[0]*b[1]-a[1]*b[0]<0 and s.tex[t][0].lower() in which else 0),[]).append(tr)
+        s.tri=R
     def hide(s,names):
         """bones with the names of CS:GO's arms, far behind the player: arms put on this model follow them and are not seen"""
         s.real=len(s.name); n=len(names); s.name=s.name+list(names); s.par=s.par+[-1]*n; s.val=np.r_[s.val,[[-4000,0,0,0,0,0.]]*n]; s.sc=np.r_[s.sc,[[1/32.]*3+[1/1024.]*3]*n]; s.W=s.world(s.val)
@@ -91,8 +98,8 @@ class GS:
                 v[b][c]+=U('<h',x,o+2+2*min(k,x[o]-1))[0]*s.sc[b][c]
         return s.world(v)
 def write(g,out,name,shift,texn,seqs,events={},pose=None):
-    """texn: picture names per picture; seqs: (label, activity, weight, flags, 1.6 sequence, fade in, fade out)"""
-    base=np.array(shift,float); nb=len(g.name)+1; mats=sorted(g.tri); chk=__import__("zlib").crc32(name.encode())&0x7fffffff
+    """texn: for a mesh its picture names, one for each skin; seqs: (label, activity, weight, flags, 1.6 sequence, fade in, fade out)"""
+    base=np.array(shift,float); nb=len(g.name)+1; mats=sorted(g.tri); fam=len(texn(mats[0])); chk=__import__("zlib").crc32(name.encode())&0x7fffffff
     verts=[];meshes=[]
     for t in mats:
         seen={};idx=[];v0=len(verts)
@@ -167,10 +174,11 @@ def write(g,out,name,shift,texn,seqs,events={},pose=None):
         F(o+32,*lo,*hi); I(o+56,1,len(d)-o); d+=struct.pack('<2h',srcs.index(sn),0); I(o+68,1,1,-1,-1); F(o+104,fi,fo)
         I(o+156,len(d)-o); d+=struct.pack('<%df'%nb,*[1.]*nb)
         for f in (152,160,168,172,184): I(o+f,len(d)-o)
-    al(); to=len(d); d+=bytes(64*len(mats))
-    for i,t in enumerate(mats): st(to+64*i,texn[g.tex[t][0].lower()],to+64*i)
-    co=len(d); d+=bytes(4); st(co,'models\\player\\kaytos\\',0); so=len(d); d+=struct.pack('<%dh'%len(mats),*range(len(mats))); al()
-    I(204,len(mats),to,1,co,len(mats),1,so)
+    al(); to=len(d); d+=bytes(64*len(mats)*fam)
+    for i,t in enumerate(mats):
+        for f,x in enumerate(texn(t)): j=f*len(mats)+i; st(to+64*j,x,to+64*j)
+    co=len(d); d+=bytes(4); st(co,'models\\player\\kaytos\\',0); so=len(d); d+=struct.pack('<%dh'%(len(mats)*fam),*range(len(mats)*fam)); al()
+    I(204,len(mats)*fam,to,1,co,len(mats),fam,so)
     b0=len(d); d+=bytes(16+148+116*len(meshes)); I(232,1,b0); st(b0,'studio',b0); I(b0+4,1,1,16); m=b0+16; d[m:m+64]=b'reference'.ljust(64,b'\0'); I(m+72,len(meshes),148,n,0,0)
     F(m+68,float(np.linalg.norm(P,axis=1).max()))
     for i,(t,v0,nv,idx) in enumerate(meshes):

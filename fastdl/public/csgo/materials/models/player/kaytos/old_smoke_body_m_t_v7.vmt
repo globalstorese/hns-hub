@@ -1,0 +1,5 @@
+"VertexLitGeneric"
+{
+	"$basetexture" "models/player/kaytos/old_smoke_body_m_t_v7"
+	"$halflambert" "1"
+}
