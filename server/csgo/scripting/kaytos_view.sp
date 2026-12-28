@@ -6,7 +6,8 @@
 // weapon (knife, flash, smoke), each with two skins: the game's and the Marine set. A third set is the real one from
 // CS 1.6: its hands, weapons and animations, turned into CS:GO models (tools/shirts/gs2s.py). The choice is kept in a cookie.
 // The sets are for admins and for those a head admin picks with !setaccess (data/kaytos_sets.txt); the position is for everyone.
-// For those who want it finer: sv_competitive_minspec 0 takes away the narrow limits of viewmodel_offset_x/y/z and viewmodel_fov.
+// sv_competitive_minspec must stay 1: it was 0 here for a while, to let viewmodel_offset_x/y/z go further, but that also lets go of
+// cl_bobcycle. Who has that at 0.1 (many have, from old configs) then sees his hands shake 10 times a second when he runs.
 
 #include <sourcemod>
 #include <sdktools>
@@ -17,7 +18,7 @@
 #pragma semicolon 1
 #pragma newdecls required
 
-public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Menu for the viewmodel and the Marine sets", version = "4.4.0", url = "https://kaytos.xyz" };
+public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Menu for the viewmodel and the Marine sets", version = "4.5.0", url = "https://kaytos.xyz" };
 
 #define ND 4
 #define NS 4
@@ -112,8 +113,7 @@ public void OnMapStart()
 public void OnConfigsExecuted()
 {
 	ConVar c = FindConVar("sv_competitive_minspec");
-	if (c != null) c.IntValue = 0;
-	// that also lets go of old, slow network settings in a player's config, so the server asks for good ones itself
+	if (c != null) c.IntValue = 1;
 	if ((c = FindConVar("sv_minrate")) != null && c.IntValue < 196608) c.IntValue = 196608;
 	if ((c = FindConVar("sv_mincmdrate")) != null) c.IntValue = 128;
 	if ((c = FindConVar("sv_minupdaterate")) != null) c.IntValue = 128;
