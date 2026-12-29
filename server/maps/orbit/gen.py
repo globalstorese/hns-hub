@@ -122,12 +122,13 @@ JX,JZ0,JZ1=200,256,416                                               # window of
 for ys in(1,-1):
     y0,y1=(HY,HY+24) if ys>0 else(-HY-24,-HY)
     box(-HX,y0,0,-JX,y1,WALL,**W); box(-JX,y0,0,0,y1,JZ0,**W); box(-JX,y0,JZ1,0,y1,WALL,**W)
-# bands of light along the walls, and a dark foot
+# bands of light along the walls, and a dark foot. Only to look at: nobody catches on them
+TRIM=[]
 for z,h,t in((WALL-16,10,'ob_glow_*'),(176,8,'ob_glow_*'),(0,16,'ob_metal')):
     d=4 if h<16 else 6
-    for a in((-HX,HY-d,z,-(JX if 0 else 0),HY,z+h),(-HX,-HY,z,0,-HY+d,z+h),(-HX,-HY+d,z,-HX+d,-MW//2 if z<WALL-20 and z>20 else HY-d,z+h)): box(*a,top=t,side=t,sc=(1,h/32.))
-    if 20<z<WALL-20: box(-HX,MW//2,z,-HX+d,HY-d,z+h,top=t,side=t,sc=(1,h/32.))
-for s in(-1,1): box(-HX,s*MW//2-6,16,-HX+6,s*MW//2+6,WALL-16,top='ob_star',side='ob_star')
+    for a in((-HX,HY-d,z,-(JX if 0 else 0),HY,z+h),(-HX,-HY,z,0,-HY+d,z+h),(-HX,-HY+d,z,-HX+d,-MW//2 if z<WALL-20 and z>20 else HY-d,z+h)): box(*a,top=t,side=t,sc=(1,h/32.),to=TRIM)
+    if 20<z<WALL-20: box(-HX,MW//2,z,-HX+d,HY-d,z+h,top=t,side=t,sc=(1,h/32.),to=TRIM)
+for s in(-1,1): box(-HX,s*MW//2-6,16,-HX+6,s*MW//2+6,WALL-16,top='ob_star',side='ob_star',to=TRIM)
 # ---- stands: four steps of seats all round behind glass, open to the sky
 D,R=60,34; n=4
 def ring(d0,d1,z0,z1,top,side='ob_dark',inner=None,sc=1.,to=None):
@@ -160,8 +161,8 @@ box(-JX-24,HY+256,JZ0-20,JX+24,HY+272,JZ1+40,top='ob_dark',side='ob_wall_*',sc=1
 box(-JX,HY+24,JZ0-20,JX,HY+256,JZ0,top='ob_deck_*',side='ob_dark'); box(-JX,HY+24,JZ1+4,JX,HY+256,JZ1+40,top='ob_dark',side='ob_dark',bot='ob_metal')
 box(-120,HY+250,JZ1-40,120,HY+256,JZ1-24,top='ob_glow_w',side='ob_glow_w',sc=(1,.5))
 for x in range(-JX+20,JX,40): box(x-3,HY+8,JZ0,x+3,HY+14,JZ1,top='ob_star',side='ob_star')
-ents_cell=[]; box(-JX,HY+16,JZ0,JX,HY+20,JZ1,top='CLIP',side='CLIP',to=world)
-for a in((-JX-20,JZ0-20,JX+20,JZ0),(-JX-20,JZ1,JX+20,JZ1+20),(-JX-20,JZ0,-JX,JZ1),(JX,JZ0,JX+20,JZ1)): box(a[0],HY-8,a[1],a[2],HY,a[3],top='ob_top',side='ob_top')
+ents_cell=[]; box(-JX,HY,JZ0,JX,HY+20,JZ1,top='CLIP',side='CLIP',to=world)
+for a in((-JX-20,JZ0-20,JX+20,JZ0),(-JX-20,JZ1,JX+20,JZ1+20),(-JX-20,JZ0,-JX,JZ1),(JX,JZ0,JX+20,JZ1)): box(a[0],HY-8,a[1],a[2],HY,a[3],top='ob_top',side='ob_top',to=TRIM)
 light(0,HY+140,JZ1-50,'190 200 255 90')
 
 # =============================================================== the middle: a planet and the ring round it
@@ -184,24 +185,22 @@ RI,RO,NS=264,376,24; K=.12; ZR=128
 for i in range(NS//2):                                                # T half: rises to the north. CT is that turned round
     a0,a1=(math.pi/2+math.pi*q/(NS//2) for q in(i,i+1)); P=[(r*math.cos(a),r*math.sin(a)) for r,a in((RI,a0),(RO,a0),(RO,a1),(RI,a1))]; h=lambda x,y:ZR+K*y
     prism(P,lambda x,y:h(x,y)-16,h,top=('ob_top',1.),side='ob_glow_*',bot='ob_ring')
-for a in(110,150,210,250):                                            # legs under it
-    x,y=320*math.cos(math.radians(a)),320*math.sin(math.radians(a)); prism([(x+dx,y+dy) for dx,dy in((-24,-24),(24,-24),(24,24),(-24,24))],0,lambda x,y:ZR-16+K*y)
-def onring(a): return 376*math.cos(math.radians(a)),376*math.sin(math.radians(a))
-leg(-120,350,-72,392,ZR+K*362); ladder(-96,392,'n',ZR+K*362)
-crate(-300,-372,56); crate(-356,-372,40)                                # up to the low end
+for a in(118,155,205,242):                                            # legs under it
+    x,y=320*math.cos(math.radians(a)),320*math.sin(math.radians(a)); prism([(x+dx,y+dy) for dx,dy in((-22,-22),(22,-22),(22,22),(-22,22))],0,lambda x,y:ZR-16+K*y)
+e1=(RO*math.cos(math.radians(105)),RO*math.sin(math.radians(105))); e2=(e1[0]/2,(e1[1]+RO)/2)      # the landing with the ladder grows out of the ring's edge
+prism([e1,e2,(e2[0],400),(e1[0],400)],0,lambda x,y:ZR+K*y); ladder((e1[0]+e2[0])/2,400,'n',ZR+K*400)
+crate(-250,-430,56); crate(-290,-424,40)                                # up to the low end
 # the line between the sides
 for y0,y1 in((-HY+6,-206),(206,HY-6)): box(-8,y0,0,8,y1,1,top='ob_line',side='ob_line',both=False)
 for s in(1,-1): box(-8,s*(HY-4),16,8,s*HY,JZ0-20,top='ob_line',side='ob_line',both=False); box(-8,s*(HY-4),JZ1+20,8,s*HY,WALL,top='ob_line',side='ob_line',both=False)
 
 # =============================================================== T side (CT is the same, turned round)
 # ---- flag: a round pad under the planet on the wall
-prism(ngon(-1200,0,128),0,16,side='ob_metal'); prism(ngon(-1200,0,112),16,24,side='ob_glow_*'); prism(ngon(-1200,0,84),24,32,side='ob_star',top=('ob_deck_*',1.))
-pt('cap_flag_t',-1200,0,33,other='cap_flag_ct')
-# the block behind it, with a ladder
-leg(-HX,-88,-HX+72,88,232); slab(-HX,-96,-HX+80,96,248); box(-HX,-96,0,-HX+72,-88,232); box(-HX,88,0,-HX+72,96,232); ladder(-HX+80,0,'e',248) if 0 else None
-leg(-HX+72,-24,-HX+80,24,232); ladder(-HX+80,0,'e',248)
+FX=-1184; prism(ngon(FX,0,112),0,16,side='ob_metal'); prism(ngon(FX,0,98),16,24,side='ob_glow_*'); prism(ngon(FX,0,74),24,32,side='ob_star',top=('ob_deck_*',1.))
+pt('cap_flag_t',FX,0,33,other='cap_flag_ct')
+leg(-HX,-96,-HX+72,96,232); slab(-HX,-96,-HX+80,96,248); leg(-HX+72,-24,-HX+80,24,232); ladder(-HX+80,0,'e',248)      # the block behind it
 # ---- the north swoosh: starts wide at home, wraps round the middle and runs out thin on the other side
-C=(-190,430); RX,RY=960,500; ZS=160
+C=(-190,430); RX,RY=960,440; ZS=160
 def sw(t):
     a=math.radians(180-118*t); x,y=C[0]+RX*math.cos(a),C[1]+RY*math.sin(a); tx_,ty=RX*math.sin(a),-RY*math.cos(a); L=math.hypot(tx_,ty); w=52+124*math.sin(math.pi*min(1,.30+.70*t))**1.0 if 0 else 60+128*(1-t)**1.15; return x,y,ty/L*-1,tx_/L,w
 NT=22; Q=[]
@@ -219,68 +218,57 @@ for i in(3,7,11,15,19): foot(i)
 xa,xb=Q[0][0][0],Q[0][1][0]; xa,xb=min(xa,xb),max(xa,xb); y0=Q[0][2][1]
 hull([(x,y,z) for x in(xa,xb) for y,z in((y0,0),(y0,ZS),(y0-256,0))],lambda n:'ob_top' if n[2]>.7 else 'ob_hull_*')
 # the star at the thin end: a jump away, on the enemy's side
-xe,ye=Q[-1][2]; xq,yq=Q[-2][2]; L=math.hypot(xe-xq,ye-yq); ux,uy=(xe-xq)/L,(ye-yq)/L
-SX,SY=round(xe+ux*205),round(ye+uy*205)
-T='b'; star4(SX,SY,104,ZS,legs=30); T='r'
-# ladder on the swoosh near the middle
-xm,ym,_,_,wm=sw(.52); 
+SX,SY=430,796
+T='b'; star4(SX,SY,88,ZS,legs=28); T='r'
 # ---- the station: a platform on legs with a block on it, south of the flag line
-slab(-1040,-420,-700,-60,144); 
+slab(-1040,-420,-700,-60,144)
 for a in((-1040,-420,-992,-372),(-748,-420,-700,-372),(-1040,-108,-992,-60),(-748,-108,-700,-60)): leg(*a,128)
-box(-1040,-420,144,-900,-300,216,top='ob_top'); slab(-1048,-428,-892,-292,232)
-ladder(-1016,-60,'n',144); ladder(-724,-420,'s',144); crate(-884,-356,48,144)
-# ---- the moon: a round block close to the ring, with boxes to it
-prism(ngon(-560,60,84),0,104,side=('ob_planet',1.)); prism(ngon(-560,60,92),104,120,side='ob_glow_*'); crate(-704,24,64); crate(-744,30,36)
+box(-1040,-420,144,-900,-300,216); slab(-1040,-420,-900,-300,232); crate(-900,-372,48,144)
+ladder(-1016,-60,'n',144); ladder(-724,-420,'s',144)
+# ---- the moon: a round block close to the ring, boxes to it, and a beam one foot wide from the station
+MX,MY=-560,-40; prism(ngon(MX,MY,92),0,104,side=('ob_planet',1.)); prism(ngon(MX,MY,92),104,120,side='ob_glow_*'); crate(MX-32,45,64); crate(MX+32,45,36)
+hull([(x,y,z+d) for x,z in((-700,144),(MX-85,120)) for y in(-54,-26) for d in(0,-10)],lambda n:'ob_star' if n[2]>.7 else 'ob_glow_*')
 # ---- the big deck in the south west, with a hole to drop through
-z=184
-for a in((-1010,-930,-560,-840),(-1010,-840,-870,-700),(-720,-840,-560,-700),(-1010,-700,-560,-610)): slab(*a,z)
-for a in((-1010,-930,-950,-870),(-620,-930,-560,-870),(-1010,-670,-950,-610),(-620,-670,-560,-610)): leg(*a,z-16)
-ladder(-590,-610,'n',z); ladder(-1010,-900,'w',z); crate(-700,-820,48); 
-box(-1010,-690,z,-910,-610,z+64); slab(-1018,-698,-902,-602,z+80); crate(-890,-668,40,z)
+Z=184
+for a in((-1010,-930,-560,-840),(-1010,-840,-870,-700),(-720,-840,-560,-700),(-1010,-700,-560,-610)): slab(*a,Z)
+for a in((-1010,-930,-950,-870),(-620,-930,-560,-870),(-1010,-670,-950,-610),(-620,-670,-560,-610)): leg(*a,Z-16)
+ladder(-590,-610,'n',Z); ladder(-1010,-900,'w',Z)
+box(-1010,-700,Z,-910,-610,Z+64); slab(-1010,-700,-910,-610,Z+80); crate(-910,-676,40,Z)
 # ---- star pads up the corner behind it
-star4(-1190,-760,92,120,legs=26); star4(-1270,-960,96,176,legs=26); crate(-1226,-640,72); crate(-1154,-626,40)
-# ---- slopes to surf and trick on along the south wall, near the middle
-hull([(x,y,z) for x in(-420,-170) for y,z in((-HY,0),(-HY,112),(-HY+80,0))],lambda n:'ob_planet' if n[1]>.3 else 'ob_hull_*')
-hull([(x,y,z) for y in(-760,-520) for x,z in((-330,0),(-226,0),(-250,88),(-306,88))],lambda n:'ob_top' if n[2]>.9 else 'ob_planet' if abs(n[0])>.3 else 'ob_hull_*')
+star4(-1190,-760,88,120,legs=26); star4(-1256,-950,92,176,legs=26); crate(-1226,-640,72); crate(-1154,-626,40)
+# ---- along the south wall: three steps up to the deck, then slopes to surf near the middle
+box(-560,-HY,0,-470,-HY+64,56); box(-692,-HY,0,-602,-HY+64,112); slab(-822,-HY,-734,-HY+64,164)
+hull([(x,y,z) for x in(-410,-170) for y,z in((-HY,0),(-HY,112),(-HY+80,0))],lambda n:'ob_planet' if n[1]>.3 else 'ob_hull_*')
+hull([(x,y,z) for y in(-760,-530) for x,z in((-330,0),(-226,0),(-250,88),(-306,88))],lambda n:'ob_top' if n[2]>.9 else 'ob_planet' if abs(n[0])>.3 else 'ob_hull_*')
 crate(-440,-620,48)
-# ---- surfs: along the north wall, in from the corner ledge, out over the middle; and one beside the flag that carries up to the ledge
-hull([(x,y,z) for x in(-1050,-330) for y,z in((HY-100,0),(HY-100,36),(HY,204),(HY,0))],lambda n:'ob_planet' if n[2]>.3 else 'ob_hull_*')
-hull([(x,y,z) for y in(200,636) for x,z in((-HX+108,0),(-HX+108,8),(-HX,196),(-HX,0))],lambda n:'ob_planet' if n[2]>.3 else 'ob_hull_*')
-# ---- boosts: about 100 over the last place to stand, too high alone
-slab(-HX,120,-HX+72,330,344); slab(-970,-HY,-790,-HY+76,284); star4(-970,-196,84,332); star4(0,0,96,306,rim='ob_glow_w',both=False)
-# ---- more to trick on
-# the wall with the window
-box(-930,262,0,-760,286,48); box(-930,262,48,-882,286,120); box(-808,262,48,-760,286,120); slab(-934,258,-756,290,136); 
-# two blocks to climb, then stars in the air: from the swoosh or from the blocks up and over to the ring
-leg(-780,384,-676,480,88); slab(-784,380,-672,484,104); leg(-600,544,-500,636,144); slab(-604,540,-496,640,160)
-star4(-560,745,84,216); star4(-335,606,84,264)
-# a ridge to surf on both sides, with a thin top to run on
-hull([(x,y,z) for x in(-410,-170) for y,z in((540,0),(680,0),(598,116),(622,116))],lambda n:'ob_top' if n[2]>.9 else 'ob_planet' if n[2]>.3 else 'ob_hull_*')
 # round pads to hop along the middle, over to the low end of the ring
-for x,y,z in((-100,-760,48),(-150,-660,64),(-96,-566,76),(-150,-470,84)): prism(ngon(x,y,30),0,z-12,side='ob_hull_*'); prism(ngon(x,y,36),z-12,z,side='ob_glow_*')
-# a second deck on the end wall between flag and corner, open below
-slab(-HX,-560,-1270,-330,168); leg(-1310,-560,-1270,-520,152); leg(-1310,-370,-1270,-330,152); ladder(-1290,-330,'n',168); slab(-HX,-560,-1340,-470,216); box(-HX,-556,168,-1344,-474,200)
-# a beam from the station to the moon, one foot wide
-hull([(x,y,z+d) for x,y,z in((-712,-60,144),(-684,-60,144),(-636,28,120),(-608,-4,120)) for d in(0,-10)],lambda n:'ob_star' if n[2]>.7 else 'ob_glow_*')
-# steps on the south wall up to the deck side, and a pipe to run on
-box(-560,-HY,0,-470,-HY+64,64); box(-690,-HY,0,-600,-HY+64,116)
+for x,y,z in((-90,-756,48),(-146,-622,64),(-96,-490,76)): prism(ngon(x,y,36),0,z-12,side='ob_hull_*'); prism(ngon(x,y,36),z-12,z,side='ob_glow_*')
+# ---- north corner: a ledge on each wall, and the two surfs
+slab(-HX,640,-HX+88,960,216); leg(-HX+64,906,-HX+88,954,200); ladder(-HX+88,930,'e',216)
+slab(-HX+88,HY-72,-1080,HY,208); leg(-1110,HY-40,-1080,HY,192)
+hull([(x,y,z) for x in(-1080,-330) for y,z in((HY-92,0),(HY-92,36),(HY,204),(HY,0))],lambda n:'ob_planet' if n[2]>.3 else 'ob_hull_*')
+hull([(x,y,z) for y in(200,640) for x,z in((-HX+108,0),(-HX+108,8),(-HX,232),(-HX,0))],lambda n:'ob_planet' if n[2]>.3 else 'ob_hull_*')
+# ---- inside the swoosh: a wall with a window, two blocks to climb, two stars in the air, a ridge to surf on both sides
+box(-930,262,0,-760,286,48); box(-930,262,48,-882,286,120); box(-808,262,48,-760,286,120); slab(-930,262,-760,286,136)
+crate(-956,420,56); crate(-996,428,40); leg(-900,400,-790,490,88); slab(-900,400,-790,490,104); leg(-820,560,-720,650,144); slab(-820,560,-720,650,160)
+star4(-592,640,84,216); star4(-425,515,84,240)
+hull([(x,y,z) for x in(-325,-110) for y,z in((630,0),(766,0),(686,114),(710,114))],lambda n:'ob_top' if n[2]>.9 else 'ob_planet' if n[2]>.3 else 'ob_hull_*')
+# ---- a second deck on the end wall between flag and corner, open below
+slab(-HX,-560,-1270,-330,168); leg(-1310,-560,-1270,-520,152); leg(-1310,-370,-1270,-330,152); ladder(-1290,-330,'n',168); box(-HX,-560,168,-1344,-470,200); slab(-HX,-560,-1344,-470,216)
+# ---- boosts: about 100 over the last place to stand, too high alone
+slab(-HX,984,-HX+56,HY,316); slab(-1010,-HY,-866,-HY+76,284); star4(-970,-176,76,332); star4(0,0,96,330,th=12,rim='ob_glow_w',both=False)
 # ---- low walls to hide behind and hop over
-box(-540,-300,0,-500,-170,48); box(-560,420,0,-430,460,56); crate(-430,412,40); crate(-820,560,56); crate(-764,572,36)
-# ---- a ledge on the west wall in the north corner
-slab(-HX,640,-HX+88,960,216); leg(-HX,780,-HX+60,820,200); ladder(-HX+60,800,'e',216) if 0 else None
-leg(-HX+80,790,-HX+88,838,200) if 0 else None
-leg(-HX+24,776,-HX+88,824,200); ladder(-HX+88,800,'e',216); crate(-1290,900,56,ZS-160); slab(-HX+88,HY-72,-1080,HY,208); leg(-1110,HY-40,-1080,HY,192)
-
+box(-560,-345,0,-520,-215,48); box(-650,340,0,-530,380,56)
 # ---- the KAYTOS crest on both long walls
 for x in(-620,): 
-    n=np.array([0,-1.,0]); b=box(x-80,HY-3,266,x+80,HY,426,top='ob_dark',side='ob_dark',to=(q:=[]),both=False); b.pl=[(m,d,('ob_crest',np.array([1.,0,0]),np.array([0,0,-1.]),(-(x-80)/.625)%256,(426/.625)%256,.625,.625) if m[1]<-.9 else t) for m,d,t in b.pl]; detail+= [b,b.turned()]
+    n=np.array([0,-1.,0]); b=box(x-80,HY-3,266,x+80,HY,426,top='ob_dark',side='ob_dark',to=(q:=[]),both=False); b.pl=[(m,d,('ob_crest',np.array([1.,0,0]),np.array([0,0,-1.]),(-(x-80)/.625)%256,(426/.625)%256,.625,.625) if m[1]<-.9 else t) for m,d,t in b.pl]; TRIM+= [b,b.turned()]
 # =============================================================== things and people
-for x,y in((-1064,56),(-1064,-56),(-1112,120),(-1112,-120),(-1200,152),(-1200,-152),(-1288,140),(-1288,-140),(-1000,56),(-1000,-40)): pt('x',x,y,38,0,classname='info_player_deathmatch')
+for x,y in((-1130,142),(-1184,142),(-1240,142),(-1044,110),(-1044,50),(-1130,-142),(-1184,-142),(-1240,-142),(-1100,-200),(-1160,-200)): pt('x',x,y,38,0,classname='info_player_deathmatch')
 for x in(-144,-72,0,72,144):
     for y in(HY+80,HY+170): pt('cap_jail_t',x,y,JZ0+38,270,other='cap_jail_ct')
 pt('cap_mid',0,0,300,both=False)
 fl=lambda x,y,z,**k: pt('cap_flash',x,y,z+24,**k); sm=lambda x,y,z,**k: pt('cap_smoke',x,y,z+24,**k)
-fl(0,0,204,both=False); fl(-956,-360,232); fl(SX,SY,ZS); sm(-970,-650,264); sm(-HX+40,900,216); sm(-560,60,120)
+fl(0,0,204,both=False); fl(-970,-360,232); fl(SX,SY,ZS); sm(-960,-655,264); sm(-HX+40,900,216); sm(MX,MY,120)
 for x in(-1250,-900,-550,-200):
     for s in(1,-1): pt('cap_seat',x,s*(HY+64+D*1.5),WALL+R*2+38,270 if s>0 else 90)
 for y in(-560,0,560): pt('cap_seat',-HX-64-D*1.5,y,WALL+R*2+38,0)
@@ -307,6 +295,7 @@ for x in(-300,):
 ents.append(({'classname':'light_environment','origin':'0 0 1000','angles':'0 235 0','pitch':'-56','_light':'225 230 255 72','_diffuse_light':'150 165 245 150','_spread':'4'},None))
 for x,y in((-1000,520),(-420,-880),(-1240,-420)): light(x,y,330,'150 170 255 80')
 
+ents.append(({'classname':'func_illusionary','skin':'-1','targetname':'trim'},TRIM))
 def main():
     kv=lambda e:''.join('"%s" "%s"\n'%i for i in e.items())
     o='{\n'+kv({'classname':'worldspawn','message':'KAYTOS Orbit','skyname':'ktorbit','MaxRange':'8192','mapversion':'220','wad':'/home/claude/orbit/orbit.wad;/home/claude/tools/sdhlt/tools/sdhlt.wad;'})+''.join(b.text() for b in world)+'}\n'
@@ -314,5 +303,5 @@ def main():
     for e,bs in ents: 
         if e['classname'].startswith('info_player'): e={k:v for k,v in e.items() if k!='targetname'}
         o+='{\n'+kv(e)+(''.join(b.text() for b in bs) if bs else '')+'}\n'
-    open('kaytos_capture_orbit.map','w').write(o); print('world',len(world),'detail',len(detail),'ents',len(ents),'star',SX,SY,'tip',Q[-1][2],'ramp',xa,xb,y0)
-main()
+    open('kaytos_capture_orbit.map','w').write(o); globals()['NAMES']=1; print('world',len(world),'detail',len(detail),'ents',len(ents),'star',SX,SY)
+if __name__=='__main__': main()
