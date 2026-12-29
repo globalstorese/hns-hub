@@ -196,7 +196,7 @@ export async function list(db, env) {
   if (env.CASTS) {
     let look = 0;
     for (const r of rows) {
-      if (r.checked || look >= 8) continue;
+      if (r.checked >= 2 || look >= 8) continue;
       look++;
       const s = await stub(env, r.id).stats();
       if (s.running || (!r.ended && now() - r.id < 120)) { r.live = true; continue; }
@@ -204,8 +204,8 @@ export async function list(db, env) {
         if (now() - r.id < 300) continue;
         await stub(env, r.id).wipe(); await db.query('DELETE FROM cg_casts WHERE id = ?', [r.id]); r.gone = true; continue;
       }
-      Object.assign(r, { bytes: s.bytes, secs: s.secs, step: s.step, firstn: s.first, checked: 1 });
-      await db.query('UPDATE cg_casts SET bytes = ?, secs = ?, step = ?, firstn = ?, checked = 1, ended = IF(ended = 0, id + ?, ended) WHERE id = ?', [s.bytes, s.secs, s.step, s.first, s.secs, r.id]);
+      Object.assign(r, { bytes: s.bytes, secs: s.secs, step: s.step, firstn: s.first, checked: 2 });
+      await db.query('UPDATE cg_casts SET bytes = ?, secs = ?, step = ?, firstn = ?, checked = 2, ended = IF(ended = 0, id + ?, ended) WHERE id = ?', [s.bytes, s.secs, s.step, s.first, s.secs, r.id]);
     }
     let total = 0;
     for (const r of rows) {

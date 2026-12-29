@@ -34,7 +34,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Stab (CS:GO)",
 	author = "KAYTOS",
 	description = "Stabs that should hit do hit",
-	version = "1.3.0",
+	version = "1.3.1",
 	url = "https://kaytos.xyz"
 };
 
@@ -230,6 +230,7 @@ public Action Hook_TakeDamage(int victim, int &attacker, int &inflictor, float &
 	if (g_Stabbed[victim]) {
 		GetEntPropVector(victim, Prop_Data, "m_vecAbsVelocity", g_VelBefore[victim]);
 		g_ModBefore[victim] = GetEntPropFloat(victim, Prop_Send, "m_flVelocityModifier");
+		if (g_cvDamage.FloatValue > 0.0) { damage = g_cvDamage.FloatValue; return Plugin_Changed; }        // here too, for what the game tells the stats
 	}
 	return Plugin_Continue;
 }
