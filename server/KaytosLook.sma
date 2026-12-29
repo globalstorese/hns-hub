@@ -43,7 +43,7 @@ public plugin_precache() {
 }
 
 public plugin_init() {
-	register_plugin("KAYTOS Look", "1.0.0", "KAYTOS");
+	register_plugin("KAYTOS Look", "1.0.1", "KAYTOS");
 	g_pShirts = register_cvar("kt_shirts", "1");
 	g_pDamage = register_cvar("kt_stab_damage", "50");       // 0 = as the game has it
 	g_pKeep = register_cvar("kt_stab_keepspeed", "1");
@@ -59,6 +59,7 @@ public plugin_init() {
 	g_hVault = nvault_open("kaytos_look");
 	g_iSync = CreateHudSyncObj();
 	set_task(HUD_EVERY, "taskTimer", TASK_TIMER, .flags = "b");
+	set_task(0.25, "taskHands", TASK_TIMER + 1, .flags = "b");
 }
 public plugin_cfg() g_pWintime = get_cvar_pointer("hns_wintime");
 public plugin_end() if (g_hVault != INVALID_HANDLE) nvault_close(g_hVault);
@@ -115,6 +116,9 @@ hands(id) {
 	if (g_iPlain[id][s]) { new p[64]; formatex(p, charsmax(p), "models/v_%s.mdl", HAND[k]); if (!equal(now, p)) set_entvar(id, var_viewmodel, p); }
 	else if (!equal(now, g_szHand[s][k])) set_entvar(id, var_viewmodel, g_szHand[s][k]);
 }
+
+// a change of team without a new weapon in hand: nothing is deployed, so look by ourselves
+public taskHands() for (new id = 1; id <= MaxClients; id++) if (is_user_alive(id)) hands(id);
 
 public cmdSets(id) {
 	if (!g_bHands) { client_print(id, print_chat, "[KAYTOS] The sets are not on this server yet."); return PLUGIN_HANDLED; }
