@@ -14,6 +14,8 @@ import * as mix from './mix.js';
 import * as bot from './bot.js';
 import * as check from './check.js';
 import * as scan from './scan.js';
+import * as cast from './cast.js';
+export { Cast } from './cast.js';
 import * as hud from './hud.js';
 import * as prize from './prize.js';
 import * as hub from './hub.js';
@@ -90,6 +92,7 @@ async function routeCsgo(request, env, raw, url, method, rest) {
   // 3D live view and round replays (kaytos_live.smx)
   if (method === 'GET' && a === 'mix' && b === 'live' && !c) return mix.live(db);
   if (method === 'GET' && a === 'mix' && b === 'recordings' && !c) return mix.recordings(db);
+  if (method === 'GET' && a === 'demos' && !b) return cast.list(db, cenv);
   if (method === 'GET' && a === 'mix' && b === 'round' && c && rest[3]) return mix.round(db, c, rest[3]);
   if (a === 'teams' || a === 'prize') {
     const me = await player.authPlayer(raw, env, request);
@@ -389,6 +392,10 @@ export default {
     const livePath = request.method === 'GET' ? /^\/api\/(tj|mix|bot)\/live\/?$/.exec(new URL(request.url).pathname) : null;
     if (livePath) {
       try { return await liveCached(env, livePath[1]); } catch (err) { console.error(err); return json({ error: 'Could not load the live game.' }, 500); }
+    }
+    const castPath = new URL(request.url).pathname;
+    if (castPath.startsWith('/api/csgo/cast/')) {
+      try { return await cast.handle(request, env, castPath, () => connect(env)); } catch (err) { console.error(err); return json({ error: 'Something went wrong on the server.' }, 500); }
     }
     let db;
     try {

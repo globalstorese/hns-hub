@@ -185,6 +185,7 @@
     openExternal: async (url) => {
       url = String(url);
       if (/^steam:\/\/connect\/[\w.:-]+$/.test(url)) { location.href = url; return true; }
+      if (/^steam:\/\/rungame\/4465480\/\d+\/\+playcast%20[\w.:/%-]+$/.test(url)) { location.href = url; return true; }   // a demo
       if (/^https:\/\//.test(url)) { window.open(url, '_blank', 'noopener'); return true; }
       return false;
     },

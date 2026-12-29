@@ -11,6 +11,9 @@
   // Own domain: kaytos.xyz and www.kaytos.xyz are attached in the Cloudflare dashboard
   // (Workers & Pages -> kaytos -> Settings -> Domains & Routes), not here: the deploy key may not edit domains.
   "rules": [{ "type": "Text", "globs": ["**/*.sql"], "fallthrough": true }, { "type": "Data", "globs": ["**/*.exe"], "fallthrough": true }],
+  // Demos (GOTV pieces): one small database for each recording
+  "durable_objects": { "bindings": [{ "name": "CASTS", "class_name": "Cast" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Cast"] }],
   "assets": {
     "directory": "../web-dist",
     "run_worker_first": ["/api/*"]
