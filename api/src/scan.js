@@ -11,7 +11,7 @@ import EXE from '../../web/files/KAYTOS_Scan.exe';
 
 // The list of what to look for is only in the database (kt_scan_rules, one line each): K name of a cheat, W word that is
 // only a hint, A name that is fine, D cheat site, V driver cheats use, S word found inside cheats, M movement word, G word of the game.
-const VERSION = '1.2', CODE_SECS = 1800, SCAN_SECS = 7200, ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const VERSION = '1.3', CODE_SECS = 1800, SCAN_SECS = 7200, ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const RESULT = {
   clean: { label: 'Clean', text: 'Nothing was found.' },
   part: { label: 'Clean, game closed', text: 'Nothing was found, but the game was not running, so what is inside it was not checked.' },
@@ -219,7 +219,7 @@ export async function list(db, q, page, me) {
 
 // what everybody may know about it: which parts were looked at and how each went
 const PARTS = [['game', 'The game', ['ingame', 'hidden', 'patched', 'thread', 'gameclosed', 'gamequit', 'nogame', 'restart', 'swapped', 'changedfile', 'otherpc', 'tamper']], ['programs', 'Programs and macros', ['program', 'reads', 'overlay', 'macro']],
-  ['drivers', 'Windows and drivers', ['driver', 'testsign', 'kdebug', 'dma']], ['traces', 'Earlier and deleted programs', ['earlier', 'trace', 'deleted', 'site', 'wiped']], ['files', 'All disks', ['file', 'script', 'download']]];
+  ['drivers', 'Windows and drivers', ['driver', 'testsign', 'kdebug', 'dma']], ['traces', 'Earlier and deleted programs', ['earlier', 'trace', 'deleted', 'opened', 'site', 'browser', 'defender', 'usb', 'wiped']], ['files', 'All disks', ['file', 'script', 'download']]];
 export async function one(db, me, id) {
   await ensure(db);
   const [[r]] = await db.query('SELECT * FROM kt_scan WHERE id = ? AND ended > 0', [int(id)]);
