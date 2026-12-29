@@ -13,7 +13,7 @@
 #pragma newdecls required
 
 public Plugin myinfo = {
-	name = "KAYTOS Shirts (CS:GO)", author = "KAYTOS", description = "Blue KAYTOS shirts for CT, red for T", version = "1.0.0", url = "https://kaytos.xyz"
+	name = "KAYTOS Shirts (CS:GO)", author = "KAYTOS", description = "Blue KAYTOS shirts for CT, red for T", version = "1.1.0", url = "https://kaytos.xyz"
 };
 
 #define MODEL_CT "models/player/custom_player/kaytos/kaytos_ct_v1.mdl"
@@ -38,6 +38,14 @@ public void OnPluginStart()
 	g_cvOn = CreateConVar("kt_shirts", "1", "KAYTOS shirts: CT blue, T red", _, true, 0.0, true, 1.0);
 	HookEvent("player_spawn", Event_Spawn);
 	RegServerCmd("kt_shirts_info", Cmd_Info, "Who wears what");
+	CreateTimer(0.25, Timer_Follow, _, TIMER_REPEAT);
+}
+
+// teams also change without a spawn (the CT who stabs becomes T, teams swap at the end of a round): the shirt follows
+public Action Timer_Follow(Handle t)
+{
+	if (g_Ready) for (int c = 1; c <= MaxClients; c++) if (IsClientInGame(c) && IsPlayerAlive(c)) Dress(GetClientUserId(c));
+	return Plugin_Continue;
 }
 
 public void OnMapStart()
@@ -63,7 +71,12 @@ void Dress(any user)
 	if (team < 2) return;
 	char now[PLATFORM_MAX_PATH];
 	GetClientModel(c, now, sizeof(now));
-	if (!StrEqual(now, team == CS_TEAM_CT ? MODEL_CT : MODEL_T, false)) SetEntityModel(c, team == CS_TEAM_CT ? MODEL_CT : MODEL_T);
+	if (StrEqual(now, team == CS_TEAM_CT ? MODEL_CT : MODEL_T, false)) return;
+	// the size of the player must not change with it (he may be ducked)
+	float mins[3], maxs[3];
+	GetEntPropVector(c, Prop_Send, "m_vecMins", mins); GetEntPropVector(c, Prop_Send, "m_vecMaxs", maxs);
+	SetEntityModel(c, team == CS_TEAM_CT ? MODEL_CT : MODEL_T);
+	SetEntPropVector(c, Prop_Send, "m_vecMins", mins); SetEntPropVector(c, Prop_Send, "m_vecMaxs", maxs);
 }
 
 public Action Cmd_Info(int args)

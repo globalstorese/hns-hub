@@ -18,7 +18,7 @@
 #pragma semicolon 1
 #pragma newdecls required
 
-#define VERSION "1.2.0"
+#define VERSION "1.2.1"
 
 // text on the screen: channels, place and colours (T and CT as on the shirts, a little lighter to read well)
 #define HUD_HEAD 2
@@ -1232,7 +1232,8 @@ void CheckLeave() {
 		g_Leaved = true;
 		ChatAll("Match paused, need \x0B%d\x01 players.", g_TeamSize - n);
 	} else {
-		if (n - g_TeamSize >= 2) g_TeamSize = n;
+		// more players than at the start (also one who came late and makes the teams even): count them from now on
+		if (n - g_TeamSize >= 2 || (n > g_TeamSize && n % 2 == 0)) g_TeamSize = n;
 		char auth[32];
 		for (int i = 1; i <= MaxClients; i++) {
 			if (IsClientInGame(i) && GetClientAuthId(i, AuthId_Steam2, auth, sizeof(auth))) g_LeaveData.Remove(auth);
@@ -1422,7 +1423,8 @@ void PlaceClient(int client) {
 	if (res == Plugin_Handled || res == Plugin_Stop) return;
 	if (team == CS_TEAM_T || team == CS_TEAM_CT) {
 		// In a running mix a (re)joining player waits for the next round, like on 1.6.
-		if (g_Mode == KMODE_MIX) ChangeClientTeam(client, team);
+		// The same in a knife round: nobody comes back to life in it.
+		if (g_Mode == KMODE_MIX || (g_Mode == KMODE_KNIFE && g_State == KSTATE_ENABLED)) ChangeClientTeam(client, team);
 		else JoinTeamAndRespawn(client, team);
 	} else if (GetClientTeam(client) != CS_TEAM_SPECTATOR) {
 		ChangeClientTeam(client, CS_TEAM_SPECTATOR);

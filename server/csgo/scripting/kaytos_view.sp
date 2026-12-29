@@ -20,7 +20,7 @@
 #pragma semicolon 1
 #pragma newdecls required
 
-public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Team sets and a menu for the viewmodel", version = "5.2.0", url = "https://kaytos.xyz" };
+public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Team sets and a menu for the viewmodel", version = "5.2.1", url = "https://kaytos.xyz" };
 
 #define ND 4
 #define NS 4
@@ -67,6 +67,7 @@ public void OnPluginStart()
 	g_Cookie = RegClientCookie("kaytos_view_pos", "Position of hands and weapons", CookieAccess_Private);
 	g_Cookie2 = RegClientCookie("kaytos_view_style", "Style of the sets for CT and T", CookieAccess_Private);
 	HookEvent("player_spawn", Event_Spawn);
+	CreateTimer(0.25, Timer_Follow, _, TIMER_REPEAT);
 	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i)) { OnClientPutInServer(i); if (AreClientCookiesCached(i)) OnClientCookiesCached(i); }
 }
 
@@ -248,6 +249,13 @@ public void Event_Spawn(Event e, const char[] name, bool dont)
 	Gloves(c);
 	SetEntPropString(c, Prop_Send, "m_szArmsModel", g_Arms[Side(c)]);         // before he gets his knife, so that it comes with the right hands
 	CreateTimer(0.3, Timer_Arms, GetClientUserId(c), TIMER_FLAG_NO_MAPCHANGE);
+}
+
+// teams also change without a spawn: the hands follow (knife and grenades do already)
+public Action Timer_Follow(Handle t)
+{
+	if (g_Ready) for (int c = 1; c <= MaxClients; c++) if (IsClientInGame(c) && !IsFakeClient(c) && IsPlayerAlive(c)) Arms(c);
+	return Plugin_Continue;
 }
 
 public Action Timer_Arms(Handle t, int id) { int c = GetClientOfUserId(id); if (c) Arms(c); return Plugin_Stop; }

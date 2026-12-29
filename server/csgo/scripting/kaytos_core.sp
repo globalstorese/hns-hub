@@ -19,7 +19,7 @@
 #pragma semicolon 1
 #pragma newdecls required
 
-#define VERSION "1.2.0"
+#define VERSION "1.3.0"
 
 public Plugin myinfo = {
 	name = "KAYTOS Core (CS:GO)",
@@ -68,6 +68,7 @@ int g_QTTeam;                  // queue team (1/2) that starts as T
 char g_QCap[2][32];
 StringMap g_QTeam;             // SteamID -> queue team 1/2
 StringMap g_QSpec;             // SteamIDs that pressed Spectate on the site
+int g_QDone;                   // the queue mix that ended last: a late answer of the database must not bring it back
 bool g_QLoaded, g_QStarted, g_QPolling, g_QSpecPolling;
 bool g_QReady[2];
 Handle g_hQStart;
@@ -127,6 +128,7 @@ ArrayList g_MStats;            // stat rows: "round\tplayer\tside\t12 stats"
 int g_PendingRound = -1;       // round whose scores are filled in after the mix plugin counted it
 
 public void OnPluginStart() {
+	LoadTranslations("common.phrases");
 	g_cvWhitelist = CreateConVar("kt_whitelist", "0", "1: only whitelisted players and admins may join", _, true, 0.0, true, 1.0);
 	g_cvDbConfig = CreateConVar("kt_db_config", "kaytos", "Entry in databases.cfg to use");
 	AutoExecConfig(true, "kaytos_core");
@@ -186,6 +188,9 @@ public void OnPluginStart() {
 public void OnMapStart() {
 	g_hQStart = null;
 	g_hMapChange = null;
+	// the map was changed in the middle of a mix: the captains can start it again with /ready
+	if (g_QId && g_QStarted) { g_QStarted = false; g_QReady[0] = g_QReady[1] = false; g_QLeave.Clear(); g_QShort[1] = g_QShort[2] = 0; g_QAutoUnpause = false; }
+	g_MixOn = false; g_MixRound = 0; g_Phase = PH_NONE;
 	if (g_DbReady) SyncMaps();
 	ArenaMapStart();
 }
@@ -580,6 +585,7 @@ public void Q_QMatch(Database db, DBResultSet rs, const char[] error, any data) 
 		return;
 	}
 	int id = rs.FetchInt(0);
+	if (id == g_QDone) return;
 	if (id == g_QId) {
 		if (g_QLoaded) QLoadSpec();
 		return;
@@ -737,7 +743,23 @@ public Action KMix_OnPlayerJoin(int client, int &team) {
 			CreateTimer(1.0, Timer_TellSide, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
 			return Plugin_Changed;
 		}
-		return Plugin_Continue;   // a running mix puts him back on his team itself
+		// A running mix puts a player who left back on his team itself. A picked player who was not here when it started is
+		// unknown to it and would only watch: he goes to his own team when a place is free there.
+		if (team == CS_TEAM_SPECTATOR) {
+			int mine = QTeamOf(client), size, here;
+			int now = (mine == g_QTTeam) == (KMix_GetTeamTT() == KTEAM_A) ? CS_TEAM_T : CS_TEAM_CT;
+			StringMapSnapshot snap = g_QTeam.Snapshot();
+			char s[32];
+			for (int i = 0; i < snap.Length; i++) { snap.GetKey(i, s, sizeof(s)); int t; if (g_QTeam.GetValue(s, t) && t == mine) size++; }
+			delete snap;
+			for (int i = 1; i <= MaxClients; i++) if (i != client && IsRealPlayer(i) && GetClientTeam(i) == now) here++;
+			if (here < size) {
+				team = now;
+				ChatAll("\x0B%N\x01 is here now and plays for his team from the next round.", client);
+				return Plugin_Changed;
+			}
+		}
+		return Plugin_Continue;
 	}
 	team = CS_TEAM_SPECTATOR;
 	return Plugin_Changed;
@@ -803,7 +825,9 @@ void QReady(int client) {
 	if (g_QPrize) { PrizeReady(client, true); return; }
 	int c = QCaptain(client);
 	if (c < 0) { Chat(client, "Only the two captains can type /ready."); return; }
-	if (g_QReady[c]) return;
+	// both ready, but nothing runs (somebody stopped the knife round): /ready starts it again
+	bool again = g_QReady[0] && g_QReady[1] && g_hQStart == null && KMix_GetMode() != KMODE_KNIFE;
+	if (g_QReady[c] && !again) return;
 	g_QReady[c] = true;
 	QSaveReady();
 	int missing = QMissing();
@@ -912,6 +936,7 @@ public void Q_QSpec(Database db, DBResultSet rs, const char[] error, int id) {
 }
 
 void QClear(const char[] msg) {
+	if (g_QId) g_QDone = g_QId;
 	g_QId = 0;
 	g_QLoaded = false;
 	g_QStarted = false;
@@ -1373,10 +1398,12 @@ public void KMix_OnMatchFinished(int winnerSide) {
 	g_Phase = PH_NONE;
 	LiveEvent("mix_end", 0, 0, a > b ? "Team A won" : b > a ? "Team B won" : "Draw");
 	if (g_QId && g_QStarted && g_QPrize) {
-		PrizeFinish(a > b ? 1 : b > a ? 2 : 0);
+		// "a" is the team that started as T, and that can be team 2: the prize goes to the team that really won
+		PrizeFinish(a == b ? 0 : a > b ? g_QTTeam : 3 - g_QTTeam);
 		QClear("The prize match is over - thanks for playing! The server is open again.");
 	} else if (g_QId && g_QStarted) {
-		QSetState("done", a > b ? "Team A won" : b > a ? "Team B won" : "Draw");
+		// the mix calls the team that started as T "A"; on the site A and B are the teams the captains picked
+		QSetState("done", a == b ? "Draw" : (a > b) == (g_QTTeam == 1) ? "Team A won" : "Team B won");
 		QClear("The queue mix is over - thanks for playing! The server is open again.");
 	}
 }

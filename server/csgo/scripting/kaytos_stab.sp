@@ -34,7 +34,7 @@ public Plugin myinfo = {
 	name = "KAYTOS Stab (CS:GO)",
 	author = "KAYTOS",
 	description = "Stabs that should hit do hit",
-	version = "1.2.0",
+	version = "1.3.0",
 	url = "https://kaytos.xyz"
 };
 
@@ -82,7 +82,13 @@ int g_StabId, g_LastId[MAXPLAYERS + 1];
 float g_LastAt[MAXPLAYERS + 1];
 ConVar g_cvLog;
 
-ConVar g_cvOn, g_cvReach, g_cvDebug, g_cvFfa;
+ConVar g_cvOn, g_cvReach, g_cvDebug, g_cvFfa, g_cvDamage, g_cvKeep;
+
+// Every stab takes the same (front or back), and the one who is stabbed keeps his speed.
+bool g_Stabbed[MAXPLAYERS + 1];
+float g_VelBefore[MAXPLAYERS + 1][3], g_ModBefore[MAXPLAYERS + 1];
+int g_TestA, g_TestV, g_TestN, g_TestHp;
+bool g_TestLeft, g_TestClick;
 
 public APLRes AskPluginLoad2(Handle self, bool late, char[] error, int len) { KIo_Optional(); return APLRes_Success; }
 
@@ -97,6 +103,9 @@ public void OnPluginStart()
 	RegAdminCmd("sm_stabs", Cmd_Report, ADMFLAG_GENERIC, "Sum up the recorded stabs of this month");
 	RegServerCmd("kt_stabreport", Cmd_ReportServer, "Sum up the recorded stabs of this month");
 	RegServerCmd("kt_stabinfo", Cmd_Info, "How many stabs hit, and how many ghost stabs were saved");
+	g_cvDamage = CreateConVar("kt_stab_damage", "50", "Health a stab takes, front and back (0 = like the game: 65 and 180)", _, true, 0.0, true, 200.0);
+	g_cvKeep = CreateConVar("kt_stab_keepspeed", "1", "1 = being stabbed does not slow or push you", _, true, 0.0, true, 1.0);
+	RegServerCmd("kt_stabtest", Cmd_Test, "Bots stab each other and the console shows health and speed. Only with nobody playing");
 	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i)) OnClientPutInServer(i);
 }
 
@@ -124,6 +133,88 @@ public void OnClientPutInServer(int client)
 	g_LastId[client] = 0;
 	SDKHook(client, SDKHook_TraceAttack, Hook_TraceAttack);
 	SDKHook(client, SDKHook_OnTakeDamage, Hook_TakeDamage);
+	SDKHook(client, SDKHook_OnTakeDamageAlive, Hook_DamageAlive);
+	SDKHook(client, SDKHook_OnTakeDamagePost, Hook_DamagePost);
+	g_Stabbed[client] = false;
+}
+
+bool IsStab(int victim, int attacker, int inflictor)
+{
+	return attacker > 0 && attacker <= MaxClients && attacker != victim && IsClientInGame(attacker) && (inflictor == attacker || inflictor == -1) && KnifeInHand(attacker) != -1;
+}
+
+// the last word on the damage, after the game's own sums
+public Action Hook_DamageAlive(int victim, int &attacker, int &inflictor, float &damage, int &damagetype)
+{
+	if (damage <= 0.0 || g_cvDamage.FloatValue <= 0.0 || !IsStab(victim, attacker, inflictor)) return Plugin_Continue;
+	damage = g_cvDamage.FloatValue;
+	return Plugin_Changed;
+}
+
+public void Hook_DamagePost(int victim, int attacker, int inflictor, float damage, int damagetype)
+{
+	if (!g_Stabbed[victim]) return;
+	g_Stabbed[victim] = false;
+	if (!g_cvKeep.BoolValue || !IsPlayerAlive(victim)) return;
+	SetEntPropFloat(victim, Prop_Send, "m_flVelocityModifier", g_ModBefore[victim]);
+	float v[3];
+	GetEntPropVector(victim, Prop_Data, "m_vecAbsVelocity", v);
+	if (GetVectorDistance(v, g_VelBefore[victim]) > 0.1) TeleportEntity(victim, NULL_VECTOR, NULL_VECTOR, g_VelBefore[victim]);
+}
+
+// ---- test: a bot stabs another bot four times: left and right click, front and back
+public Action Cmd_Test(int args)
+{
+	int people;
+	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i) && !IsFakeClient(i) && GetClientTeam(i) > 1) people++;
+	if (people > 1) { PrintToServer("[kt_stab] people are playing"); return Plugin_Handled; }
+	g_TestA = g_TestV = 0;
+	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i) && IsFakeClient(i) && !IsClientSourceTV(i) && IsPlayerAlive(i)) { if (GetClientTeam(i) == 3 && !g_TestA) g_TestA = i; else if (GetClientTeam(i) == 2 && !g_TestV) g_TestV = i; }
+	if (!g_TestA || !g_TestV) { PrintToServer("[kt_stab] needs a living bot on each side"); return Plugin_Handled; }
+	g_TestN = 0;
+	CreateTimer(1.5, T_Test, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
+	return Plugin_Handled;
+}
+
+public Action T_Test(Handle t)
+{
+	int a = g_TestA, v = g_TestV;
+	if (g_TestN >= 4 || !IsClientInGame(a) || !IsClientInGame(v) || !IsPlayerAlive(a) || !IsPlayerAlive(v) || KnifeInHand(a) == -1) { g_TestClick = false; PrintToServer("[kt_stab] test over after %d", g_TestN); return Plugin_Stop; }
+	g_TestLeft = g_TestN % 2 == 0;
+	g_TestClick = true;
+	g_TestN++;
+	return Plugin_Continue;
+}
+
+void TestStep(int client, int &buttons)
+{
+	g_TestClick = false;
+	int v = g_TestV;
+	if (!IsClientInGame(v) || !IsPlayerAlive(v)) return;
+	bool back = g_TestN > 2;
+	float at[3], ang[3], see[3], vel[3];
+	GetClientAbsOrigin(client, at);
+	GetClientEyeAngles(client, ang);
+	ang[0] = 0.0;
+	GetAngleVectors(ang, vel, NULL_VECTOR, NULL_VECTOR);
+	at[0] += vel[0] * 40.0; at[1] += vel[1] * 40.0; at[2] += 4.0;
+	see = ang; if (!back) see[1] += 180.0;
+	vel[0] *= 300.0; vel[1] *= 300.0; vel[2] = 0.0;
+	SetEntityHealth(v, 100);
+	SetEntPropFloat(v, Prop_Send, "m_flVelocityModifier", 1.0);
+	TeleportEntity(v, at, see, vel);
+	g_TestHp = 100;
+	buttons |= g_TestLeft ? IN_ATTACK : IN_ATTACK2;
+	RequestFrame(TestShow, back);
+}
+
+public void TestShow(any back)
+{
+	int v = g_TestV;
+	if (!IsClientInGame(v)) return;
+	float vel[3];
+	GetEntPropVector(v, Prop_Data, "m_vecAbsVelocity", vel);
+	PrintToServer("[kt_stab] test %s click, %s: health %d -> %d, speed 300 -> %.1f, slowdown %.2f", g_TestLeft ? "left" : "right", back ? "back" : "front", g_TestHp, GetClientHealth(v), SquareRoot(vel[0] * vel[0] + vel[1] * vel[1]), GetEntPropFloat(v, Prop_Send, "m_flVelocityModifier"));
 }
 
 public Action Hook_TraceAttack(int victim, int &attacker, int &inflictor, float &damage, int &damagetype, int &ammotype, int hitbox, int hitgroup)
@@ -135,6 +226,11 @@ public Action Hook_TraceAttack(int victim, int &attacker, int &inflictor, float 
 public Action Hook_TakeDamage(int victim, int &attacker, int &inflictor, float &damage, int &damagetype)
 {
 	if (attacker > 0 && attacker <= MaxClients && attacker != victim && IsEnemy(attacker, victim)) { g_HitSomeone[attacker] = true; g_HitWho[attacker] = victim; }
+	g_Stabbed[victim] = damage > 0.0 && IsStab(victim, attacker, inflictor);
+	if (g_Stabbed[victim]) {
+		GetEntPropVector(victim, Prop_Data, "m_vecAbsVelocity", g_VelBefore[victim]);
+		g_ModBefore[victim] = GetEntPropFloat(victim, Prop_Send, "m_flVelocityModifier");
+	}
 	return Plugin_Continue;
 }
 
@@ -169,6 +265,11 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 	if (!IsPlayerAlive(client)) return Plugin_Continue;
 	int w = KnifeInHand(client);
 	if (w != -1) g_NextBefore[client] = GetEntPropFloat(w, Prop_Send, "m_flNextSecondaryAttack");
+	if (g_TestClick && client == g_TestA) TestStep(client, buttons);
+	if (w == -1) return Plugin_Continue;
+	// no light slash: the left button is a stab too, and the player's own game does not start a slash either
+	if (GetEntPropFloat(w, Prop_Send, "m_flNextPrimaryAttack") < GetGameTime() + 1000.0) SetEntPropFloat(w, Prop_Send, "m_flNextPrimaryAttack", GetGameTime() + 100000.0);
+	if (buttons & IN_ATTACK) { buttons = (buttons & ~IN_ATTACK) | IN_ATTACK2; return Plugin_Changed; }
 	return Plugin_Continue;
 }
 
