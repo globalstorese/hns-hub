@@ -39,6 +39,7 @@ async function ensure(db) {
   await db.query("CREATE TABLE IF NOT EXISTS kt_scan_here (steamid VARCHAR(32) NOT NULL PRIMARY KEY, code CHAR(8) NOT NULL DEFAULT '', ip CHAR(64) NOT NULL DEFAULT '', seen INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4");
   await db.query("CREATE TABLE IF NOT EXISTS kt_scan_proof (id INT UNSIGNED NOT NULL PRIMARY KEY, steamid VARCHAR(32) NOT NULL, at INT UNSIGNED NOT NULL, map VARCHAR(64) NOT NULL DEFAULT '', length_ms INT UNSIGNED NOT NULL DEFAULT 0, players TEXT NOT NULL, done TINYINT NOT NULL DEFAULT 0, KEY steamid (steamid, at)) DEFAULT CHARSET=utf8mb4");
   await db.query('CREATE TABLE IF NOT EXISTS kt_scan_frames (proof INT UNSIGNED NOT NULL, steamid VARCHAR(35) NOT NULL, chunk SMALLINT UNSIGNED NOT NULL, data MEDIUMTEXT NOT NULL, PRIMARY KEY (proof, steamid, chunk)) DEFAULT CHARSET=ascii');
+  await db.query("ALTER TABLE kt_scan_here ADD COLUMN game VARCHAR(8) NOT NULL DEFAULT 'CS:GO'").catch(() => {});      // which of our servers he is on; there already after the first time
   // who was asked to scan (!scan on the server, kaytos_pcscan)
   await db.query(`CREATE TABLE IF NOT EXISTS kt_scan_ask (steamid VARCHAR(32) NOT NULL PRIMARY KEY, name VARCHAR(64) NOT NULL DEFAULT '', by_name VARCHAR(64) NOT NULL DEFAULT '',
     by_id VARCHAR(32) NOT NULL DEFAULT '', at INT UNSIGNED NOT NULL DEFAULT 0) DEFAULT CHARSET=utf8mb4`);
@@ -175,8 +176,9 @@ async function proofs(db, row, d) {
     else if (files > 300000 * (secs + 2)) add(1, 'tamper', 'The disks were searched faster than a PC can do that. This result can not be trusted', `${files} files in ${secs} seconds`);
   }
   const on = here && Number(run.here) && Number(here.seen) >= begun + 15;      // he was on the server when it started and also after that
-  if (on && d.game !== 'CS:GO') add(1, 'otherpc', 'He was playing on our server during the scan, but CS:GO was not running on this PC', 'Was another PC scanned?');
-  if (on && d.game === 'CS:GO') add(0, 'server', String(d.server || '').split(' ').includes(here.code) ? 'The game on this PC is the one that is on our server' : "The code of our server was not found in the game. That can happen when the game's console is switched off");
+  const hg = (here && here.game) || 'CS:GO';
+  if (on && d.game !== hg) add(1, 'otherpc', `He was playing on our ${hg} server during the scan, but ${hg} was not running on this PC`, 'Was another PC scanned?');
+  if (on && d.game === hg) add(0, 'server', String(d.server || '').split(' ').includes(here.code) ? 'The game on this PC is the one that is on our server' : "The code of our server was not found in the game. That can happen when the game's console is switched off");
   if (on && run.ip && here.ip && run.ip !== here.ip) add(1, 'otherpc', 'This PC has another internet address than the player on our server', 'Another PC, or a VPN');
   if (ask && Number(ask.at) <= begun && begun - Number(ask.at) < 86400) { const m = Math.floor((begun - Number(ask.at)) / 60); add(0, 'asked', `The scan was started ${m < 1 ? 'right away' : m + ' min'} after he was asked`, m > 5 ? 'That is long enough to delete something. Look at the earlier programs' : ''); }
   return f;
@@ -278,7 +280,9 @@ export async function ofPlayer(db, steamid) {
   await ensure(db);
   const id = normalSteam(steamid); if (!id) throw new HttpError(400, 'This is not a SteamID.');
   const [rows] = await db.query('SELECT id, ended, game, result FROM kt_scan WHERE steamid = ? AND ended > 0 ORDER BY ended DESC LIMIT 1', [id]);
-  const c = await check(db, id).then((x) => ({ id: x.overall.id, label: x.overall.label })).catch(() => null);
+  // both servers: the one that knows more about him, and the less human of the two
+  const two = (await Promise.all(['csgo', 'cs16'].map((g) => check(db, id, g).then((x) => x.overall).catch(() => null)))).filter(Boolean).sort((x, y) => (y.id !== 'none') - (x.id !== 'none') || y.score - x.score);
+  const c = two[0] ? { id: two[0].id, label: two[0].label } : null;
   return { scan: rows[0] ? { id: rows[0].id, at: Number(rows[0].ended), result: rows[0].result, label: (RESULT[rows[0].result] || RESULT.look).label } : null, checker: c };
 }
 

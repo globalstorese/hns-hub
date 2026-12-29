@@ -1,11 +1,15 @@
-// The Checker page: how exactly a player hops, gstrafes and stabs on the CS:GO server, next to the server's bots
-// (kaytos_check.smx counts into cg_check). It says what looks human and what does not, and why. It is a hint for
+// The Checker page: how exactly a player hops, gstrafes and stabs on our servers. CS:GO: next to the server's bots
+// (kaytos_check.smx counts into cg_check). CS 1.6: next to what a script would do (KaytosCheck.amxx, kt_check). It says what looks human and what does not, and why. It is a hint for
 // people to look closer, never a proof, and nothing happens to a player because of it.
 import { HttpError, now } from './db.js';
 import { normalSteam } from './player.js';
 import { avatarsFor } from './avatars.js';
 
-const TICK = 1000 / 128;                       // ms
+// what a step of the game is called, how long it is, and who the machine is that he is compared with
+const GO = { name: 'CS:GO', t: 'cg_', step: 'tick', ms: 1000 / 128, who: 'the bots', reach: (p) => `the bots reach ${p || 97}%` };
+const OLD = { name: 'CS 1.6', t: 'kt_', step: 'frame', ms: 10, who: 'a script', reach: () => 'only a script reaches 100%' };
+export const gameOf = (g) => (g === 'cs16' ? OLD : GO);
+const sec = (g, n) => Math.round(n * g.ms);
 export const MIN = { bhop: 40, gs: 40, stab: 25 };
 const DAYS = 60;
 
@@ -44,26 +48,26 @@ const LEVEL = [
 ];
 const level = (s) => [...LEVEL].reverse().find((l) => s >= l.from);
 
-export function judgeMoves(kind, m, bot, net, was) {
+export function judgeMoves(kind, m, bot, net, was, g = GO) {
   const [one, many, key] = word[kind], r = [], need = MIN[kind];
   const bad = (text) => r.push({ kind: 'bad', text }), ok = (text) => r.push({ kind: 'ok', text }), info = (text) => r.push({ kind: 'info', text });
   if (m.n < need) return { ready: false, need, have: m.n, score: 0, label: 'Not enough yet', id: 'none', reasons: [{ kind: 'info', text: `${m.n} of ${need} ${many} counted so far. With fewer than that, luck counts for too much.` }] };
   let s = 0;
   const lo = 100 * low(m.perfect, m.n);
-  if (lo >= 88) { s += 45; bad(`${m.pct}% of ${m.n} ${many} are perfect. The window is one tick, ${TICK.toFixed(1)} ms, and the bots reach ${bot.pct || 97}%.`); }
-  else if (lo >= 75) { s += 32; bad(`${m.pct}% perfect over ${m.n} tries is close to the bots (${bot.pct || 97}%).`); }
-  else if (lo >= 60) { s += 18; info(`${m.pct}% perfect is a lot for a window of ${TICK.toFixed(1)} ms.`); }
+  if (lo >= 88) { s += 45; bad(`${m.pct}% of ${m.n} ${many} are perfect. The window is one ${g.step}, ${g.ms.toFixed(1)} ms, and ${g.reach(bot.pct)}.`); }
+  else if (lo >= 75) { s += 32; bad(`${m.pct}% perfect over ${m.n} tries is close to ${g.who}${g === GO ? ` (${bot.pct || 97}%)` : ''}.`); }
+  else if (lo >= 60) { s += 18; info(`${m.pct}% perfect is a lot for a window of ${g.ms.toFixed(1)} ms.`); }
   else if (m.pct < 45) ok(`Only ${m.pct}% are perfect. The rest come early or late, as they do with a human hand.`);
   else ok(`${m.pct}% perfect is good, and there are still plenty of misses.`);
 
   // one single press that always fits: nobody's hand is that exact
   const solo = 100 * low(m.solo, m.perfect);
   if (m.pct >= 55 && m.perfect >= 20 && solo >= 65) {
-    s += 38; bad(`${m.soloPct}% of the perfect ones come from one single ${key} press. A hand is off by about 10 to 15 ms, so one press hits a window of ${TICK.toFixed(1)} ms about every third or fourth time.`);
+    s += 38; bad(`${m.soloPct}% of the perfect ones come from one single ${key} press. A hand is off by about 10 to 15 ms, so one press hits a window of ${g.ms.toFixed(1)} ms about every third or fourth time.`);
   } else if (m.presses >= 3 && !(m.even >= 88 && m.gapN >= 60)) { s -= 15; ok(`${m.presses} ${key} presses per landing, unevenly spaced. That is how a scroll wheel looks, and it makes many perfect ones possible.`); }
   // presses like a clock: a script that taps the key by itself
   if (m.gapN >= 60 && m.presses >= 3 && m.even >= 88) {
-    s += m.even >= 95 ? 45 : 30; bad(`The ${key} presses come like a clock: ${m.even}% exactly ${m.evenGap} ticks apart. A wheel or a finger is never that even, a script is.`);
+    s += m.even >= 95 ? 45 : 30; bad(`The ${key} presses come like a clock: ${m.even}% exactly ${m.evenGap} ${g.step}s apart. A wheel or a finger is never that even, a script is.`);
   }
   if (m.streak >= 25 && m.pct >= 70) { s += 12; bad(`${m.streak} perfect ones in a row was the longest run.`); }
   else if (m.streak >= 8) info(`Longest run of perfect ones: ${m.streak}.`);
@@ -76,20 +80,20 @@ export function judgeMoves(kind, m, bot, net, was) {
   return out;
 }
 
-export function judgeStabs(m, bot, net) {
+export function judgeStabs(m, bot, net, g = GO) {
   const r = [], need = MIN.stab, bad = (text) => r.push({ kind: 'bad', text }), ok = (text) => r.push({ kind: 'ok', text }), info = (text) => r.push({ kind: 'info', text });
   if (m.n < need) return { ready: false, need, have: m.n, score: 0, label: 'Not enough yet', id: 'none', reasons: [{ kind: 'info', text: `${m.n} of ${need} stabs near an enemy counted so far.` }] };
   let s = 0;
   const fast = 100 * low(m.fast, m.fresh);
   if (m.fresh < 15) info(`Only ${m.fresh} stabs where the enemy had just come within reach, so the timing says little yet.`);
-  else if (fast >= 60) { s += 48; bad(`${m.fastPct}% of the stabs come within 2 ticks (16 ms) after the enemy gets into reach. People need about 150 to 250 ms to react, and guessing it right hits that only now and then.`); }
-  else if (fast >= 40) { s += 28; bad(`${m.fastPct}% of the stabs come within 16 ms after the enemy gets into reach. Good timing does that sometimes, rarely this often.`); }
+  else if (fast >= 60) { s += 48; bad(`${m.fastPct}% of the stabs come within 2 ${g.step}s (${sec(g, 2)} ms) after the enemy gets into reach. People need about 150 to 250 ms to react, and guessing it right hits that only now and then.`); }
+  else if (fast >= 40) { s += 28; bad(`${m.fastPct}% of the stabs come within ${sec(g, 2)} ms after the enemy gets into reach. Good timing does that sometimes, rarely this often.`); }
   else ok(`The stabs are spread out in time: ${m.fastPct}% come right when the enemy gets into reach, the others earlier or later.`);
   const early = pct(m.early, m.n);
   if (m.n >= 30 && early < 3 && m.fresh >= 15) { s += 14; bad(`Almost never too early: ${m.early} of ${m.n} stabs were out of reach. Someone who guesses stabs too early quite often.`); }
   else if (early >= 8) { s -= 10; ok(`${early}% of the stabs were too early, out of reach. A knife bot does not make that mistake.`); }
-  if (m.back >= 3 && pct(m.back, m.n) >= 6) { s += 45; bad(`${m.back} times the view snapped onto the enemy, stabbed, and jumped back to where it was within 3 ticks. A mouse does not do that by itself.`); }
-  else if (pct(m.snaps, m.n) >= 30) { s += 26; bad(`${m.snaps} of ${m.n} stabs had the view turn more than 25° onto the enemy in the last 16 ms.`); }
+  if (m.back >= 3 && pct(m.back, m.n) >= 6) { s += 45; bad(`${m.back} times the view snapped onto the enemy, stabbed, and jumped back to where it was within 3 ${g.step}s. A mouse does not do that by itself.`); }
+  else if (pct(m.snaps, m.n) >= 30) { s += 26; bad(`${m.snaps} of ${m.n} stabs had the view turn more than 25° onto the enemy in the last ${sec(g, 2)} ms.`); }
   else if (m.snaps) info(`${m.snaps} quick flicks onto the enemy, which is normal for good players.`);
   if (m.onBody < 60) ok(`The aim is ${m.aim}° beside the enemy on average. A bot is right on him.`);
   connection(net, info, true);
@@ -109,27 +113,30 @@ function done(score, reasons, n, need) {
   return { ready: true, score, id: l.id, label: l.label, sure: n >= need * 6 ? 'high' : n >= need * 2.5 ? 'medium' : 'low', reasons };
 }
 
-export function overall(parts) {
+export function overall(parts, g = GO) {
   const ready = parts.filter((p) => p.ready);
-  if (!ready.length) return { id: 'none', label: 'Not enough yet', score: 0, text: 'Play a while on the CS:GO server and look again. Every bhop, gstrafe and stab there is counted.' };
+  if (!ready.length) return { id: 'none', label: 'Not enough yet', score: 0, text: `Play a while on the ${g.name} server and look again. Every bhop, gstrafe and stab there is counted.` };
   const top = ready.reduce((a, b) => (b.score > a.score ? b : a)), l = top.score < 25 && ready.some((p) => p.id === 'good') ? LEVEL[1] : level(top.score);
   const what = { human: 'Nothing here looks like a script. The numbers have the mistakes a human makes.', good: 'Strong numbers, and they still have the mistakes a human makes.',
     odd: 'Some of this is hard to do by hand. It can still be real, so somebody should watch him play.', bot: 'This looks more like a script than like a hand. It is no proof: an admin should watch him play before anything happens.' }[l.id];
   return { id: l.id, label: l.label, score: top.score, text: what };
 }
 
+// a script that presses once, in the right frame, every time
+const SCRIPT = { 0: 100, 1: 100, 10: 100, 11: 100, 12: 100, 26: 100, 40: 100, 41: 100, 50: 100, 51: 100, 52: 100, 66: 100 };
 function sum(rows) { const c = {}; for (const r of rows) { const k = Number(r.k), n = Number(r.n); c[k] = k >= 200 ? Math.max(c[k] || 0, n) : (c[k] || 0) + n; } return c; }
 const NONE = (err) => { if (/doesn't exist|ER_NO_SUCH_TABLE/i.test(String(err && (err.message + err.code)))) return [[]]; throw err; };
 
-export async function list(db, query) {
+export async function list(db, query, game) {
+  const T = gameOf(game).t;
   const q = String(query || '').trim().slice(0, 64);
   const like = '%' + q.replace(/[\\%_]/g, (c) => '\\' + c) + '%', id = normalSteam(q);
-  const [rows] = await db.query(`SELECT w.steamid, w.name, w.updated, SUM(IF(c.k IN (0, 40, 80), c.n, 0)) AS n FROM cg_check_who w JOIN cg_check c ON c.steamid = w.steamid
+  const [rows] = await db.query(`SELECT w.steamid, w.name, w.updated, SUM(IF(c.k IN (0, 40, 80), c.n, 0)) AS n FROM ${T}check_who w JOIN ${T}check c ON c.steamid = w.steamid
     WHERE w.steamid <> 'BOT' ${q ? 'AND (w.name LIKE ? OR w.steamid = ?)' : ''} GROUP BY w.steamid, w.name, w.updated ORDER BY w.updated DESC LIMIT 12`, q ? [like, id || '-'] : []).catch(NONE);
   const found = rows.map((r) => ({ id: r.steamid, name: r.name || 'Player', n: Number(r.n) }));
   // known on the site, but nothing counted yet
   if (q && found.length < 8) {
-    const [more] = await db.query('SELECT steamid, name FROM cg_players WHERE name LIKE ? OR steamid = ? ORDER BY last_seen DESC LIMIT 8', [like, id || '-']).catch(NONE);
+    const [more] = await db.query(`SELECT steamid, name FROM ${T}players WHERE name LIKE ? OR steamid = ? ORDER BY last_seen DESC LIMIT 8`, [like, id || '-']).catch(NONE);
     const [acc] = await db.query("SELECT steamid, name FROM kt_accounts WHERE name <> '' AND (name LIKE ? OR steamid = ?) ORDER BY last_login DESC LIMIT 8", [like, id || '-']).catch(NONE);
     for (const r of [...more, ...acc]) if (!found.some((f) => f.id === r.steamid)) found.push({ id: r.steamid, name: r.name || 'Player', n: 0 });
     found.length = Math.min(found.length, 12);
@@ -139,26 +146,29 @@ export async function list(db, query) {
   return { players: found };
 }
 
-export async function check(db, steamid) {
+export async function check(db, steamid, game) {
+  const base = gameOf(game), T = base.t;
   const id = normalSteam(steamid);
   if (!id) throw new HttpError(400, 'This is not a SteamID.');
   const day = Math.floor(now() / 86400);
-  const [rows] = await db.query('SELECT steamid, day, k, n FROM cg_check WHERE steamid = ? AND day > ?', [id, day - DAYS]).catch(NONE);
-  const [bots] = await db.query("SELECT k, IF(k >= 200, MAX(n), SUM(n)) AS n FROM cg_check WHERE steamid = 'BOT' AND day > ? GROUP BY k", [day - 14]).catch(NONE);
-  const [[who]] = await db.query('SELECT name, updated FROM cg_check_who WHERE steamid = ?', [id]).catch(() => [[null]]);
-  const [[pl]] = await db.query('SELECT name FROM cg_players WHERE steamid = ?', [id]).catch(() => [[null]]);
+  const [rows] = await db.query(`SELECT steamid, day, k, n FROM ${T}check WHERE steamid = ? AND day > ?`, [id, day - DAYS]).catch(NONE);
+  const [bots] = await db.query(`SELECT k, IF(k >= 200, MAX(n), SUM(n)) AS n FROM ${T}check WHERE steamid = 'BOT' AND day > ? GROUP BY k`, [day - 14]).catch(NONE);
+  const [[who]] = await db.query(`SELECT name, updated FROM ${T}check_who WHERE steamid = ?`, [id]).catch(() => [[null]]);
+  const [[pl]] = await db.query(`SELECT name FROM ${T}players WHERE steamid = ?`, [id]).catch(() => [[null]]);
   const [[acc]] = await db.query('SELECT name, avatar FROM kt_accounts WHERE steamid = ?', [id]).catch(() => [[null]]);
-  if (!who && !pl && !acc) throw new HttpError(404, 'This player has not been on the CS:GO server yet.');
-  const all = sum(rows), bot = sum(bots), net = link(all);
+  if (!who && !pl && !acc) throw new HttpError(404, `This player has not been on the ${base.name} server yet.`);
+  const all = sum(rows), bot = base === OLD ? SCRIPT : sum(bots), net = link(all);
+  // 1.6: how long his frames really were
+  const G = base === OLD && all[105] ? { ...OLD, ms: Math.min(40, Math.max(1, all[104] / all[105])) } : base;
   // the last three days he played against everything before
   const days = [...new Set(rows.map((r) => Number(r.day)))].sort((a, b) => b - a), cut = days[2] == null ? 0 : days[2];
   const recent = sum(rows.filter((r) => Number(r.day) >= cut)), before = sum(rows.filter((r) => Number(r.day) < cut));
-  const build = (kind, b) => { const m = moves(all, b), bm = moves(bot, b), nw = moves(recent, b), old = moves(before, b); const use = old.n >= MIN[kind] && nw.n >= MIN[kind] && nw.pct > m.pct + 5 ? nw : m; return { you: use, bot: bm, judge: judgeMoves(kind, use, bm, net, use === nw ? old : null), recent: use === nw && use !== m }; };
+  const build = (kind, b) => { const m = moves(all, b), bm = moves(bot, b), nw = moves(recent, b), old = moves(before, b); const use = old.n >= MIN[kind] && nw.n >= MIN[kind] && nw.pct > m.pct + 5 ? nw : m; return { you: use, bot: bm, judge: judgeMoves(kind, use, bm, net, use === nw ? old : null, G), recent: use === nw && use !== m }; };
   const bhop = build('bhop', 0), gs = build('gs', 40), st = { you: stabs(all), bot: stabs(bot) };
-  st.judge = judgeStabs(st.you, st.bot, net);
+  st.judge = judgeStabs(st.you, st.bot, net, G);
   const pics = await avatarsFor(db, [id], 1).catch(() => ({}));
   return {
     player: { id, name: (who && who.name) || (acc && acc.name) || (pl && pl.name) || 'Player', avatar: (pics instanceof Map ? pics.get(id) : pics[id]) || (acc && acc.avatar) || '', updated: who ? Number(who.updated) : 0 },
-    net, days: days.length, overall: overall([bhop.judge, gs.judge, st.judge]), bhop, gs, stab: st
+    game: base === OLD ? 'cs16' : 'csgo', ms: Math.round(G.ms * 10) / 10, net, days: days.length, overall: overall([bhop.judge, gs.judge, st.judge], G), bhop, gs, stab: st
   };
 }

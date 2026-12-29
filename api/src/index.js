@@ -224,9 +224,9 @@ async function route(request, env, db) {
     throw new HttpError(404, 'Not found.');
   }
 
-  // the Checker: CS:GO only, whatever game the page is on
-  if (method === 'GET' && a === 'check' && !b) return check.list(db, url.searchParams.get('q'));
-  if (method === 'GET' && a === 'check' && b && !c) return check.check(db, decodeURIComponent(b));
+  // the Checker: ?game=cs16 for the 1.6 server
+  if (method === 'GET' && a === 'check' && !b) return check.list(db, url.searchParams.get('q'), url.searchParams.get('game'));
+  if (method === 'GET' && a === 'check' && b && !c) return check.check(db, decodeURIComponent(b), url.searchParams.get('game'));
   if (method === 'GET' && a === 'me' && !b) return player.meKeep(db, env, request);
   if (a === 'me' || a === 'queue' || a === 'qmatch') {
     const me = await player.authPlayer(db, env, request);
