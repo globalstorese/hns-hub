@@ -26,7 +26,7 @@
 #include "kaytos_schema.inc"
 
 #define PLUGIN  "KAYTOS Core"
-#define VERSION "1.7"
+#define VERSION "1.8"
 #define AUTHOR  "KAYTOS"
 
 #define TASK_CHECK    71000
@@ -678,17 +678,17 @@ public hns_round_end() {
 }
 
 public hns_match_finished(iWinTeam) {
-	// iWinTeam is the winning side (T/CT), so the scores tell which team won.
-	new Float:a = hns_get_score_a(), Float:b = hns_get_score_b();
-	live_mix_end(a > b ? "Team A won" : b > a ? "Team B won" : "Draw");
+	// iWinTeam is the winning side: 1 T, 2 CT. Not the clocks: a team that gives up loses, also when its clock was ahead.
+	new bool:bA = (iWinTeam == 1) == (hns_get_is_team_tt() == HNS_TEAM_A);
+	live_mix_end(bA ? "Team A won" : "Team B won");
 	g_iMixRound = 0;
 	if (g_iQId && g_bQStarted && g_iQPrize) {
 		// Team A in HnsMatchSystem is the team that started as T.
-		new iWin = a > b ? g_iQTTeam : b > a ? 3 - g_iQTTeam : 0;
+		new iWin = bA ? g_iQTTeam : 3 - g_iQTTeam;
 		q_prize_finish(iWin);
 		q_clear("The prize match is over - thanks for playing! The server is open again.");
 	} else if (g_iQId && g_bQStarted) {
-		q_set_state("done", a > b ? "Team A won" : b > a ? "Team B won" : "Draw");
+		q_set_state("done", bA == (g_iQTTeam == 1) ? "Team A won" : "Team B won");   // A and B as the captains picked them
 		q_clear("The queue mix is over - thanks for playing! The server is open again.");
 	}
 }
