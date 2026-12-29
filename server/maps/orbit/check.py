@@ -15,7 +15,7 @@ for e in E:
     if n in('cap_flash','cap_smoke'):
         o=np.array(e['origin'].split(),float); 
         if cont(0,[o])[0]!=-1 or cont(0,[o-[0,0,28]])[0]!=-2: bad+=1; print('nade',n,o)
-print('points wrong:',bad)
+sys.stdout.flush(); print("points wrong:",bad)
 # floors for a standing player, on a grid of 16
 G=16; X=np.arange(-1392,1393,G); Y=np.arange(-1072,1073,G); xx,yy=np.meshgrid(X,Y); ZZ=np.arange(400,28,-2.); S={}
 prev=None

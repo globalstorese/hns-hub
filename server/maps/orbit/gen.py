@@ -248,8 +248,24 @@ hull([(x,y,z) for x in(-1050,-330) for y,z in((HY-100,0),(HY-100,36),(HY,204),(H
 hull([(x,y,z) for y in(200,636) for x,z in((-HX+108,0),(-HX+108,8),(-HX,196),(-HX,0))],lambda n:'ob_planet' if n[2]>.3 else 'ob_hull_*')
 # ---- boosts: about 100 over the last place to stand, too high alone
 slab(-HX,120,-HX+72,330,344); slab(-970,-HY,-790,-HY+76,284); star4(-970,-196,84,332); star4(0,0,96,306,rim='ob_glow_w',both=False)
+# ---- more to trick on
+# the wall with the window
+box(-930,262,0,-760,286,48); box(-930,262,48,-882,286,120); box(-808,262,48,-760,286,120); slab(-934,258,-756,290,136); 
+# two blocks to climb, then stars in the air: from the swoosh or from the blocks up and over to the ring
+leg(-780,384,-676,480,88); slab(-784,380,-672,484,104); leg(-600,544,-500,636,144); slab(-604,540,-496,640,160)
+star4(-560,745,84,216); star4(-335,606,84,264)
+# a ridge to surf on both sides, with a thin top to run on
+hull([(x,y,z) for x in(-410,-170) for y,z in((540,0),(680,0),(598,116),(622,116))],lambda n:'ob_top' if n[2]>.9 else 'ob_planet' if n[2]>.3 else 'ob_hull_*')
+# round pads to hop along the middle, over to the low end of the ring
+for x,y,z in((-100,-760,48),(-150,-660,64),(-96,-566,76),(-150,-470,84)): prism(ngon(x,y,30),0,z-12,side='ob_hull_*'); prism(ngon(x,y,36),z-12,z,side='ob_glow_*')
+# a second deck on the end wall between flag and corner, open below
+slab(-HX,-560,-1270,-330,168); leg(-1310,-560,-1270,-520,152); leg(-1310,-370,-1270,-330,152); ladder(-1290,-330,'n',168); slab(-HX,-560,-1340,-470,216); box(-HX,-556,168,-1344,-474,200)
+# a beam from the station to the moon, one foot wide
+hull([(x,y,z+d) for x,y,z in((-712,-60,144),(-684,-60,144),(-636,28,120),(-608,-4,120)) for d in(0,-10)],lambda n:'ob_star' if n[2]>.7 else 'ob_glow_*')
+# steps on the south wall up to the deck side, and a pipe to run on
+box(-560,-HY,0,-470,-HY+64,64); box(-690,-HY,0,-600,-HY+64,116)
 # ---- low walls to hide behind and hop over
-box(-540,-300,0,-500,-170,48); box(-900,250,0,-770,290,48); box(-560,420,0,-430,460,56); crate(-430,412,40); box(-300,620,0,-180,660,44); crate(-820,560,56); crate(-764,572,36)
+box(-540,-300,0,-500,-170,48); box(-560,420,0,-430,460,56); crate(-430,412,40); crate(-820,560,56); crate(-764,572,36)
 # ---- a ledge on the west wall in the north corner
 slab(-HX,640,-HX+88,960,216); leg(-HX,780,-HX+60,820,200); ladder(-HX+60,800,'e',216) if 0 else None
 leg(-HX+80,790,-HX+88,838,200) if 0 else None
@@ -264,7 +280,7 @@ for x in(-144,-72,0,72,144):
     for y in(HY+80,HY+170): pt('cap_jail_t',x,y,JZ0+38,270,other='cap_jail_ct')
 pt('cap_mid',0,0,300,both=False)
 fl=lambda x,y,z,**k: pt('cap_flash',x,y,z+24,**k); sm=lambda x,y,z,**k: pt('cap_smoke',x,y,z+24,**k)
-fl(0,0,204,both=False); fl(-956,-360,232); fl(SX,SY,ZS); sm(-1000,-650,z+80); sm(-HX+40,900,216); sm(-560,60,120)
+fl(0,0,204,both=False); fl(-956,-360,232); fl(SX,SY,ZS); sm(-970,-650,264); sm(-HX+40,900,216); sm(-560,60,120)
 for x in(-1250,-900,-550,-200):
     for s in(1,-1): pt('cap_seat',x,s*(HY+64+D*1.5),WALL+R*2+38,270 if s>0 else 90)
 for y in(-560,0,560): pt('cap_seat',-HX-64-D*1.5,y,WALL+R*2+38,0)
