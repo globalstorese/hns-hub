@@ -43,9 +43,10 @@ export class Cast extends DurableObject {
   async wipe() { await this.ctx.storage.deleteAll(); this.info = {}; }
   running() { return this.last ? Date.now() - this.last < RUNNING_S * 1000 : Date.now() - Number(this.info.last || 0) < RUNNING_S * 1000; }
   async stats() {
-    const [a] = this.sql.exec('SELECT MIN(n) AS a, MAX(n) AS b, COUNT(*) AS c, SUM(LENGTH(d)) AS s, MIN(tick) AS t0, MAX(endtick) AS t1 FROM p WHERE k > 0').toArray();
+    const [a] = this.sql.exec('SELECT MIN(n) AS a, MAX(n) AS b, COUNT(*) AS c, SUM(LENGTH(d)) AS s, MAX(endtick) AS t1 FROM p WHERE k > 0').toArray();
+    const f = this.sql.exec('SELECT n, tick FROM p WHERE k = 1 AND part = 0 ORDER BY n LIMIT 1').toArray()[0];
     const tps = Number(this.info.tps) || 128;
-    return { running: this.running(), pieces: a.c, bytes: a.s || 0, first: a.a, last: a.b, secs: a.c ? Math.max(0, Math.round((a.t1 - a.t0) / tps)) : 0, step: Number(this.info.step) || 3 };
+    return { running: this.running(), pieces: a.c, bytes: a.s || 0, first: f ? f.n : 0, tick: f ? f.tick : 0, last: a.b, secs: f ? Math.max(0, Math.round((a.t1 - f.tick) / tps)) : 0, step: Number(this.info.step) || 3 };
   }
   async receive(token, n, kind, q, body) {
     // the map changed while it ran: a new one begins, that belongs to the next recording
@@ -123,27 +124,63 @@ export async function handle(request, env, path, connectDb) {
   return j({ error: 'Not found.' }, 404);
 }
 
-// The same pieces with the head of a demo file in front.
+// A .dem file is the same pieces, a little different: every packet has 160 bytes for the view and the packet number before it
+// (they are empty in GOTV demos), the tables of the start have their length in front, and the ticks count from 0.
+function frames(d, tick0, seq) {
+  const v = new DataView(d.buffer, d.byteOffset, d.length), out = [];
+  let q = 0;
+  while (q + 6 <= d.length) {
+    const c = d[q], tick = v.getInt32(q + 1, true), head = new Uint8Array(c === 1 || c === 2 ? 170 : 10), h = new DataView(head.buffer);
+    head[0] = c; h.setInt32(1, Math.max(0, tick - tick0), true);
+    let len, at = q + 6;
+    if (c === 1 || c === 2) {
+      len = v.getInt32(at, true); at += 4;
+      seq.n++; h.setInt32(158, seq.n, true); h.setInt32(162, seq.n, true); h.setInt32(166, len, true);
+    } else if (c === 6) { len = tables(d, at) - at; h.setInt32(6, len, true); } else break;
+    if (len < 0 || at + len > d.length) break;
+    out.push(head, d.subarray(at, at + len));
+    q = at + len;
+  }
+  const all = new Uint8Array(out.reduce((a, b) => a + b.length, 0));
+  let p = 0;
+  for (const b of out) { all.set(b, p); p += b.length; }
+  return all;
+}
+// where the class tables end: the send tables up to the one marked as the end, then the list of classes
+function tables(d, p) {
+  const num = () => { let r = 0, m = 1, b; do { b = d[p++]; r += (b & 127) * m; m *= 128; } while (b & 128); return r; };
+  while (p < d.length) {
+    const type = num(), size = num();
+    if (type !== 9) return d.length + 1;
+    const end = d[p] === 8 && d[p + 1] === 1;
+    p += size;
+    if (end) break;
+  }
+  const n = d[p] | d[p + 1] << 8;
+  p += 2;
+  for (let i = 0; i < n * 2; i++) { if (i % 2 === 0) p += 2; while (d[p]) p++; p++; }
+  return p;
+}
 async function dem(s, id) {
-  const { start, info } = await s.bundle(-1), st = await s.stats();
-  if (!start) return j({ error: 'Not found.' }, 404);
-  const head = new Uint8Array(1072), v = new DataView(head.buffer), t = new TextEncoder();
+  const { start, info } = await s.bundle(-1), st = await s.stats(), seq = { n: 0 };
+  if (!start || !st.secs) return j({ error: 'Not found.' }, 404);
+  const sign = frames(start, 0, seq), head = new Uint8Array(1072), v = new DataView(head.buffer), t = new TextEncoder();
   const text = (at, x) => head.set(t.encode(x).slice(0, 259), at);
   const ticks = st.secs * (Number(info.tps) || 128);
   text(0, 'HL2DEMO'); v.setInt32(8, 4, true); v.setInt32(12, 13881, true);
   text(16, 'KAYTOS'); text(276, 'GOTV Demo'); text(536, info.map || ''); text(796, 'csgo');
-  v.setFloat32(1056, st.secs, true); v.setInt32(1060, ticks, true); v.setInt32(1064, ticks, true); v.setInt32(1068, start.length, true);
+  v.setFloat32(1056, st.secs, true); v.setInt32(1060, ticks, true); v.setInt32(1064, Math.round(ticks / 2), true); v.setInt32(1068, sign.length, true);
   let from = -2;
   const body = new ReadableStream({
     async pull(c) {
-      if (from === -2) { c.enqueue(head); c.enqueue(start); from = 0; return; }
+      if (from === -2) { c.enqueue(head); c.enqueue(sign); c.enqueue(new Uint8Array([3, 0, 0, 0, 0, 0])); from = 0; return; }
       const b = await s.bundle(from);
-      for (const d of b.data) c.enqueue(d);
+      for (const d of b.data) c.enqueue(frames(d, st.tick, seq));
       from = b.next;
-      if (from < 0) { c.enqueue(new Uint8Array([7, 0, 0, 0, 0, 0])); c.close(); }
+      if (from < 0) { const e = new Uint8Array(6); e[0] = 7; new DataView(e.buffer).setInt32(1, ticks, true); c.enqueue(e); c.close(); }
     }
   });
-  return new Response(body, { headers: { ...bin, 'content-disposition': `attachment; filename="kaytos_${id}_${(info.map || 'map').replace(/[^a-z0-9_-]/gi, '')}.dem"` } });
+  return new Response(body, { headers: { ...bin, 'cache-control': 'no-store', 'content-disposition': `attachment; filename="kaytos_${id}_${(info.map || 'map').replace(/[^a-z0-9_-]/gi, '')}.dem"` } });
 }
 
 export async function ensure(db) {

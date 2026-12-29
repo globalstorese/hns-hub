@@ -5,7 +5,7 @@
 // Besides, GOTV writes a file of every mix on the server itself, as a second copy:
 //   - Starts with the knife round (or the mix, when there is none) and stops a few seconds after the end.
 //   - !demo (admins): record right now, outside a mix; !demo again stops it.
-//   - Files: csgo/demos/DATE_TIME_MAP.dem, the newest kt_demo_keep stay, older ones are deleted.
+//   - Files: data/demos/DATE_TIME_MAP.dem, the newest kt_demo_keep stay, older ones are deleted.
 // Nobody can watch live over GOTV (tv_maxclients 0), so nobody can tell a hider's place to his friends. GOTV is a client of the
 // server and takes one slot; it only comes with a map change after tv_enable was set.
 
@@ -14,9 +14,9 @@
 #pragma semicolon 1
 #pragma newdecls required
 
-public Plugin myinfo = { name = "KAYTOS Demo (CS:GO)", author = "KAYTOS", description = "A demo of every match", version = "2.0.0", url = "https://kaytos.xyz" };
+public Plugin myinfo = { name = "KAYTOS Demo (CS:GO)", author = "KAYTOS", description = "A demo of every match", version = "2.0.1", url = "https://kaytos.xyz" };
 
-#define DIR "demos"
+#define DIR "addons/sourcemod/data/demos"     // the only place that the panel shows too
 ConVar g_cvOn, g_cvKeep;
 bool g_Rec, g_ByHand;
 char g_File[PLATFORM_MAX_PATH];
