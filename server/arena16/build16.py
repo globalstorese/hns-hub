@@ -243,7 +243,8 @@ SPLIT = 1000.; r = nodes[0] = nodes[0].copy(); r['p'] = plane(Z, SPLIT); r['c'] 
 def cn(p, f, k): clip.append((p, [f, k])); return len(clip) - 1
 for h, (ex, ez) in ((1, (16, 36)), (2, (32, 32)), (3, (16, 18))):
     q = cn(plane(Z, H1 - ez), -2, -1); q = cn(plane(Z, H0 + ez), q, -2); q = cn(plane(Y, by1 - ex), -2, q); q = cn(plane(Y, by0 + ex), q, -2); q = cn(plane(X, bx1 - ex), -2, q); q = cn(plane(X, bx0 + ex), q, -2)
-    models[0]['h'][h] = cn(plane(Z, SPLIT), q, int(b.models[0]['h'][h]))
+    # the game refuses a tree with a node before its top one: the new top takes the place of the old, which goes to the end
+    t = int(b.models[0]['h'][h]); clip.append(clip[t]); clip[t] = (plane(Z, SPLIT), [q, len(clip) - 1])
 models[0]['vl'] = NL + 1; models[0]['mx'][2] = H1 + 32
 # a node for the pictures: no surfaces, air on both sides
 el = np.zeros(1, b.leaves.dtype)[0]; el['c'] = -1; el['v'] = -1; leaves.append(el); pn_ = node(plane(Z, SPLIT), -len(leaves), -len(leaves)); pc = cn(plane(Z, SPLIT), -1, -1)

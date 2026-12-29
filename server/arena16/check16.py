@@ -22,6 +22,17 @@ for f in range(len(b.faces)):
     p = b.poly(f); q = b.planes[b.faces[f]['p']]; n = q['n'] * (-1 if b.faces[f]['side'] else 1); k = sum(np.cross(p[i] - p[0], p[i + 1] - p[0]) for i in range(1, len(p) - 1)) @ n
     if k >= 0 or np.abs(p @ q['n'] - q['d']).max() > .2: bad += 1
 print('odd faces', bad)
+# the game stops the server when a node lies before the top of its tree
+for i, m in enumerate(b.models):
+    for h in range(4):
+        t = b.nodes if h == 0 else clip(b); top = int(m['h'][h])
+        if h and top < 0: continue
+        st = [top]; low = top; seen = 0
+        while st:
+            k = st.pop(); seen += 1; low = min(low, k); st += [int(x) for x in t['c'][k] if x >= 0]
+            assert seen < 40000
+        assert low >= top, ('model', i, 'hull', h, 'node', low, 'before the top', top)
+print('trees in order')
 def vis(m):
     n = int(m.models[0]['vl']); d = m.L['vis']; R = []
     for l in m.leaves[1:n + 1]:
