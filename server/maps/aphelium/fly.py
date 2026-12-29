@@ -1,5 +1,5 @@
 # a player in the finished map: headroom, jumps and surfs, with the movement of the game (100 fps, sv_airaccelerate 100, gravity 800)
-import re,sys; src=open('check.py').read().split("N={};")[0]; sys.argv=['x','kaytos_capture_orbit.bsp']; exec(src)
+import re,sys; src=open('check.py').read().split("N={};")[0]; sys.argv=['x','kaytos_aphelium.bsp']; exec(src)
 PN=b.planes['n'].astype(float).tolist(); PD=b.planes['d'].astype(float).tolist(); CP=C['p'].tolist(); CC=C['c'].tolist(); H=[int(x) for x in b.models[0]['h']]
 def pc(n,p):
     while n>=0:

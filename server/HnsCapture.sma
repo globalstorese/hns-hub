@@ -1,7 +1,7 @@
 /*
  * HNS Capture - capture the flag for the OpenHNS match system.
  *
- * Active only on maps with "capture" in their name that contain the Capture points (info_target entities):
+ * Active only on kaytos_aphelium and maps with "capture" in their name that contain the Capture points (info_target entities):
  *   cap_flag_t, cap_flag_ct   flag stands
  *   cap_mid                   any point on the middle line
  *   cap_jail_t, cap_jail_ct   where a jailed T / CT player is put (several allowed)
@@ -162,7 +162,7 @@ public plugin_precache() {
 	// Precached only on Capture maps, so other maps do not download the flags.
 	new szMap[32];
 	rh_get_mapname(szMap, charsmax(szMap));
-	if (containi(szMap, "capture") != -1) {
+	if (containi(szMap, "capture") != -1 || equali(szMap, "kaytos_aphelium")) {
 		precache_model(FLAG_MODEL[T]);
 		precache_model(FLAG_MODEL[CT]);
 		precache_model(NADE_MODEL[NADE_FLASH]);
@@ -177,7 +177,7 @@ public plugin_precache() {
 }
 
 public plugin_init() {
-	register_plugin("Match: Capture", "1.5.4", "Benji");
+	register_plugin("Match: Capture", "1.5.5", "Benji");
 
 	g_pPoints   = create_cvar("hns_cap_points", "15", FCVAR_NONE, "Points to win (6-15)", true, 6.0, true, 15.0);
 	g_pTime     = create_cvar("hns_cap_time", "15", FCVAR_NONE, "Game length in minutes (5, 15 or 20)", true, 1.0, true, 60.0);

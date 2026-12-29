@@ -1,5 +1,5 @@
 set -e
-cd /home/claude/orbit; python3 gen.py; M=kaytos_capture_orbit; T=/home/claude/tools/sdhlt/tools; rm -f $M.bsp
+cd /home/claude/orbit; python3 gen.py; M=kaytos_aphelium; T=/home/claude/tools/sdhlt/tools; rm -f $M.bsp
 $T/sdHLCSG $M -nowadtextures > csg.log 2>&1 || { tail -25 csg.log; exit 1; }
 grep -aE "Warning|Error" csg.log | sort | uniq -c | head -8 || true
 $T/sdHLBSP $M > bsp.log 2>&1 || { tail -20 bsp.log; exit 1; }

@@ -1,4 +1,4 @@
-import re; src=open('check.py').read().split("E=[dict")[0]; import sys; sys.argv=['x','kaytos_capture_orbit.bsp']; exec(src)
+import re; src=open('check.py').read().split("E=[dict")[0]; import sys; sys.argv=['x','kaytos_aphelium.bsp']; exec(src)
 g=np.random.default_rng(3); P=g.uniform([-1390,-1070,1],[0,1070,470],(2000000,3)); Q=P*[-1,-1,1]
 for h in(1,3):
     a,c=cont(h,P),cont(h,Q); d=a!=c; print(h,d.sum()); 

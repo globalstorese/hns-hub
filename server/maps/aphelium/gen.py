@@ -1,4 +1,4 @@
-# kaytos_capture_orbit - a Capture map in space. The idea of play is that of kaytos_capture_brickyard (flat open floor, few free
+# kaytos_aphelium - a Capture map in space. The idea of play is that of kaytos_capture_brickyard (flat open floor, few free
 # standing platforms to run under, a long bridge on each flank, ladders and boxes everywhere, one side is the other turned
 # round), the plan and all pieces are new: a planet with a ring to run on in the middle, and two swooshes that wrap around it.
 import math, numpy as np
@@ -298,10 +298,10 @@ for x,y in((-1000,520),(-420,-880),(-1240,-420)): light(x,y,330,'150 170 255 80'
 ents.append(({'classname':'func_illusionary','skin':'-1','targetname':'trim'},TRIM))
 def main():
     kv=lambda e:''.join('"%s" "%s"\n'%i for i in e.items())
-    o='{\n'+kv({'classname':'worldspawn','message':'KAYTOS Orbit','skyname':'ktorbit','MaxRange':'8192','mapversion':'220','wad':'/home/claude/orbit/orbit.wad;/home/claude/tools/sdhlt/tools/sdhlt.wad;'})+''.join(b.text() for b in world)+'}\n'
+    o='{\n'+kv({'classname':'worldspawn','message':'KAYTOS Aphelium','skyname':'ktorbit','MaxRange':'8192','mapversion':'220','wad':'/home/claude/orbit/orbit.wad;/home/claude/tools/sdhlt/tools/sdhlt.wad;'})+''.join(b.text() for b in world)+'}\n'
     for i in range(0,len(detail),1): o+='{\n"classname" "func_detail"\n'+detail[i].text()+'}\n'
     for e,bs in ents: 
         if e['classname'].startswith('info_player'): e={k:v for k,v in e.items() if k!='targetname'}
         o+='{\n'+kv(e)+(''.join(b.text() for b in bs) if bs else '')+'}\n'
-    open('kaytos_capture_orbit.map','w').write(o); globals()['NAMES']=1; print('world',len(world),'detail',len(detail),'ents',len(ents),'star',SX,SY)
+    open('kaytos_aphelium.map','w').write(o); globals()['NAMES']=1; print('world',len(world),'detail',len(detail),'ents',len(ents),'star',SX,SY)
 if __name__=='__main__': main()
