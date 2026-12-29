@@ -1,6 +1,5 @@
 // KAYTOS View (CS:GO): everybody has hands, knife, flash and smoke in the colours of his team (CT blue, T red, like the shirts).
-//   !sets       the style, for each team by itself: CS:GO models, the models of CS 1.6, hybrid 1 (CS:GO's CT knife, 1.6 grenades)
-//               or hybrid 2 (CS:GO's T knife, 1.6 grenades; tools/shirts/knifet.py). Each in the colours of the own team.
+//   !sets       the style, for each team by itself: CS:GO models, the models of CS 1.6, or a hybrid (CS:GO knife, 1.6 grenades)
 //   !viewmodel  moves it all: closer or further, right or left, lower; and "Hands when moving: still"
 //
 // A server can not change a player's own viewmodel settings (ClientCommand is refused), so these are models of our own with one extra
@@ -21,15 +20,15 @@
 #pragma semicolon 1
 #pragma newdecls required
 
-public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Team sets and a menu for the viewmodel", version = "5.3.0", url = "https://kaytos.xyz" };
+public Plugin myinfo = { name = "KAYTOS View (CS:GO)", author = "KAYTOS", description = "Team sets and a menu for the viewmodel", version = "5.2.1", url = "https://kaytos.xyz" };
 
 #define ND 4
 #define NS 4
 #define NH 2
 #define NK 3
 #define VERSION "v8"
-#define NSTYLES 4
-char g_StyleName[NSTYLES][] = { "CS:GO style", "1.6 style", "Hybrid 1 (CT knife, 1.6 nades)", "Hybrid 2 (T knife, 1.6 nades)" };
+#define NSTYLES 3
+char g_StyleName[NSTYLES][] = { "CS:GO style", "1.6 style", "Hybrid (CS:GO knife, 1.6 nades)" };
 char g_Arms[2][] = { "models/weapons/kaytos/team_arms_ct_v8.mdl", "models/weapons/kaytos/team_arms_t_v8.mdl" };
 
 char g_DistName[ND][] = { "Close", "Normal", "Far", "Very far" };
@@ -41,8 +40,6 @@ char g_Mat[5][] = { "glove", "sleeve", "knife", "flash", "smoke" };
 char g_Team[2][] = { "ct", "t" };
 
 int g_Model[2][NK][ND][NS][NH];           // 0: CS:GO, 1: from 1.6
-int g_ModelT[ND][NS][NH];                 // the T knife; it may be missing (0) until the server has been restarted: then it is the CT knife
-bool g_HasT;
 char g_MatOld[15][] = { "knife", "knife_m", "glove", "glove_m", "skin", "skin_m", "finger", "flash_body", "flash_body_m", "flash_top", "flash_spoon", "smoke_body", "smoke_body_m", "smoke_top", "smoke_spoon" };
 int g_Pos[MAXPLAYERS + 1][3];
 int g_Style[MAXPLAYERS + 1][2];            // for CT and for T
@@ -79,7 +76,6 @@ public void OnPluginEnd()
 	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i) && !IsFakeClient(i)) { Hook_Pre(i); Restore(i); }
 }
 
-bool NeedT(const char[] p) { if (!FileExists(p)) { g_HasT = false; return false; } AddFileToDownloadsTable(p); return true; }
 bool Need(const char[] p)
 {
 	if (!FileExists(p)) { if (g_Ready) LogError("missing: %s", p); g_Ready = false; return false; }
@@ -109,14 +105,6 @@ public void OnMapStart()
 		if (!g_Ready) continue;
 		FormatEx(p, sizeof(p), "models/weapons/kaytos/%s%c%d%d%d_%s.mdl", r ? "r" : "", g_Kind[k], d, s, h, VERSION);
 		g_Model[r][k][d][s][h] = PrecacheModel(p, true);
-	}
-	g_HasT = true;
-	for (int t = 0; t < 2; t++) for (int f = 0; f < 2; f++) { FormatEx(p, sizeof(p), "materials/models/player/kaytos/team_knifet_%s_%s.%s", g_Team[t], VERSION, f ? "vtf" : "vmt"); NeedT(p); }
-	for (int e = 1; e < 3; e++) { FormatEx(p, sizeof(p), "models/weapons/kaytos/t_%s.%s", VERSION, g_Ext[e]); NeedT(p); }
-	for (int d = 0; d < ND; d++) for (int s = 0; s < NS; s++) for (int h = 0; h < NH; h++) {
-		g_ModelT[d][s][h] = 0;
-		FormatEx(p, sizeof(p), "models/weapons/kaytos/t%d%d%d_%s.mdl", d, s, h, VERSION);
-		if (NeedT(p) && g_Ready && g_HasT) g_ModelT[d][s][h] = PrecacheModel(p, true);
 	}
 	if (g_Ready) for (int i = 0; i < 2; i++) PrecacheModel(g_Arms[i], true);
 	for (int i = 1; i <= MaxClients; i++) if (IsClientInGame(i) && !IsFakeClient(i)) Arms(i);         // the plugin was loaded while people play
@@ -243,7 +231,7 @@ public void Hook_Think(int c)
 	int k = Kind(w), t = Side(c), owner = g_Still[c] ? -1 : w;
 	if (GetEntPropEnt(vm, Prop_Send, "m_hWeapon") != owner) SetEntPropEnt(vm, Prop_Send, "m_hWeapon", owner);
 	if (k < 0) { if (GetEntProp(vm, Prop_Send, "m_nSkin") == 1) SetEntProp(vm, Prop_Send, "m_nSkin", 0); return; }
-	int st = g_Style[c][t], want = st == 3 && k == 0 && g_HasT ? g_ModelT[g_Pos[c][0]][g_Pos[c][1]][g_Pos[c][2]] : g_Model[st == 1 || st >= 2 && k > 0 ? 1 : 0][k][g_Pos[c][0]][g_Pos[c][1]][g_Pos[c][2]], ref = EntIndexToEntRef(w);
+	int want = g_Model[g_Style[c][t] == 1 || g_Style[c][t] == 2 && k > 0 ? 1 : 0][k][g_Pos[c][0]][g_Pos[c][1]][g_Pos[c][2]], ref = EntIndexToEntRef(w);
 	if (g_OrigRef[w] != ref) { g_OrigRef[w] = ref; g_OrigView[w] = GetEntProp(w, Prop_Send, "m_iViewModelIndex"); }
 	// the weapon is told too which model it is shown with, so the player's game expects the same as the server
 	if (GetEntProp(vm, Prop_Send, "m_nSkin") != t) SetEntProp(vm, Prop_Send, "m_nSkin", t);
@@ -402,7 +390,6 @@ public int StyleHandler(Menu m, MenuAction a, int c, int i)
 
 public Action Cmd_Info(int args)
 {
-	PrintToServer("view: T knife %d", g_HasT);
 	PrintToServer("view: ready %d, own sounds given back %d", g_Ready, g_Heard);
 	for (int c = 1; c <= MaxClients; c++) if (IsClientInGame(c) && !IsFakeClient(c)) {
 		int vm = GetEntPropEnt(c, Prop_Send, "m_hViewModel"), w = GetEntPropEnt(c, Prop_Send, "m_hActiveWeapon");
