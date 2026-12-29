@@ -1,0 +1,43 @@
+#cloud-config
+# KAYTOS demo recorder for CS 1.6 (Ubuntu 24.04, Intel/AMD, needs an IPv4 address).
+package_update: true
+packages: [python3, unzip, curl, ca-certificates]
+write_files:
+  - path: /opt/kaytos/key
+    permissions: '0600'
+    content: "@@KEY@@"
+  - path: /opt/kaytos/setup.sh
+    permissions: '0755'
+    content: |
+      #!/bin/bash
+      # may run again and again until everything is there
+      set -e
+      dpkg --add-architecture i386; apt-get update -q; DEBIAN_FRONTEND=noninteractive apt-get install -yq libc6:i386 libstdc++6:i386 libgcc-s1:i386
+      cd /opt/kaytos; mkdir -p hltv/valve hltv/cstrike done
+      curl -fsSL --retry 5 -o r.zip https://github.com/rehlds/ReHLDS/releases/download/3.15.0.896/rehlds-bin-3.15.0.896.zip
+      echo "997baeb7ef3842dab3e034d82dc651ebfe560c23b158adce660a6b97976b4e2b  r.zip" | sha256sum -c
+      unzip -qoj r.zip 'bin/linux32/hltv' 'bin/linux32/core.so' 'bin/linux32/proxy.so' 'bin/linux32/demoplayer.so' 'bin/linux32/filesystem_stdio.so' -d hltv; rm r.zip
+      curl -fsSL --retry 5 -o hltv/libsteam_api.so https://raw.githubusercontent.com/rehlds/ReHLDS/3.15.0.896/rehlds/lib/linux32/libsteam_api.so
+      echo "d9e7a793e17e34a4cf0b79f09205ad234997255c2f54bafc9e848e14a8f11065  hltv/libsteam_api.so" | sha256sum -c
+      curl -fsSL --retry 5 -o kaytos_hltv.py https://kaytos.xyz/files/kaytos_hltv.py
+      chmod +x hltv/hltv; id kaytos >/dev/null 2>&1 || useradd --system --home /opt/kaytos --shell /usr/sbin/nologin kaytos; chown -R kaytos:kaytos /opt/kaytos
+  - path: /etc/systemd/system/kaytos-hltv.service
+    content: |
+      [Unit]
+      Description=KAYTOS demo recorder
+      After=network-online.target
+      Wants=network-online.target
+      StartLimitIntervalSec=0
+      [Service]
+      User=kaytos
+      ExecStart=/usr/bin/python3 /opt/kaytos/kaytos_hltv.py
+      Restart=always
+      RestartSec=20
+      TimeoutStopSec=30
+      NoNewPrivileges=true
+      [Install]
+      WantedBy=multi-user.target
+runcmd:
+  - [bash, -c, 'until /opt/kaytos/setup.sh; do sleep 30; done']
+  - [systemctl, daemon-reload]
+  - [systemctl, enable, --now, --no-block, kaytos-hltv.service]

@@ -1,6 +1,7 @@
 // Demos: everything played on the CS:GO server, recorded with GOTV (api/src/cast.js). Watch starts CS:GO and plays it there.
-/* global hns, view, esc, avatar, cleanError, mapImg */
-let dmToken = 0;
+/* global hns, view, esc, avatar, cleanError, mapImg, game */
+let dmToken = 0, dmPick = '';
+const dmGame = () => dmPick || (game === 'cs16' ? 'cs16' : 'csgo');
 const DM_APP = '4465480';                 // CS:GO on Steam (since March 2026 a game of its own)
 const dmUrl = (id) => `https://kaytos.xyz/api/csgo/cast/${id}`;
 const dmCmd = (d, min) => `playcast "${dmUrl(d.id)}"${min ? ` f${d.first + Math.round(min * 60 / d.step)}` : ''}`;
@@ -29,10 +30,32 @@ function dmCard(d) {
   </article>`;
 }
 
+// CS 1.6: recorded with HLTV by a server of its own (web/files/kaytos_hltv.py, api/src/demo16.js), to download
+const dmSwitch = () => `<div class="seg dm-seg" role="group" aria-label="Which game">${[['csgo', 'CS:GO'], ['cs16', 'CS 1.6']].map(([k, l]) => `<button type="button" data-dg="${k}" class="${dmGame() === k ? 'on' : ''}" aria-pressed="${dmGame() === k}">${l}</button>`).join('')}</div>`;
+const dmHook = () => view.querySelector('[data-dg]').parentNode.addEventListener('click', (e) => { const b = e.target.closest('[data-dg]'); if (b && b.dataset.dg !== dmGame()) { dmPick = b.dataset.dg; screenDemos(); } });
+async function screenDemos16(me) {
+  view.innerHTML = `<div class="lvx-head"><h1>Demos</h1><p class="lvx-sub">Matches on the CS 1.6 Intruder server. Download one and watch it in your own CS 1.6.</p></div>${dmSwitch()}
+    <div id="dm-list"><p class="muted">Loading…</p></div>
+    <details class="card dm-help" open><summary>How to watch</summary><ol><li>Put the file into the folder <b>cstrike</b> of your CS 1.6.</li><li>Start CS 1.6, open the console and type <b>viewdemo</b> and the name of the file.</li><li>You need the map: join the server once if you have never played on it.</li></ol></details>`;
+  dmHook();
+  const box = document.getElementById('dm-list'), alive = () => me === dmToken && box.isConnected;
+  try {
+    const r = await fetch((location.protocol === 'https:' ? '' : 'https://kaytos.xyz') + '/api/demo16'), d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Could not load the demos.');
+    if (!alive()) return;
+    let day = '';
+    box.innerHTML = (d.recording.length ? `<p class="dm-live">Recording now: ${d.recording.map(esc).join(', ')}</p>` : '') + (d.demos.map((x) => { const t = dmDay(x.started), h = t === day ? '' : `<h2 class="dm-day">${t}</h2>`; day = t; return `${h}<article class="card dm-card">
+      <div class="dm-pic" style="background-image:url(${esc(mapImg(x.map))})"><span>${dmLen(x.secs)}</span></div>
+      <div class="dm-main"><h3>${esc(dmMap(x.map))}</h3><p>${dmTime(x.started)} · ${esc(x.server)}</p><div class="dm-who">${x.players.slice(0, 12).map((n) => `<span>${esc(n)}</span>`).join('')}</div></div>
+      <div class="dm-do"><a class="btn primary" href="https://kaytos.xyz/api/demo16/${esc(x.id)}/dem" download>Download ${x.mb} MB</a></div></article>`; }).join('') || `<div class="card empty">${d.on ? 'Nothing recorded yet. It starts by itself when two or more play on the Intruder server.' : 'The recorder for CS 1.6 is not running yet.'}</div>`);
+  } catch (err) { if (alive()) box.innerHTML = `<div class="card empty">${esc(cleanError(err))}</div>`; }
+}
+
 async function screenDemos() {
   const me = ++dmToken;
-  view.innerHTML = `<div class="lvx-head"><h1>Demos</h1><p class="lvx-sub">Everything played on the CS:GO server is recorded. Press Watch and your own CS:GO opens and plays it.</p></div>
-    <div class="seg dm-seg" role="group" aria-label="Which demos"><button type="button" class="on" data-kind="">All</button><button type="button" data-kind="mix">Mixes</button></div>
+  if (dmGame() === 'cs16') return screenDemos16(me);
+  view.innerHTML = `<div class="lvx-head"><h1>Demos</h1><p class="lvx-sub">Everything played on the CS:GO server is recorded. Press Watch and your own CS:GO opens and plays it.</p></div>${dmSwitch()}
+    <div class="seg dm-seg dm-kind" role="group" aria-label="Which demos"><button type="button" class="on" data-kind="">All</button><button type="button" data-kind="mix">Mixes</button></div>
     <div id="dm-list"><p class="muted">Loading…</p></div>
     <details class="card dm-help"><summary>It does not start?</summary>
       <ol><li>Start CS:GO yourself and open the console (the key under Esc; it can be turned on in the game settings).</li><li>Press <b>Copy command</b> here and paste it into the console.</li>
@@ -46,11 +69,12 @@ async function screenDemos() {
     box.innerHTML = list.map((d) => { const x = dmDay(d.started), h = x === day ? '' : `<h2 class="dm-day">${x}</h2>`; day = x; return h + dmCard(d); }).join('')
       || `<div class="card empty">${kind ? 'No mix has been recorded yet.' : 'Nothing recorded yet. It starts by itself when somebody plays on the server.'}</div>`;
   };
-  view.querySelector('.dm-seg').addEventListener('click', (e) => {
+  dmHook();
+  view.querySelector('.dm-kind').addEventListener('click', (e) => {
     const b = e.target.closest('[data-kind]');
     if (!b) return;
     kind = b.dataset.kind;
-    for (const x of view.querySelectorAll('.dm-seg button')) x.classList.toggle('on', x === b);
+    for (const x of view.querySelectorAll('.dm-kind button')) x.classList.toggle('on', x === b);
     paint();
   });
   box.addEventListener('click', async (e) => {
@@ -67,7 +91,7 @@ async function screenDemos() {
     }
   });
   try {
-    demos = (await hns.account.call('GET', '/demos')).demos;
+    demos = (await hns.account.call('GET', '/csgo/demos')).demos;
     if (me === dmToken && box.isConnected) paint();
   } catch (err) { if (me === dmToken && box.isConnected) box.innerHTML = `<div class="card empty">${esc(cleanError(err))}</div>`; }
 }

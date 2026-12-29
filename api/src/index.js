@@ -16,6 +16,8 @@ import * as check from './check.js';
 import * as scan from './scan.js';
 import * as cast from './cast.js';
 export { Cast } from './cast.js';
+import * as demo16 from './demo16.js';
+export { Demo16 } from './demo16.js';
 import * as hud from './hud.js';
 import * as prize from './prize.js';
 import * as hub from './hub.js';
@@ -396,6 +398,10 @@ export default {
     const castPath = new URL(request.url).pathname;
     if (castPath.startsWith('/api/csgo/cast/')) {
       try { return await cast.handle(request, env, castPath, () => connect(env)); } catch (err) { console.error(err); return json({ error: 'Something went wrong on the server.' }, 500); }
+    }
+    if (/^\/api\/demo16(\/|$)/.test(castPath)) {
+      if (!env.DEMOS16) return json({ error: 'Not found.' }, 404);
+      try { return await demo16.handle(request, env, castPath); } catch (err) { console.error(err); return json({ error: 'Something went wrong on the server.' }, 500); }
     }
     let db;
     try {
