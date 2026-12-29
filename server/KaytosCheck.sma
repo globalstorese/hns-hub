@@ -118,7 +118,8 @@ hops(id, now, b) {
 		if (g_Ground[id] && g_Open[id]) {
 			new bool:jump = v[2] > 150.0 && b & IN_JUMP, bool:gs = !jump && o[2] - g_Pos0[id][2] > 12.0 && v[2] < 100.0;
 			if (jump || gs) {
-				new t = g_GroundT[id], k0 = jump ? 0 : 40, w = jump ? 0 : 1, k = t <= 4 ? t : t <= 6 ? 5 : t <= 8 ? 6 : t <= 11 ? 7 : 8;
+				// a gstrafe needs the duck pressed on the ground and let go in the next frame: two frames are the best there is
+				new t = jump ? g_GroundT[id] : max(1, g_GroundT[id] - 1), k0 = jump ? 0 : 40, w = jump ? 0 : 1, k = t <= 4 ? t : t <= 6 ? 5 : t <= 8 ? 6 : t <= 11 ? 7 : 8;
 				g_N[id][k0]++; g_N[id][k0 + (k < 1 ? 1 : k)]++;
 				new n = window(id, w, now);
 				if (t <= 1) { if (n == 1) g_N[id][k0 + 10]++; if (++g_Streak[id][w] > g_N[id][200 + w]) g_N[id][200 + w] = g_Streak[id][w]; } else g_Streak[id][w] = 0;
@@ -139,7 +140,7 @@ window(id, w, now) {
 		n++;
 		if (last > 0) { new s = p - last; g_N[id][b + 21]++; g_N[id][b + (s <= 6 ? 11 + (s < 2 ? 2 : s) : s <= 8 ? 18 : s <= 12 ? 19 : 20)]++; }
 		last = p;
-		new d = (w && g_Up[id] >= p && g_Up[id] - p < 18 ? g_Up[id] : p) - first;
+		new d = (w && g_Up[id] >= p && g_Up[id] - p < 18 ? g_Up[id] : p) - first - w;
 		if (abs(d) < abs(off)) off = d;
 	}
 	if (n) { g_N[id][b + 11] += n; g_N[id][b + 12]++; g_N[id][b + 26 + clamp(off, -4, 4)]++; }

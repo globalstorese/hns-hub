@@ -34,7 +34,7 @@ function ckMoves(kind, d) {
       ${ckFacts([[`Misses`, ckNum(y.n - y.perfect), null], ['Longest perfect run', ckNum(y.streak), null], [`Presses per landing`, y.presses, null], ['One press, perfect', `${y.soloPct}%`, null]])}</div></div>
     ${ckScore(d.judge)}
     <h3>Why</h3>${ckWhy(d.judge.reasons)}
-    ${y.n ? ckBars(`${St} on the ground before leaving it`, ['1', '2', '3', '4', '5-6', '7-8', '9-11', '12+', 'miss'], [...y.ground, y.miss], [...b.ground, b.miss], old ? '1 frame is perfect. Every frame more costs speed on the ground.' : '1 tick is perfect: all speed is kept. From the 2nd tick the server cuts it to 250.') : ''}
+    ${y.n ? ckBars(`${St} on the ground before leaving it`, ['1', '2', '3', '4', '5-6', '7-8', '9-11', '12+', 'miss'], [...y.ground, y.miss], [...b.ground, b.miss], old ? bh ? '1 frame is perfect. Every frame more costs speed on the ground.' : '1 is perfect: duck in the first frame on the ground, let go in the next. Every frame more costs speed.' : '1 tick is perfect: all speed is kept. From the 2nd tick the server cuts it to 250.') : ''}
     ${y.off.some(Boolean) ? ckBars(`When ${key} was ${bh ? 'pressed' : 'let go'}, in ${st}s`, ['-4', '-3', '-2', '-1', '0', '+1', '+2', '+3', '+4'], y.off, bh ? b.off : [0, 0, 0, 0, 1, 0, 0, 0, 0], `0 is the exact ${st}. A human hand makes a hill, a script makes one single bar.`) : ''}
   </section>`;
 }
