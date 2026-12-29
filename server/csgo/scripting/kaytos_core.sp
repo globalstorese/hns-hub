@@ -19,7 +19,7 @@
 #pragma semicolon 1
 #pragma newdecls required
 
-#define VERSION "1.3.0"
+#define VERSION "1.3.1"
 
 public Plugin myinfo = {
 	name = "KAYTOS Core (CS:GO)",
@@ -1396,14 +1396,15 @@ public void KMix_OnMatchFinished(int winnerSide) {
 	g_MixRound = 0;
 	g_MixOn = false;
 	g_Phase = PH_NONE;
-	LiveEvent("mix_end", 0, 0, a > b ? "Team A won" : b > a ? "Team B won" : "Draw");
+	LiveEvent("mix_end", 0, 0, winner == KTEAM_A ? "Team A won" : "Team B won");
 	if (g_QId && g_QStarted && g_QPrize) {
 		// "a" is the team that started as T, and that can be team 2: the prize goes to the team that really won
-		PrizeFinish(a == b ? 0 : a > b ? g_QTTeam : 3 - g_QTTeam);
+		// (by "winner", not by the clocks: a team that gives up loses, also when its clock was ahead)
+		PrizeFinish(winner == KTEAM_A ? g_QTTeam : 3 - g_QTTeam);
 		QClear("The prize match is over - thanks for playing! The server is open again.");
 	} else if (g_QId && g_QStarted) {
 		// the mix calls the team that started as T "A"; on the site A and B are the teams the captains picked
-		QSetState("done", a == b ? "Draw" : (a > b) == (g_QTTeam == 1) ? "Team A won" : "Team B won");
+		QSetState("done", (winner == KTEAM_A) == (g_QTTeam == 1) ? "Team A won" : "Team B won");
 		QClear("The queue mix is over - thanks for playing! The server is open again.");
 	}
 }
