@@ -121,6 +121,7 @@ public OnFrame() {
 	new Float:t = get_gametime();
 	if (t < g_Next) return;
 	if (t > g_Until) { stop(); return; }
+	for (new i = 0; i < BOTS; i++) if (!is_user_connected(g_Bot[i])) { server_print("[kt_checkbot] somebody kicked %s", NAMES[i]); stop(); return; }
 	if (t - g_Next > 0.05) g_Next = t - 0.05;
 	new bool:first = true;
 	while (g_Next <= t) {
