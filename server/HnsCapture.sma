@@ -58,12 +58,12 @@ enum { NADE_FLASH, NADE_SMOKE };
 enum { HE_PUSH, HE_WALL };
 enum { WHY_STAB, WHY_STAB_FLAG, WHY_STOMP, WHY_FALL };
 
-new const FLAG_MODEL[3][] = { "", "models/hnscap/flag_t.mdl", "models/hnscap/flag_ct.mdl" };
-new const FLAGNADE_V[3][] = { "", "models/hnscap/v_flagnade_t.mdl", "models/hnscap/v_flagnade_ct.mdl" };   // C4 animation order
+new FLAG_MODEL[3][64] = { "", "models/hnscap/flag_t.mdl", "models/hnscap/flag_ct.mdl" };
+new FLAGNADE_V[3][64] = { "", "models/hnscap/v_flagnade_t.mdl", "models/hnscap/v_flagnade_ct.mdl" };   // C4 animation order
 new const NADE_MODEL[2][] = { "models/w_flashbang.mdl", "models/w_smokegrenade.mdl" };
 new const NADE_ITEM[2][] = { "weapon_flashbang", "weapon_smokegrenade" };
 new const NADE_NAME[2][] = { "flashbang", "smoke grenade" };
-new const WALL_MODEL[] = "models/hnscap/wall.mdl";
+new WALL_MODEL[64] = "models/hnscap/wall.mdl";
 new const HE_NAME[2][] = { "PUSH", "WALL" };
 new const TEAM_NAME[3][] = { "", "T", "CT" };
 new const DEFAULT_MAP[] = "kaytos_capture";
@@ -180,20 +180,30 @@ new g_msgDeath, g_msgRoundTime, g_msgScoreAttrib, g_msgScreenFade;
 // Setup
 // ---------------------------------------------------------------------------
 
+// A model that was uploaded while the server runs is not there for the game until the next restart, and asking for it shuts
+// the whole server down ("Mod_LoadModel: not found"). So look first, and take one of the game's own until then.
+precache_own(szModel[64], const szInstead[]) {
+	if (!file_exists(szModel, true)) {
+		log_amx("%s is not there yet. Restart the server to see it.", szModel);
+		copy(szModel, charsmax(szModel), szInstead);
+	}
+	precache_model(szModel);
+}
+
 public plugin_precache() {
 	// Precached only on Capture maps, so other maps do not download the flags.
 	new szMap[32];
 	rh_get_mapname(szMap, charsmax(szMap));
 	if (containi(szMap, "capture") != -1 || equali(szMap, "kaytos_aphelium")) {
-		precache_model(FLAG_MODEL[T]);
-		precache_model(FLAG_MODEL[CT]);
+		precache_own(FLAG_MODEL[T], "models/w_c4.mdl");
+		precache_own(FLAG_MODEL[CT], "models/w_c4.mdl");
 		for (new t = T; t <= CT; t++) {
-			precache_model(FLAGNADE_V[t]);
+			precache_own(FLAGNADE_V[t], "models/v_c4.mdl");
 		}
 		precache_sound("weapons/he_bounce-1.wav");
 		precache_model(NADE_MODEL[NADE_FLASH]);
 		precache_model(NADE_MODEL[NADE_SMOKE]);
-		precache_model(WALL_MODEL);
+		precache_own(WALL_MODEL, "models/w_c4.mdl");
 		g_sprBoom = precache_model("sprites/zerogxplode.spr");
 		g_sprBeam = precache_model("sprites/laserbeam.spr");
 		precache_sound("debris/concrete1.wav");
@@ -203,7 +213,7 @@ public plugin_precache() {
 }
 
 public plugin_init() {
-	register_plugin("Match: Capture", "1.7.0", "Benji");
+	register_plugin("Match: Capture", "1.7.1", "Benji");
 
 	g_pPoints   = create_cvar("hns_cap_points", "15", FCVAR_NONE, "Points to win (6-15)", true, 6.0, true, 15.0);
 	g_pTime     = create_cvar("hns_cap_time", "15", FCVAR_NONE, "Game length in minutes (5, 15 or 20)", true, 1.0, true, 60.0);
