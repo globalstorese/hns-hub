@@ -80,7 +80,7 @@ async function screenChecker(id) {
     try { const st = await hns.account.status(); mine = st && st.account; } catch { mine = null; }
     if (!alive()) return;
     body.innerHTML = `${mine ? `<a class="card ck-mine" href="#/checker/${encodeURIComponent(mine.steamid)}">${avatar(mine.name, 'sm', mine.avatar)}<span><b>Check yourself</b><small>${esc(mine.name)}</small></span></a>` : ''}<h2 class="ck-h">Played last</h2><div class="ck-grid" id="ck-last"><p class="muted">Loading…</p></div>
-      <section class="card ck-how"><h2>How it works</h2><p>${ckOld() ? 'The 1.6 server counts every landing, every tapped duck and every stab in frames of your game, 10 ms at 100 FPS. The bots go through the same counting: one bhops, one gstrafes and one stabs, always in the exact frame, with one press and perfect air strafes.' : 'The CS:GO server counts every landing, every tapped duck and every stab in ticks of 7.8 ms. The bots on the server go through the same counting, so they show what a machine does with bhops and gstrafes.'} Stabs are compared with a knife bot that stabs the moment somebody is in reach. The Checker looks at how often a player is perfect, how his presses are spaced and how he misses.</p><p>It is a hint, not a proof. Nobody is banned by it.</p></section>`;
+      <section class="card ck-how"><h2>How it works</h2><p>${ckOld() ? 'The 1.6 servers (Mix-Skill and Mix-Intruder) count every landing, every tapped duck and every stab in frames of your game, 10 ms at 100 FPS. The bots go through the same counting: one bhops, one gstrafes and one stabs, always in the exact frame, with one press and perfect air strafes.' : 'The CS:GO server counts every landing, every tapped duck and every stab in ticks of 7.8 ms. The bots on the server go through the same counting, so they show what a machine does with bhops and gstrafes.'} Stabs are compared with a knife bot that stabs the moment somebody is in reach. The Checker looks at how often a player is perfect, how his presses are spaced and how he misses.</p><p>It is a hint, not a proof. Nobody is banned by it.</p></section>`;
     try { const r = await ckCall('/check'); if (!alive()) return; document.getElementById('ck-last').innerHTML = r.players.length ? r.players.map(ckRow).join('') : '<p class="muted">Nobody has been counted yet. Play on the ' + ckName() + ' server and you are the first.</p>'; } catch (err) { if (alive()) document.getElementById('ck-last').innerHTML = `<p class="muted">${esc(cleanError(err))}</p>`; }
     return;
   }
@@ -93,6 +93,6 @@ async function screenChecker(id) {
       <div class="ck-verdict"><strong>${esc(o.label)}</strong><p>${esc(o.text)}</p></div></section>
     <div class="ck-key"><span class="you">Player</span><span class="bot">${ckOld() ? 'Bot' : 'Bots'}</span></div>
     <div class="ck-cards">${ckMoves('bhop', d.bhop)}${ckMoves('gs', d.gs)}${ckStabs(d.stab, d.ms || 7.8)}</div>
-    <div id="ck-fair"></div><p class="ck-foot">This is a hint, not a proof, and it still has to learn from real players what the best ones can do. Counted on the ${ckName()} server.</p>`;
+    <div id="ck-fair"></div><p class="ck-foot">This is a hint, not a proof, and it still has to learn from real players what the best ones can do. Counted on the ${ckName()} server${ckOld() ? 's' : ''}.</p>`;
   fairInto(document.getElementById('ck-fair'), p.id);
 }

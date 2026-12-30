@@ -1,9 +1,22 @@
 // the database of KaytosCore (kt_sql_* in kaytos.cfg) for the small plugins next to it
 #include <sqlx>
 new Handle:g_hDb = Empty_Handle;
+stock get_configsdir_(o[], len) { get_localinfo("amxx_configsdir", o, len); add(o, len, "/kaytos.cfg"); }
 stock db_open() {
 	new h[64], u[64], p[64], d[64];
 	get_cvar_string("kt_sql_host", h, charsmax(h)); get_cvar_string("kt_sql_user", u, charsmax(u)); get_cvar_string("kt_sql_pass", p, charsmax(p)); get_cvar_string("kt_sql_db", d, charsmax(d));
+	if (!h[0]) {                                                    // a server without KaytosCore: read the same file ourselves
+		new f[128], l[200], k[32], v[128]; get_configsdir_(f, charsmax(f));
+		new t = fopen(f, "rt");
+		if (t) {
+			while (!feof(t)) {
+				fgets(t, l, charsmax(l)); trim(l); parse(l, k, charsmax(k), v, charsmax(v));
+				if (equal(k, "kt_sql_host")) copy(h, charsmax(h), v); else if (equal(k, "kt_sql_user")) copy(u, charsmax(u), v);
+				else if (equal(k, "kt_sql_pass")) copy(p, charsmax(p), v); else if (equal(k, "kt_sql_db")) copy(d, charsmax(d), v);
+			}
+			fclose(t);
+		}
+	}
 	if (!h[0] || !d[0]) return 0;
 	g_hDb = SQL_MakeDbTuple(h, u, p, d, 10);
 	SQL_SetCharset(g_hDb, "utf8mb4");
