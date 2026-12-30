@@ -111,7 +111,7 @@ export function judgeStrafes(m, bot, net, g = OLD) {
   const r = [], need = MIN.strafe, bad = (text) => r.push({ kind: 'bad', text }), ok = (text) => r.push({ kind: 'ok', text }), info = (text) => r.push({ kind: 'info', text });
   if (m.n < need) return { ready: false, need, have: m.n, score: 0, label: 'Not enough yet', id: 'none', reasons: [{ kind: 'info', text: `${Math.floor(m.n * g.ms / 1000)} of ${Math.round(need * g.ms / 1000)} seconds of strafing in the air counted so far.` }] };
   let s = 0;
-  if (m.nokey >= 100 && m.nokeyPct >= 2) { s += 75; bad(`${m.nokeyPct}% of the moves in the air came without the key for them being down. The game itself never does that, a program that moves for him does.`); }
+  if (m.nokey >= 100 && m.nokeyPct >= 2) { s += 75; bad(`${m.nokeyPct}% of the moves in the air came without the key for them being down. With a keyboard that never happens, with a program that moves for him it does.`); }
   else ok('Every move in the air came from a key that was down.');
   if (m.exact >= 80) { s += 60; bad(`${m.exact}% of the frames sit exactly on the best angle, and the bot has ${bot.exact || 100}%. A mouse hand drifts around it.`); }
   else if (m.exact >= 60) { s += 35; bad(`${m.exact}% of the frames sit exactly on the best angle. That is a lot for a mouse hand.`); }
