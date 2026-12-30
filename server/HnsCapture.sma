@@ -213,7 +213,7 @@ public plugin_precache() {
 }
 
 public plugin_init() {
-	register_plugin("Match: Capture", "1.7.1", "Benji");
+	register_plugin("Match: Capture", "1.7.2", "Benji");
 
 	g_pPoints   = create_cvar("hns_cap_points", "15", FCVAR_NONE, "Points to win (6-15)", true, 6.0, true, 15.0);
 	g_pTime     = create_cvar("hns_cap_time", "15", FCVAR_NONE, "Game length in minutes (5, 15 or 20)", true, 1.0, true, 60.0);
@@ -1133,6 +1133,11 @@ flag_items() {
 		}
 		new bool:bHas = bool:user_has_weapon(i, CSW_C4);
 		new bool:bWant = g_iCarry[i] && get_pcvar_num(g_pThrowFar) > 0;
+		if (bWant && bHas && get_user_weapon(i) == CSW_C4) {       // the nade in his hand lights up everything around him
+			new Float:v[3];
+			get_entvar(i, var_origin, v);
+			flag_light(g_iCarry[i], v);
+		}
 		if (bWant && !bHas) {
 			new iSwitch = get_member(i, m_iAutoWepSwitch);
 			set_member(i, m_iAutoWepSwitch, 0);         // his knife stays in his hand
@@ -1362,8 +1367,19 @@ flag_land(team, const Float:v[3]) {
 	set_entvar(ent, var_angles, vAng);
 	set_entvar(ent, var_solid, SOLID_TRIGGER);
 	flag_anim(ent, 0);
+	flag_shine(ent, team, true);
 	engfunc(EngFunc_SetSize, ent, Float:{ -24.0, -24.0, 0.0 }, Float:{ 24.0, 24.0, 72.0 });
 	engfunc(EngFunc_SetOrigin, ent, o);
+}
+
+flag_shine(ent, team, bool:bOn) {
+	new Float:c[3];
+	c[0] = team == T ? 255.0 : 30.0;
+	c[1] = team == T ? 30.0 : 100.0;
+	c[2] = team == T ? 30.0 : 255.0;
+	set_entvar(ent, var_renderfx, bOn ? kRenderFxGlowShell : kRenderFxNone);
+	set_entvar(ent, var_rendercolor, c);
+	set_entvar(ent, var_renderamt, bOn ? 20.0 : 0.0);
 }
 
 nade_gone(team) {
@@ -1377,6 +1393,9 @@ nade_gone(team) {
 
 loose_end(team) {
 	nade_gone(team);
+	if (g_bLanded[team] && !is_nullent(g_iFlagEnt[team])) {
+		flag_shine(g_iFlagEnt[team], team, false);
+	}
 	g_bLoose[team] = g_bLanded[team] = g_bHold[team] = false;
 }
 
