@@ -7,7 +7,11 @@
 // KaytosCheckBot.sma has bots that do all of it perfectly. They go through the same counting and are saved as BOT: that is the 100 %.
 //
 // Table kt_check: steamid, day (days since 1970), k = what is counted, n = how often. The numbers k are those of kaytos_check.sp;
-// 104 / 105 are only here: how long the frames were (ms) and how many.
+// 104 / 105 are only here: how long the frames were (ms) and how many. Air strafes, also only here, free flight above 180 u/s:
+// 120 frames with a side move, 121 of those with more speed after it, 122 / 123 speed won and the most there was to win (x 100),
+// 124-130 how far beside the best angle (0 = best, 1 = nothing won any more): up to 0.05, 0.1, 0.2, 0.4, 0.7, 1, more,
+// 132-144 frames from the A/D switch to the turn of the view (-6 to +6, 0 = together), 145 how many of those, 149 all A/D switches,
+// 146 frames with a move no key was down for, 147 frames with +left / +right, 148 frames with any move.
 
 #include <amxmodx>
 #include <fakemeta>
@@ -25,11 +29,13 @@ new const Float:REACH = 48.0;
 new g_N[SLOTS][KEYS], g_Id[SLOTS][35], g_Cmd[SLOTS], g_Press[SLOTS][2][RING], g_PressN[SLOTS][2], g_Up[SLOTS], g_Hold[SLOTS], g_Was[SLOTS], g_Btn[SLOTS], Float:g_Lerp[SLOTS];
 new bool:g_Ground[SLOTS], bool:g_Open[SLOTS], g_GroundT[SLOTS], g_AirT[SLOTS], g_Land[SLOTS], g_Streak[SLOTS][2], Float:g_Pos0[SLOTS][3];
 new Float:g_Pos[SLOTS][HIST][3], Float:g_Half[SLOTS][HIST], Float:g_When[HIST], g_H;            // half: 36 standing, 18 ducked
+new Float:g_V0[SLOTS][3], Float:g_Mv[SLOTS][2], Float:g_Yaw[SLOTS], Float:g_YawWas[SLOTS], bool:g_Air0[SLOTS], g_SideWas[SLOTS], g_SideAt[SLOTS], g_TurnDir[SLOTS], g_TurnNew[SLOTS], g_TurnAt[SLOTS], g_TurnOk[SLOTS], g_pAA;
 new g_In[SLOTS][SLOTS], bool:g_Armed[SLOTS][SLOTS], bool:g_ReadyAt[SLOTS][SLOTS], Float:g_Ang[SLOTS][8][2], g_SnapAt[SLOTS], Float:g_SnapFrom[SLOTS][2], bool:g_Alive[SLOTS], g_Msec[SLOTS];
 
 public plugin_init() {
-	register_plugin("KAYTOS Checker", "1.1.0", "KAYTOS");
+	register_plugin("KAYTOS Checker", "1.2.0", "KAYTOS");
 	register_srvcmd("kt_checkinfo", "cmdInfo");
+	g_pAA = get_cvar_pointer("sv_airaccelerate");
 	register_forward(FM_CmdStart, "OnCmd");
 	register_forward(FM_StartFrame, "OnFrame");
 	RegisterHookChain(RG_CBasePlayer_PostThink, "OnThink", true);
@@ -53,6 +59,7 @@ public as_bot(id) if (is_user_bot(id)) { arrayset(g_N[id], 0, KEYS); copy(g_Id[i
 public client_disconnected(id) { save(id); g_Id[id][0] = 0; g_Alive[id] = false; for (new i = 0; i < SLOTS; i++) { g_In[i][id] = g_In[id][i] = 0; g_Armed[i][id] = g_Armed[id][i] = false; } }
 public OnSpawn(const id) clear(id);
 clear(id) {
+	g_SideWas[id] = g_SideAt[id] = g_TurnDir[id] = g_TurnNew[id] = g_TurnOk[id] = 0; g_Air0[id] = false;
 	g_Cmd[id] = 100; g_Was[id] = 0; g_Ground[id] = g_Open[id] = false; g_GroundT[id] = g_AirT[id] = g_Streak[id][0] = g_Streak[id][1] = g_SnapAt[id] = 0; g_PressN[id][0] = g_PressN[id][1] = 0;
 	for (new i = 0; i < RING; i++) g_Press[id][0][i] = g_Press[id][1][i] = -1000;
 	for (new i = 0; i < SLOTS; i++) { g_In[id][i] = 0; g_Armed[id][i] = false; }
@@ -63,7 +70,7 @@ save(id) {
 	if (g_hDb == Empty_Handle || !g_Id[id][0] || !is_user_connected(id) && !g_N[id][0] && !g_N[id][80] && !g_N[id][40]) return;
 	static q[6000]; new day = get_systime() / 86400, len, rows, bool:any;
 	len = formatex(q, charsmax(q), "INSERT INTO kt_check (steamid, day, k, n) VALUES ");
-	for (new k = 0; k < KEYS && len < sizeof(q) - 200; k++) if (g_N[id][k]) { if (k < 100) any = true; len += formatex(q[len], charsmax(q) - len, "%s('%s',%d,%d,%d)", rows++ ? "," : "", g_Id[id], day, k, g_N[id][k]); }
+	for (new k = 0; k < KEYS && len < sizeof(q) - 200; k++) if (g_N[id][k]) { if (k < 100 || k >= 120 && k < 200) any = true; len += formatex(q[len], charsmax(q) - len, "%s('%s',%d,%d,%d)", rows++ ? "," : "", g_Id[id], day, k, g_N[id][k]); }
 	if (!any) return;                                                          // nothing but time and ping: not worth a line
 	formatex(q[len], charsmax(q) - len, " ON DUPLICATE KEY UPDATE n = IF(k >= 200, GREATEST(n, VALUES(n)), n + VALUES(n))");
 	db_run(q);
@@ -75,7 +82,7 @@ save(id) {
 
 public cmdInfo() {
 	new l[900], n;
-	for (new i = 1; i <= MaxClients; i++) if (is_user_connected(i)) { n = 0; l[0] = 0; for (new k = 0; k < KEYS && n < sizeof(l) - 20; k++) if (g_N[i][k]) n += formatex(l[n], charsmax(l) - n, "%d:%d ", k, g_N[i][k]); server_print("[kt_check] %n %s %s", i, g_Id[i][0] ? "" : "(not saved)", l); }
+	for (new i = 1; i <= MaxClients; i++) if (is_user_connected(i)) { n = 0; l[0] = 0; for (new k = 0; k < KEYS && n < sizeof(l) - 20; k++) if (g_N[i][k]) n += formatex(l[n], charsmax(l) - n, "%s%d:%d ", k >= 120 && k < 130 && !g_N[i][k - 1] ? "| " : "", k, g_N[i][k]); server_print("[kt_check] %n %s %s", i, g_Id[i][0] ? "" : "(not saved)", l); }
 	if (read_argc() > 1) saveAll();
 	return PLUGIN_HANDLED;
 }
@@ -90,7 +97,12 @@ public OnFrame() {
 	g_H++; new k = g_H % HIST; g_When[k] = get_gametime();
 	for (new i = 1; i <= MaxClients; i++) { g_Alive[i] = bool:is_user_alive(i); if (g_Alive[i]) { get_entvar(i, var_origin, g_Pos[i][k]); g_Half[i][k] = get_entvar(i, var_flags) & FL_DUCKING ? 18.0 : 36.0; } else g_Half[i][k] = 0.0; }
 }
-public OnCmd(id, uc) { g_Btn[id] = get_uc(uc, UC_Buttons); g_Msec[id] = get_uc(uc, UC_Msec); g_Lerp[id] = float(get_uc(uc, UC_LerpMsec)) / 1000.0; }
+public OnCmd(id, uc) {
+	new Float:a[3]; get_uc(uc, UC_ViewAngles, a); g_Yaw[id] = a[1]; get_uc(uc, UC_ForwardMove, g_Mv[id][0]); get_uc(uc, UC_SideMove, g_Mv[id][1]);
+	get_entvar(id, var_velocity, g_V0[id]);
+	g_Air0[id] = !(get_entvar(id, var_flags) & FL_ONGROUND) && get_entvar(id, var_movetype) == MOVETYPE_WALK && get_entvar(id, var_waterlevel) < 2;
+	g_Btn[id] = get_uc(uc, UC_Buttons); g_Msec[id] = get_uc(uc, UC_Msec); g_Lerp[id] = float(get_uc(uc, UC_LerpMsec)) / 1000.0;
+}
 
 public OnThink(const id) {
 	if (!is_user_alive(id)) return;
@@ -99,9 +111,52 @@ public OnThink(const id) {
 	if (down & IN_JUMP) g_Press[id][0][g_PressN[id][0]++ % RING] = now;
 	if (down & IN_DUCK) g_Press[id][1][g_PressN[id][1]++ % RING] = now;
 	if (up & IN_DUCK) { g_Up[id] = now; g_Hold[id] = now - g_Press[id][1][(g_PressN[id][1] + RING - 1) % RING]; }
+	strafes(id, now, b);
 	hops(id, now, b);
 	reach(id, now);
 	new Float:a[3]; get_entvar(id, var_v_angle, a); g_Ang[id][now % 8][0] = a[0]; g_Ang[id][now % 8][1] = a[1];
+}
+
+// ---------------------------------------------------------------- air strafes
+// In the air the game adds up to 30 u/s in the direction of the keys, less what he already flies that way (d). So d = 0, keys straight
+// across the flight, wins the most, and from 30 on nothing. That holds for every way to strafe (sideways, w, half).
+strafes(id, now, b) {
+	new Float:turn = diff(g_Yaw[id], g_YawWas[id]), bool:was = g_Air0[id]; g_YawWas[id] = g_Yaw[id];
+	new Float:f = g_Mv[id][0], Float:s = g_Mv[id][1], Float:vx = g_V0[id][0], Float:vy = g_V0[id][1], Float:v2 = vx * vx + vy * vy;
+	if (!was || get_entvar(id, var_flags) & FL_ONGROUND) { g_SideAt[id] = g_TurnOk[id] = 0; g_SideWas[id] = g_TurnDir[id] = g_TurnNew[id] = 0; return; }
+
+	// A <-> D and the view turning the other way: a hand and a mouse are never quite together
+	new sd = s > 1.0 ? 1 : s < -1.0 ? -1 : 0, td = turn > 0.05 ? -1 : turn < -0.05 ? 1 : 0;
+	if (sd) { if (g_SideWas[id] && sd != g_SideWas[id]) { g_SideAt[id] = now; if (v2 > 32400.0) g_N[id][149]++; } g_SideWas[id] = sd; }
+	if (td) {
+		if (!g_TurnDir[id]) g_TurnDir[id] = td;
+		else if (td == g_TurnDir[id]) g_TurnNew[id] = 0;
+		else { if (!g_TurnNew[id]++) g_TurnAt[id] = now; if (g_TurnNew[id] >= 3) { g_TurnDir[id] = td; g_TurnNew[id] = 0; g_TurnOk[id] = g_TurnAt[id]; } }
+	}
+	if (g_SideAt[id] && g_TurnOk[id]) {
+		new o = g_TurnOk[id] - g_SideAt[id];
+		if (abs(o) <= 14) { if (v2 > 32400.0) { g_N[id][138 + clamp(o > 0 ? o - 1 : o, -6, 6)]++; g_N[id][145]++; } g_SideAt[id] = g_TurnOk[id] = 0; }    // the view follows the new way of flying, which is there one frame after the key
+		else if (o > 0) g_SideAt[id] = 0; else g_TurnOk[id] = 0;
+	}
+
+	new Float:w = floatsqroot(f * f + s * s);
+	if (v2 < 32400.0 || w < 1.0) return;
+	new Float:cy = floatcos(g_Yaw[id], degrees), Float:sy = floatsin(g_Yaw[id], degrees), Float:mx = get_entvar(id, var_maxspeed), Float:ft = float(g_Msec[id]) / 1000.0;
+	new Float:d = (vx * (cy * f + sy * s) + vy * (sy * f - cy * s)) / w, Float:ws = floatmin(w, mx > 1.0 ? mx : 250.0);
+	if (get_entvar(id, var_flags) & FL_DUCKING) ws = floatmin(w * 0.333, ws);
+	new Float:cap = floatmin(30.0, ws), Float:most = get_pcvar_float(g_pAA) * ws * ft, Float:add = floatclamp(cap - d, 0.0, most), Float:n2 = v2 + 2.0 * d * add + add * add;
+	new Float:v[3]; get_entvar(id, var_velocity, v);
+	new Float:v0 = floatsqroot(v2), Float:won = floatsqroot(n2) - v0;
+	if (floatabs(floatsqroot(v[0] * v[0] + v[1] * v[1]) - v0 - won) > 1.0) return;    // a wall, a slope, a push: not his strafe
+
+	g_N[id][148]++;
+	if (b & (IN_LEFT | IN_RIGHT)) g_N[id][147]++;
+	else if (f > 1.0 && !(b & IN_FORWARD) || f < -1.0 && !(b & IN_BACK) || s > 1.0 && !(b & IN_MOVERIGHT) || s < -1.0 && !(b & IN_MOVELEFT)) g_N[id][146]++;
+	if (!sd) return;
+	new Float:best = most >= cap ? 0.0 : cap - most, Float:ba = floatmin(cap, most), Float:off = floatabs(d - best) / cap;
+	g_N[id][120]++; if (won > 0.01) g_N[id][121]++;
+	g_N[id][122] += floatround(floatmax(won, 0.0) * 100.0); g_N[id][123] += floatround((floatsqroot(v2 + 2.0 * best * ba + ba * ba) - v0) * 100.0);
+	g_N[id][off <= 0.05 ? 124 : off <= 0.1 ? 125 : off <= 0.2 ? 126 : off <= 0.4 ? 127 : off <= 0.7 ? 128 : off <= 1.0 ? 129 : 130]++;
 }
 
 // ---------------------------------------------------------------- bhops and gstrafes

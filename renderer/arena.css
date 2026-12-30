@@ -785,6 +785,7 @@ a.acc-name { color: inherit; } a.acc-name:hover { color: var(--accent); }
 .ck-key { display: flex; gap: 18px; margin: 0 0 12px; font-size: 14px; color: var(--muted); }
 .ck-key span { display: inline-flex; align-items: center; gap: 8px; } .ck-key span::before { content: ''; width: 12px; height: 12px; border-radius: 4px; background: var(--accent); } .ck-key .bot::before { background: #6f7a88; }
 .ck-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; align-items: start; }
+.ck-cards:has(> :nth-child(4)) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); }
 .ck-card { padding: 20px 22px; } .ck-card header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
 .ck-card h2 { margin: 0; font: 800 22px/1 var(--head); } .ck-card h3 { margin: 18px 0 8px; font-size: 16px; }
 .ck-tag { padding: 7px 12px; border-radius: 99px; font: 700 13px/1 var(--head); color: var(--ck); border: 1px solid var(--ck); }

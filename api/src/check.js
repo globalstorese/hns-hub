@@ -11,7 +11,7 @@ const GO = { name: 'CS:GO', t: 'cg_', step: 'tick', ms: 1000 / 128, who: 'the bo
 const OLD = { name: 'CS 1.6', t: 'kt_', step: 'frame', ms: 10, who: 'the bot', reach: (p) => `the bot reaches ${p || 100}%` };
 export const gameOf = (g) => (g === 'cs16' ? OLD : GO);
 const sec = (g, n) => Math.round(n * g.ms);
-export const MIN = { bhop: 40, gs: 40, stab: 25 };
+export const MIN = { bhop: 40, gs: 40, stab: 25, strafe: 3000 };       // strafe: frames in the air, 3000 = 30 seconds at 100 fps
 const DAYS = 60;
 
 const pct = (a, b) => (b ? Math.round(1000 * a / b) / 10 : 0);
@@ -35,6 +35,11 @@ export function moves(c, b) {
 export function stabs(c) {
   const g = (k) => c[k] || 0, react = [83, 84, 85, 86, 87, 88, 89, 90].map(g), n = g(80), fresh = g(91), fast = react[0] + react[1] + react[2];
   return { n, hits: Math.min(g(81), n || g(81)), early: g(82), react, fresh, fast, fastPct: pct(fast, fresh), snaps: g(92), back: g(93), aim: n ? Math.round(g(94) / n) / 10 : 0, edge: pct(g(95), n), onBody: pct(g(96), n) };
+}
+// air strafes (CS 1.6): how close every frame in the air came to the best angle, and how the A/D switch and the mouse go together
+export function strafes(c) {
+  const g = (k) => c[k] || 0, n = g(120), angle = [124, 125, 126, 127, 128, 129, 130].map(g), turn = [132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144].map(g), t = g(145);
+  return { n, sync: pct(g(121), n), gain: pct(g(122), g(123)), exact: pct(angle[0] + angle[1], n), angle, turn, turns: t, same: pct(turn[6], t), switches: g(149), nokey: g(146), nokeyPct: pct(g(146), g(148)), binds: pct(g(147), g(148)) };
 }
 export function link(c) {
   const s = c[100] || 0;
@@ -98,6 +103,27 @@ export function judgeStabs(m, bot, net, g = GO) {
   else if (m.snaps) info(`${m.snaps} quick flicks onto the enemy, which is normal for good players.`);
   if (m.onBody < 60) ok(`The aim is ${m.aim}° beside the enemy on average. A bot is right on him.`);
   connection(net, info, true);
+  return done(Math.max(0, Math.min(99, s)), r, m.n, need);
+}
+
+// The limits are a first guess: a hand spreads around the best angle, a program sits on it. Look again when real players have been counted.
+export function judgeStrafes(m, bot, net, g = OLD) {
+  const r = [], need = MIN.strafe, bad = (text) => r.push({ kind: 'bad', text }), ok = (text) => r.push({ kind: 'ok', text }), info = (text) => r.push({ kind: 'info', text });
+  if (m.n < need) return { ready: false, need, have: m.n, score: 0, label: 'Not enough yet', id: 'none', reasons: [{ kind: 'info', text: `${Math.floor(m.n * g.ms / 1000)} of ${Math.round(need * g.ms / 1000)} seconds of strafing in the air counted so far.` }] };
+  let s = 0;
+  if (m.nokey >= 100 && m.nokeyPct >= 2) { s += 75; bad(`${m.nokeyPct}% of the moves in the air came without the key for them being down. The game itself never does that, a program that moves for him does.`); }
+  else ok('Every move in the air came from a key that was down.');
+  if (m.exact >= 80) { s += 60; bad(`${m.exact}% of the frames sit exactly on the best angle, and the bot has ${bot.exact || 100}%. A mouse hand drifts around it.`); }
+  else if (m.exact >= 60) { s += 35; bad(`${m.exact}% of the frames sit exactly on the best angle. That is a lot for a mouse hand.`); }
+  else if (m.exact >= 45) { s += 12; info(`${m.exact}% of the frames sit exactly on the best angle, which is a lot.`); }
+  else ok(`${m.exact}% of the frames sit exactly on the best angle. The rest is a little beside it, as with a mouse hand.`);
+  if (m.turns < 60) info(`Only ${m.turns} strafe switches in the air so far, so their timing says little yet.`);
+  else if (m.same >= 85) { s += 45; bad(`${m.same}% of the strafe switches have key and view turning in the same ${g.step}. Two hands are never that together.`); }
+  else if (m.same >= 65) { s += 20; bad(`${m.same}% of the strafe switches have key and view turning in the same ${g.step}, which is a lot for two hands.`); }
+  else ok(`Key and mouse change sides at slightly different times: ${m.same}% in the same ${g.step}.`);
+  if (m.gain >= 98.5) { s += 15; bad(`He gets ${m.gain}% of all the speed there is to win.`); } else info(`He gets ${m.gain}% of all the speed there is to win.`);
+  if (m.binds >= 5) info(`${m.binds}% of the time he turns with a key (+left / +right), not with the mouse. That turns very evenly.`);
+  if (net.ping != null) info(`Ping ${net.ping} ms: does not move these numbers.`);
   return done(Math.max(0, Math.min(99, s)), r, m.n, need);
 }
 
@@ -167,9 +193,11 @@ export async function check(db, steamid, game) {
   const build = (kind, b) => { const m = moves(all, b), bm = moves(bot, b), nw = moves(recent, b), old = moves(before, b); const use = old.n >= MIN[kind] && nw.n >= MIN[kind] && nw.pct > m.pct + 5 ? nw : m; return { you: use, bot: bm, judge: judgeMoves(kind, use, bm, net, use === nw ? old : null, G), recent: use === nw && use !== m }; };
   const bhop = build('bhop', 0), gs = build('gs', 40), st = { you: stabs(all), bot: stabs(bot) };
   st.judge = judgeStabs(st.you, st.bot, net, G);
+  const strafe = base === OLD ? { you: strafes(all), bot: strafes(bot) } : null;
+  if (strafe) strafe.judge = judgeStrafes(strafe.you, strafe.bot, net, G);
   const pics = await avatarsFor(db, [id], 1).catch(() => ({}));
   return {
     player: { id, name: (who && who.name) || (acc && acc.name) || (pl && pl.name) || 'Player', avatar: (pics instanceof Map ? pics.get(id) : pics[id]) || (acc && acc.avatar) || '', updated: who ? Number(who.updated) : 0 },
-    game: base === OLD ? 'cs16' : 'csgo', ms: Math.round(G.ms * 10) / 10, net, days: days.length, overall: overall([bhop.judge, gs.judge, st.judge], G), bhop, gs, stab: st
+    game: base === OLD ? 'cs16' : 'csgo', ms: Math.round(G.ms * 10) / 10, net, days: days.length, overall: overall([bhop.judge, gs.judge, st.judge, ...(strafe ? [strafe.judge] : [])], G), bhop, gs, stab: st, strafe
   };
 }
