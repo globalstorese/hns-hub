@@ -4,6 +4,8 @@
 // It only counts: nobody is punished and nothing is changed in the game. For stabs the enemy is looked at where he was on the
 // player's screen (ping and interpolation taken out, like the game does it).
 //
+// KaytosCheckBot.sma has bots that do all of it perfectly. They go through the same counting and are saved as BOT: that is the 100 %.
+//
 // Table kt_check: steamid, day (days since 1970), k = what is counted, n = how often. The numbers k are those of kaytos_check.sp;
 // 104 / 105 are only here: how long the frames were (ms) and how many.
 
@@ -26,7 +28,7 @@ new Float:g_Pos[SLOTS][HIST][3], Float:g_Half[SLOTS][HIST], Float:g_When[HIST], 
 new g_In[SLOTS][SLOTS], bool:g_Armed[SLOTS][SLOTS], bool:g_ReadyAt[SLOTS][SLOTS], Float:g_Ang[SLOTS][8][2], g_SnapAt[SLOTS], Float:g_SnapFrom[SLOTS][2], bool:g_Alive[SLOTS], g_Msec[SLOTS];
 
 public plugin_init() {
-	register_plugin("KAYTOS Checker", "1.0.0", "KAYTOS");
+	register_plugin("KAYTOS Checker", "1.1.0", "KAYTOS");
 	register_srvcmd("kt_checkinfo", "cmdInfo");
 	register_forward(FM_CmdStart, "OnCmd");
 	register_forward(FM_StartFrame, "OnFrame");
@@ -46,6 +48,8 @@ public start() {
 public plugin_end() { saveAll(); db_close(); }
 
 public client_authorized(id) { clear(id); arrayset(g_N[id], 0, KEYS); if (is_user_bot(id) || is_user_hltv(id) || !steam0(id, g_Id[id], charsmax(g_Id[]))) g_Id[id][0] = 0; }
+// KaytosCheckBot calls this for its own bots: they are the 100 %
+public as_bot(id) if (is_user_bot(id)) { arrayset(g_N[id], 0, KEYS); copy(g_Id[id], charsmax(g_Id[]), "BOT"); }
 public client_disconnected(id) { save(id); g_Id[id][0] = 0; g_Alive[id] = false; for (new i = 0; i < SLOTS; i++) { g_In[i][id] = g_In[id][i] = 0; g_Armed[i][id] = g_Armed[id][i] = false; } }
 public OnSpawn(const id) clear(id);
 clear(id) {
@@ -63,7 +67,7 @@ save(id) {
 	if (!any) return;                                                          // nothing but time and ping: not worth a line
 	formatex(q[len], charsmax(q) - len, " ON DUPLICATE KEY UPDATE n = IF(k >= 200, GREATEST(n, VALUES(n)), n + VALUES(n))");
 	db_run(q);
-	new n[33], e[70]; get_user_name(id, n, charsmax(n)); db_esc(n, e, charsmax(e));
+	new n[33], e[70]; if (is_user_bot(id)) copy(n, charsmax(n), "KAYTOS bot"); else get_user_name(id, n, charsmax(n)); db_esc(n, e, charsmax(e));
 	formatex(q, charsmax(q), "INSERT INTO kt_check_who (steamid, name, updated) VALUES ('%s','%s',UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE name = VALUES(name), updated = VALUES(updated)", g_Id[id], e);
 	db_run(q);
 	arrayset(g_N[id], 0, KEYS);
@@ -76,7 +80,7 @@ public cmdInfo() {
 	return PLUGIN_HANDLED;
 }
 
-public second() for (new id = 1; id <= MaxClients; id++) if (g_Id[id][0] && is_user_alive(id)) {
+public second() for (new id = 1; id <= MaxClients; id++) if (g_Id[id][0] && is_user_alive(id) && !is_user_bot(id)) {
 	new ms, loss; get_user_ping(id, ms, loss);
 	if (ms < 0 || ms > 2000) continue;
 	g_N[id][100]++; g_N[id][101] += ms; g_N[id][102] += loss * 10; if (ms > g_N[id][202]) g_N[id][202] = ms;

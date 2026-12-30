@@ -1,9 +1,9 @@
-// Checker: how exactly a player hops, gstrafes and stabs on our servers, with the reasons for what it thinks of it. CS:GO: next
-// to the server's bots, CS 1.6: next to a script. Numbers from kaytos_check / KaytosCheck, judged by the service (api/src/check.js).
+// Checker: how exactly a player hops, gstrafes and stabs on our servers, with the reasons for what it thinks of it. Next
+// to them stand bots: the server's own on CS:GO, bots that never miss on CS 1.6. Numbers from kaytos_check / KaytosCheck, judged by the service (api/src/check.js).
 /* global hns, view, esc, avatar, cleanError, game */
 let ckToken = 0, ckPick = '';
 const ckGame = () => ckPick || (game === 'cs16' ? 'cs16' : 'csgo'), ckOld = () => ckGame() === 'cs16', ckName = () => (ckOld() ? 'CS 1.6' : 'CS:GO');
-const ckWho = () => (ckOld() ? 'script' : 'bots');
+const ckWho = () => (ckOld() ? 'bot' : 'bots');
 const ckCall = (path) => hns.account.call('GET', path + (path.includes('?') ? '&' : '?') + 'game=' + ckGame());
 const ckNum = (n) => Number(n || 0).toLocaleString('en-US');
 
@@ -39,19 +39,19 @@ function ckMoves(kind, d) {
   </section>`;
 }
 function ckStabs(d, ms) {
-  const y = d.you, old = ckOld();
+  const y = d.you, old = ckOld(), kb = old && d.bot ? d.bot : {};                  // 1.6 has a real knife bot, counted like the players
   return `<section class="card ck-card"><header><h2>Knife stabs</h2>${ckTag(d.judge)}</header>
-    <div class="ck-top">${ckRing(y.fastPct, 100, d.judge.id, 'knife bot')}
+    <div class="ck-top">${ckRing(y.fastPct, kb.fresh ? kb.fastPct : 100, d.judge.id, 'knife bot')}
       <div class="ck-side"><p class="ck-lead"><b>${y.fastPct}%</b> of the stabs come within ${Math.round(2 * ms)} ms after the enemy is in reach</p>
       ${ckFacts([['Stabs near an enemy', ckNum(y.n), null], ['Hits', ckNum(y.hits), null], ['Too early', ckNum(y.early), null], ['View snapped and back', ckNum(y.back), null]])}</div></div>
     ${ckScore(d.judge)}
     <h3>Why</h3>${ckWhy(d.judge.reasons)}
-    ${y.fresh ? ckBars(`${old ? 'Frames' : 'Ticks'} from "in reach" to the stab`, ['0', '1', '2', '3-4', '5-8', '9-16', '17-32', '33+'], y.react, [1, 0, 0, 0, 0, 0, 0, 0], `Grey is a knife bot that stabs the moment somebody is in reach. One ${old ? 'frame' : 'tick'} is ${ms} ms. The enemy counts where he was on the player's screen, so ping is already taken out.`) : ''}
+    ${y.fresh ? ckBars(`${old ? 'Frames' : 'Ticks'} from "in reach" to the stab`, ['0', '1', '2', '3-4', '5-8', '9-16', '17-32', '33+'], y.react, kb.fresh ? kb.react : [1, 0, 0, 0, 0, 0, 0, 0], `Grey is a knife bot that stabs the moment somebody is in reach. One ${old ? 'frame' : 'tick'} is ${ms} ms. The enemy counts where he was on the player's screen, so ping is already taken out.`) : ''}
   </section>`;
 }
 
 function ckHead() {
-  return `<div class="lvx-head ck-head"><h1>Checker</h1><p class="lvx-sub">Is it skill or a script? Search a player and compare his bhops, gstrafes and stabs with ${ckOld() ? 'a script that hits all of them' : 'the bots, who hit nearly all of them'}.</p></div>
+  return `<div class="lvx-head ck-head"><h1>Checker</h1><p class="lvx-sub">Is it skill or a script? Search a player and compare his bhops, gstrafes and stabs with ${ckOld() ? 'a bot that never misses' : 'the bots, who hit nearly all of them'}.</p></div>
     <div class="seg dm-seg" role="group" aria-label="Which server">${[['csgo', 'CS:GO'], ['cs16', 'CS 1.6']].map(([k, l]) => `<button type="button" data-ck="${k}" class="${ckGame() === k ? 'on' : ''}" aria-pressed="${ckGame() === k}">${l}</button>`).join('')}</div>
     <form class="ck-search" role="search" autocomplete="off"><input id="ck-q" type="search" placeholder="Name or SteamID" aria-label="Search a player" maxlength="64"><div class="ck-list" id="ck-list" hidden></div></form>
     <div id="ck-body"></div>`;
@@ -80,7 +80,7 @@ async function screenChecker(id) {
     try { const st = await hns.account.status(); mine = st && st.account; } catch { mine = null; }
     if (!alive()) return;
     body.innerHTML = `${mine ? `<a class="card ck-mine" href="#/checker/${encodeURIComponent(mine.steamid)}">${avatar(mine.name, 'sm', mine.avatar)}<span><b>Check yourself</b><small>${esc(mine.name)}</small></span></a>` : ''}<h2 class="ck-h">Played last</h2><div class="ck-grid" id="ck-last"><p class="muted">Loading…</p></div>
-      <section class="card ck-how"><h2>How it works</h2><p>${ckOld() ? 'The 1.6 server counts every landing, every tapped duck and every stab in frames of your game, 10 ms at 100 FPS. Next to it stands what a script does: always the right frame, with one press.' : 'The CS:GO server counts every landing, every tapped duck and every stab in ticks of 7.8 ms. The bots on the server go through the same counting, so they show what a machine does with bhops and gstrafes.'} Stabs are compared with a knife bot that stabs the moment somebody is in reach. The Checker looks at how often a player is perfect, how his presses are spaced and how he misses.</p><p>It is a hint, not a proof. Nobody is banned by it.</p></section>`;
+      <section class="card ck-how"><h2>How it works</h2><p>${ckOld() ? 'The 1.6 server counts every landing, every tapped duck and every stab in frames of your game, 10 ms at 100 FPS. The bots go through the same counting: one bhops, one gstrafes and one stabs, always in the exact frame, with one press and perfect air strafes.' : 'The CS:GO server counts every landing, every tapped duck and every stab in ticks of 7.8 ms. The bots on the server go through the same counting, so they show what a machine does with bhops and gstrafes.'} Stabs are compared with a knife bot that stabs the moment somebody is in reach. The Checker looks at how often a player is perfect, how his presses are spaced and how he misses.</p><p>It is a hint, not a proof. Nobody is banned by it.</p></section>`;
     try { const r = await ckCall('/check'); if (!alive()) return; document.getElementById('ck-last').innerHTML = r.players.length ? r.players.map(ckRow).join('') : '<p class="muted">Nobody has been counted yet. Play on the ' + ckName() + ' server and you are the first.</p>'; } catch (err) { if (alive()) document.getElementById('ck-last').innerHTML = `<p class="muted">${esc(cleanError(err))}</p>`; }
     return;
   }
@@ -91,7 +91,7 @@ async function screenChecker(id) {
   const o = d.overall, p = d.player;
   body.innerHTML = `<section class="card ck-sum ${o.id}"><a class="ck-who" href="#/player/${encodeURIComponent(p.id)}">${avatar(p.name, true, p.avatar)}<span><b>${esc(p.name)}</b><small>${d.net.ping != null ? `Ping ${d.net.ping} ms · ` : ''}${d.days} ${d.days === 1 ? 'day' : 'days'} counted</small></span></a>
       <div class="ck-verdict"><strong>${esc(o.label)}</strong><p>${esc(o.text)}</p></div></section>
-    <div class="ck-key"><span class="you">Player</span><span class="bot">${ckOld() ? 'Script' : 'Bots'}</span></div>
+    <div class="ck-key"><span class="you">Player</span><span class="bot">${ckOld() ? 'Bot' : 'Bots'}</span></div>
     <div class="ck-cards">${ckMoves('bhop', d.bhop)}${ckMoves('gs', d.gs)}${ckStabs(d.stab, d.ms || 7.8)}</div>
     <div id="ck-fair"></div><p class="ck-foot">This is a hint, not a proof, and it still has to learn from real players what the best ones can do. Counted on the ${ckName()} server.</p>`;
   fairInto(document.getElementById('ck-fair'), p.id);

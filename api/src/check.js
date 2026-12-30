@@ -1,5 +1,6 @@
 // The Checker page: how exactly a player hops, gstrafes and stabs on our servers. CS:GO: next to the server's bots
-// (kaytos_check.smx counts into cg_check). CS 1.6: next to what a script would do (KaytosCheck.amxx, kt_check). It says what looks human and what does not, and why. It is a hint for
+// (kaytos_check.smx counts into cg_check). CS 1.6: next to the Checker's own bots, which do all of it perfectly
+// (KaytosCheckBot.amxx, counted by KaytosCheck.amxx into kt_check). It says what looks human and what does not, and why. It is a hint for
 // people to look closer, never a proof, and nothing happens to a player because of it.
 import { HttpError, now } from './db.js';
 import { normalSteam } from './player.js';
@@ -7,7 +8,7 @@ import { avatarsFor } from './avatars.js';
 
 // what a step of the game is called, how long it is, and who the machine is that he is compared with
 const GO = { name: 'CS:GO', t: 'cg_', step: 'tick', ms: 1000 / 128, who: 'the bots', reach: (p) => `the bots reach ${p || 97}%` };
-const OLD = { name: 'CS 1.6', t: 'kt_', step: 'frame', ms: 10, who: 'a script', reach: () => 'only a script reaches 100%' };
+const OLD = { name: 'CS 1.6', t: 'kt_', step: 'frame', ms: 10, who: 'the bot', reach: (p) => `the bot reaches ${p || 100}%` };
 export const gameOf = (g) => (g === 'cs16' ? OLD : GO);
 const sec = (g, n) => Math.round(n * g.ms);
 export const MIN = { bhop: 40, gs: 40, stab: 25 };
@@ -55,7 +56,7 @@ export function judgeMoves(kind, m, bot, net, was, g = GO) {
   let s = 0;
   const lo = 100 * low(m.perfect, m.n);
   if (lo >= 88) { s += 45; bad(`${m.pct}% of ${m.n} ${many} are perfect. The window is one ${g.step}, ${g.ms.toFixed(1)} ms, and ${g.reach(bot.pct)}.`); }
-  else if (lo >= 75) { s += 32; bad(`${m.pct}% perfect over ${m.n} tries is close to ${g.who}${g === GO ? ` (${bot.pct || 97}%)` : ''}.`); }
+  else if (lo >= 75) { s += 32; bad(`${m.pct}% perfect over ${m.n} tries is close to ${g.who} (${bot.pct || (g === GO ? 97 : 100)}%).`); }
   else if (lo >= 60) { s += 18; info(`${m.pct}% perfect is a lot for a window of ${g.ms.toFixed(1)} ms.`); }
   else if (m.pct < 45) ok(`Only ${m.pct}% are perfect. The rest come early or late, as they do with a human hand.`);
   else ok(`${m.pct}% perfect is good, and there are still plenty of misses.`);
@@ -122,7 +123,7 @@ export function overall(parts, g = GO) {
   return { id: l.id, label: l.label, score: top.score, text: what };
 }
 
-// a script that presses once, in the right frame, every time
+// CS 1.6, only until the bots have been measured: once, in the right frame, every time
 const SCRIPT = { 0: 100, 1: 100, 10: 100, 11: 100, 12: 100, 26: 100, 40: 100, 41: 100, 50: 100, 51: 100, 52: 100, 66: 100 };
 function sum(rows) { const c = {}; for (const r of rows) { const k = Number(r.k), n = Number(r.n); c[k] = k >= 200 ? Math.max(c[k] || 0, n) : (c[k] || 0) + n; } return c; }
 const NONE = (err) => { if (/doesn't exist|ER_NO_SUCH_TABLE/i.test(String(err && (err.message + err.code)))) return [[]]; throw err; };
@@ -152,12 +153,12 @@ export async function check(db, steamid, game) {
   if (!id) throw new HttpError(400, 'This is not a SteamID.');
   const day = Math.floor(now() / 86400);
   const [rows] = await db.query(`SELECT steamid, day, k, n FROM ${T}check WHERE steamid = ? AND day > ?`, [id, day - DAYS]).catch(NONE);
-  const [bots] = await db.query(`SELECT k, IF(k >= 200, MAX(n), SUM(n)) AS n FROM ${T}check WHERE steamid = 'BOT' AND day > ? GROUP BY k`, [day - 14]).catch(NONE);
+  const [bots] = await db.query(`SELECT k, IF(k >= 200, MAX(n), SUM(n)) AS n FROM ${T}check WHERE steamid = 'BOT' AND day > ? GROUP BY k`, [base === OLD ? 0 : day - 14]).catch(NONE);
   const [[who]] = await db.query(`SELECT name, updated FROM ${T}check_who WHERE steamid = ?`, [id]).catch(() => [[null]]);
   const [[pl]] = await db.query(`SELECT name FROM ${T}players WHERE steamid = ?`, [id]).catch(() => [[null]]);
   const [[acc]] = await db.query('SELECT name, avatar FROM kt_accounts WHERE steamid = ?', [id]).catch(() => [[null]]);
   if (!who && !pl && !acc) throw new HttpError(404, `This player has not been on the ${base.name} server yet.`);
-  const all = sum(rows), bot = base === OLD ? SCRIPT : sum(bots), net = link(all);
+  const all = sum(rows), bot = base === OLD && !bots.length ? SCRIPT : sum(bots), net = link(all);
   // 1.6: how long his frames really were
   const G = base === OLD && all[105] ? { ...OLD, ms: Math.min(40, Math.max(1, all[104] / all[105])) } : base;
   // the last three days he played against everything before
