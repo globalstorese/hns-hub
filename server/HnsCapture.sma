@@ -121,6 +121,15 @@ new g_iRound;
 // Captains and /ready
 new bool:g_bReadyPhase, bool:g_bReady[3], g_iCap[3], Float:g_fReadyGo;
 
+// The team that won the team knife round picks the map. The teams are kept over the map change (file FILE_NEXT).
+#define FILE_NEXT   "hns_capture_next.ini"
+#define PICK_TIME   25.0
+#define WAIT_TIME   60.0
+#define MAX_PICK    9
+new g_iWon = T, bool:g_bPick, Float:g_fPickEnd, g_szPick[32], Float:g_fPickGo, g_iPickMenu;
+new g_szMaps[MAX_PICK][32], g_iMaps;
+new bool:g_bFresh, Float:g_fFreshAt, Trie:g_tNext, g_iNext[3], g_szNextCap[3][35], bool:g_bPlaced[MAX_PLAYERS + 1];
+
 // Who belongs to the running game
 new bool:g_bMember[MAX_PLAYERS + 1];
 
@@ -177,7 +186,7 @@ public plugin_precache() {
 }
 
 public plugin_init() {
-	register_plugin("Match: Capture", "1.5.6", "Benji");
+	register_plugin("Match: Capture", "1.6.0", "Benji");
 
 	g_pPoints   = create_cvar("hns_cap_points", "15", FCVAR_NONE, "Points to win (6-15)", true, 6.0, true, 15.0);
 	g_pTime     = create_cvar("hns_cap_time", "15", FCVAR_NONE, "Game length in minutes (5, 15 or 20)", true, 1.0, true, 60.0);
@@ -221,6 +230,7 @@ public plugin_init() {
 	register_forward(FM_ClientKill, "fwClientKill", 0);
 
 	RegisterHookChain(RG_CBasePlayer_TakeDamage, "rgTakeDamage", false);
+	RegisterHookChain(RG_RoundEnd, "rgRoundEnd", false);
 	RegisterHookChain(RG_CBasePlayer_Killed, "rgKilledPost", true);
 	RegisterHookChain(RG_CBasePlayer_Spawn, "rgSpawnPost", true);
 	RegisterHookChain(RG_PlayerBlind, "rgPlayerBlind", false);
@@ -254,6 +264,7 @@ public plugin_end() {
 
 public plugin_cfg() {
 	hns_get_prefix(g_szPrefix, charsmax(g_szPrefix));
+	next_load();
 }
 
 stock RegisterSayCmdSimple(const szCmd[], const szFunc[]) {
@@ -501,7 +512,7 @@ screen_fade(id, Float:fadeTime, Float:fadeHold, alpha) {
 // Everyone without an HE gets the next one when his time is up. In jail the time runs, the HE waits outside.
 // The HE works in the match, and in the warm-up to practise with.
 bool:he_warmup() {
-	return g_iState == ST_OFF && !g_bReadyPhase && hns_get_mode() == MODE_TRAINING;
+	return g_iState == ST_OFF && (!g_bReadyPhase || g_bFresh) && !g_bPick && hns_get_mode() == MODE_TRAINING;
 }
 
 tick_he(Float:dt) {
@@ -1467,6 +1478,7 @@ reset_player(id) {
 	g_fNoFall[id] = 0.0;
 	g_fNoScore[id] = 0.0;
 	g_bPassCmd[id] = false;
+	g_bPlaced[id] = false;
 }
 
 public rgSpawnPost(const id) {
@@ -1569,7 +1581,10 @@ bool:in_sky() {
 	if (g_iState != ST_OFF || !g_iSky[T] || !g_iSky[CT]) {
 		return false;
 	}
-	if (g_bReadyPhase || hns_get_mode() == MODE_KNIFE) {
+	if (g_bFresh) {
+		return false;                               // picked map: warm up on the map itself
+	}
+	if (g_bReadyPhase || g_bPick || hns_get_mode() == MODE_KNIFE) {
 		return true;
 	}
 	new MATCH_STATUS:st = hns_get_status();
@@ -1587,7 +1602,7 @@ to_sky(id) {
 }
 
 captains_start(id) {
-	if (g_iState != ST_OFF || g_bReadyPhase || hns_get_mode() != MODE_TRAINING || hns_get_status() != MATCH_NONE) {
+	if (g_iState != ST_OFF || g_bReadyPhase || g_bPick || hns_get_mode() != MODE_TRAINING || hns_get_status() != MATCH_NONE) {
 		client_print_color(id, print_team_default, "%s Stop what is running first (^4/stop^1).", g_szPrefix);
 		return;
 	}
@@ -1612,7 +1627,10 @@ pre_tick() {
 		}
 	}
 	if (st == MATCH_MAPPICK) {
-		ready_begin();                              // the team knife round is over
+		pick_begin();                               // the team knife round is over
+	}
+	if (g_bPick) {
+		pick_tick();
 	}
 	if (g_bReadyPhase) {
 		ready_tick();
@@ -1643,6 +1661,270 @@ sky_fall_check() {
 	}
 }
 
+public rgRoundEnd(WinStatus:status, ScenarioEventEndRound:event, Float:fDelay) {
+	new MATCH_STATUS:st = hns_get_status();
+	if (event != ROUND_GAME_COMMENCE && (st == MATCH_TEAMKNIFE || st == MATCH_MAPPICK)) {
+		g_iWon = status == WINSTATUS_CTS ? CT : T;
+	}
+}
+
+// ---------------------------------------------------------------------------
+// The winners of the team knife round pick the map
+// ---------------------------------------------------------------------------
+
+maps_read() {
+	new szFile[128], szLine[128], szMap[32], bool:bIn;
+	g_iMaps = 0;
+	get_configsdir(szFile, charsmax(szFile));
+	add(szFile, charsmax(szFile), "/mixsystem/hns-maps.ini");
+	new f = fopen(szFile, "rt");
+	if (!f) {
+		return;
+	}
+	while (!feof(f) && g_iMaps < MAX_PICK) {
+		fgets(f, szLine, charsmax(szLine));
+		trim(szLine);
+		if (szLine[0] == '[') {
+			bIn = bool:equali(szLine, "[Capture]");
+		} else if (bIn && szLine[0] && szLine[0] != ';') {
+			parse(szLine, szMap, charsmax(szMap));
+			if (is_map_valid(szMap)) {
+				copy(g_szMaps[g_iMaps++], charsmax(g_szMaps[]), szMap);
+			}
+		}
+	}
+	fclose(f);
+}
+
+pick_begin() {
+	hns_set_status(MATCH_NONE);
+	maps_read();
+	check_captains();
+	if (g_iMaps < 2) {                              // nothing to choose
+		ready_begin();
+		return;
+	}
+	g_bPick = true;
+	g_szPick[0] = 0;
+	g_fPickEnd = get_gametime() + PICK_TIME;
+	g_iPickMenu = 0;
+	client_print_color(0, print_team_default, "%s ^4%s ^1won the knife round. Captain ^4%n ^1picks the map.", g_szPrefix, TEAM_NAME[g_iWon], g_iCap[g_iWon]);
+	play_all("buttons/bell1");
+}
+
+pick_stop() {
+	g_bPick = false;
+	for (new i = 1; i <= MaxClients; i++) {
+		if (is_user_connected(i) && i == g_iPickMenu) {
+			show_menu(i, 0, "^n", 1);
+		}
+	}
+	g_iPickMenu = 0;
+	ClearSyncHud(0, g_hudTop);
+}
+
+pick_tick() {
+	if (hns_get_mode() != MODE_TRAINING) {          // someone started another mode
+		pick_stop();
+		return;
+	}
+	new Float:now = get_gametime();
+	if (g_szPick[0]) {
+		if (now >= g_fPickGo) {
+			g_fPickGo = now + 10.0;
+			next_save();
+			engine_changelevel(g_szPick);
+		}
+		return;
+	}
+	check_captains();
+	new id = g_iCap[g_iWon];
+	if (now >= g_fPickEnd) {
+		pick_done(0, random(g_iMaps));
+		return;
+	}
+	if (id && g_iTickNo % 10 == 0) {
+		new a, b, c;
+		if (id != g_iPickMenu || !player_menu_info(id, a, b, c)) {
+			pick_menu(id);
+		}
+	}
+	if (g_iTickNo % 5 == 0) {
+		new szName[32] = "nobody";
+		if (id) get_user_name(id, szName, charsmax(szName));
+		set_hudmessage(230, 230, 230, -1.0, 0.10, 0, 0.0, 1.2, 0.0, 0.1, -1);
+		ShowSyncHudMsg(0, g_hudTop, "%s won the knife round^n%s picks the map: %d", TEAM_NAME[g_iWon], szName, floatround(g_fPickEnd - now, floatround_ceil));
+	}
+}
+
+pick_menu(id) {
+	new hMenu = menu_create("\yYour team won. Pick the map:", "handlePick"), szMap[32], szText[64];
+	get_mapname(szMap, charsmax(szMap));
+	for (new i = 0; i < g_iMaps; i++) {
+		formatex(szText, charsmax(szText), "%s%s", g_szMaps[i], equali(szMap, g_szMaps[i]) ? " \d(this map)" : "");
+		menu_additem(hMenu, szText);
+	}
+	menu_setprop(hMenu, MPROP_PERPAGE, 0);
+	menu_setprop(hMenu, MPROP_EXIT, MEXIT_NEVER);
+	menu_display(id, hMenu, 0);
+	g_iPickMenu = id;
+}
+
+public handlePick(id, hMenu, item) {
+	menu_destroy(hMenu);
+	if (g_bPick && !g_szPick[0] && id == g_iCap[g_iWon] && item >= 0 && item < g_iMaps) {
+		pick_done(id, item);
+	}
+	return PLUGIN_HANDLED;
+}
+
+pick_done(id, n) {
+	new szMap[32];
+	get_mapname(szMap, charsmax(szMap));
+	if (id) client_print_color(0, print_team_default, "%s ^4%n ^1picked ^4%s^1.", g_szPrefix, id, g_szMaps[n]);
+	else client_print_color(0, print_team_default, "%s No map picked in time, so it is ^4%s^1.", g_szPrefix, g_szMaps[n]);
+	if (equali(szMap, g_szMaps[n])) {
+		pick_stop();
+		ready_begin();
+		return;
+	}
+	copy(g_szPick, charsmax(g_szPick), g_szMaps[n]);
+	g_fPickGo = get_gametime() + 5.0;
+	big_text(120, 255, 120, 4.5, "NEXT MAP^n%s", g_szPick);
+	client_print_color(0, print_team_default, "%s The teams stay the same. On the new map both captains type ^4/ready^1.", g_szPrefix);
+	play_all("buttons/bell1");
+}
+
+// a player's name in the list: SteamID, bots by name
+who(id, szOut[], iLen) {
+	get_user_authid(id, szOut, iLen);
+	if (equal(szOut, "BOT")) {
+		get_user_name(id, szOut, iLen);
+	}
+}
+
+next_path(szFile[], iLen) {
+	get_datadir(szFile, iLen);
+	add(szFile, iLen, "/");
+	add(szFile, iLen, FILE_NEXT);
+}
+
+next_save() {
+	new szFile[128], szWho[35];
+	next_path(szFile, charsmax(szFile));
+	new f = fopen(szFile, "wt");
+	if (!f) {
+		return;
+	}
+	fprintf(f, "%s %d^n", g_szPick, get_systime());
+	for (new i = 1; i <= MaxClients; i++) {
+		if (!is_user_connected(i)) {
+			continue;
+		}
+		new t = get_member(i, m_iTeam);
+		if (t == T || t == CT) {
+			who(i, szWho, charsmax(szWho));
+			fprintf(f, "%d %d ^"%s^"^n", t, g_iCap[t] == i, szWho);
+		}
+	}
+	fclose(f);
+}
+
+// The map was picked after a knife round: take the teams over and wait for /ready.
+next_load() {
+	if (!g_bCapMap) {
+		return;
+	}
+	new szFile[128], szLine[128], szMap[32], szA[32], szB[16], szWho[35];
+	next_path(szFile, charsmax(szFile));
+	new f = fopen(szFile, "rt");
+	if (!f) {
+		return;
+	}
+	get_mapname(szMap, charsmax(szMap));
+	fgets(f, szLine, charsmax(szLine));
+	parse(szLine, szA, charsmax(szA), szB, charsmax(szB));
+	if (equali(szMap, szA) && abs(get_systime() - str_to_num(szB)) < 120) {
+		g_tNext = TrieCreate();
+		while (!feof(f)) {
+			fgets(f, szLine, charsmax(szLine));
+			trim(szLine);
+			if (!szLine[0]) {
+				continue;
+			}
+			parse(szLine, szA, charsmax(szA), szB, charsmax(szB), szWho, charsmax(szWho));
+			new t = str_to_num(szA);
+			if (t != T && t != CT) {
+				continue;
+			}
+			TrieSetCell(g_tNext, szWho, t);
+			g_iNext[t]++;
+			if (szB[0] == '1') {
+				copy(g_szNextCap[t], charsmax(g_szNextCap[]), szWho);
+			}
+		}
+		if (g_iNext[T] || g_iNext[CT]) {
+			g_bFresh = g_bReadyPhase = true;
+			g_fFreshAt = get_gametime();
+		}
+	}
+	fclose(f);
+	delete_file(szFile);
+}
+
+fresh_stop() {
+	if (g_bFresh) {
+		g_bFresh = false;
+		TrieDestroy(g_tNext);
+	}
+}
+
+// Everyone back into his team as soon as he is in. Who was not in a team watches.
+fresh_tick() {
+	new szWho[35], bool:bEarly = get_gametime() - g_fFreshAt < WAIT_TIME;
+	for (new i = 1; i <= MaxClients; i++) {
+		if (!is_user_connected(i) || g_bPlaced[i]) {
+			continue;
+		}
+		new t = get_member(i, m_iTeam), to;
+		if (!t || (t != T && t != CT && t != _:TEAM_SPECTATOR)) {
+			continue;                                   // the match system puts him in a team first
+		}
+		g_bPlaced[i] = true;
+		who(i, szWho, charsmax(szWho));
+		if (TrieGetCell(g_tNext, szWho, to)) {
+			if (to != t) {
+				rg_set_user_team(i, TeamName:to);
+				rg_round_respawn(i);
+			} else if (!is_user_alive(i)) {
+				rg_round_respawn(i);
+			}
+			if (equal(szWho, g_szNextCap[to]) && g_iCap[to] != i) {
+				g_iCap[to] = i;                         // the captain is back
+				g_bReady[to] = false;
+				client_print_color(0, print_team_default, "%s ^4%n ^1is the ^4%s ^1captain.", g_szPrefix, i, TEAM_NAME[to]);
+			}
+			client_print_color(i, print_team_default, "%s You play for ^4%s^1. The game starts when both captains type ^4/ready^1.", g_szPrefix, TEAM_NAME[to]);
+		} else if (t != _:TEAM_SPECTATOR && bEarly) {
+			if (is_user_alive(i)) {
+				user_silentkill(i);
+			}
+			rg_set_user_team(i, TEAM_SPECTATOR);
+			client_print_color(i, print_team_default, "%s The teams come from the knife round. If a place stays free you can join in a minute.", g_szPrefix);
+		}
+	}
+}
+
+team_count(t) {
+	new n;
+	for (new i = 1; i <= MaxClients; i++) {
+		if (is_user_connected(i) && get_member(i, m_iTeam) == t) {
+			n++;
+		}
+	}
+	return n;
+}
+
 ready_begin() {
 	hns_set_status(MATCH_NONE);
 	g_bReadyPhase = true;
@@ -1657,6 +1939,7 @@ ready_stop() {
 	g_bReadyPhase = false;
 	g_bReady[T] = false;
 	g_bReady[CT] = false;
+	fresh_stop();
 	ClearSyncHud(0, g_hudTop);
 }
 
@@ -1668,6 +1951,9 @@ check_captains() {
 		}
 		g_iCap[t] = 0;
 		g_bReady[t] = false;
+		if (g_bFresh && get_gametime() - g_fFreshAt < WAIT_TIME && g_szNextCap[t][0]) {
+			continue;                                   // still loading the map
+		}
 		for (new i = 1; i <= MaxClients; i++) {
 			if (is_user_connected(i) && get_member(i, m_iTeam) == t) {
 				g_iCap[t] = i;
@@ -1679,16 +1965,27 @@ check_captains() {
 }
 
 ready_tick() {
+	if (g_bFresh && get_gametime() - g_fFreshAt < WAIT_TIME) {
+		if (hns_get_mode() == MODE_DM) {
+			hns_set_mode(MODE_TRAINING);            // the match system does this on a server that is still empty
+		}
+	} else if (g_bFresh && g_bEmpty) {              // nobody came along
+		ready_stop();
+		return;
+	}
 	if (hns_get_mode() != MODE_TRAINING) {          // someone started another mode
 		ready_stop();
 		return;
+	}
+	if (g_bFresh) {
+		fresh_tick();
 	}
 	check_captains();
 
 	if (g_bReady[T] && g_bReady[CT]) {
 		if (g_fReadyGo == 0.0) {
 			g_fReadyGo = get_gametime() + 3.0;
-			big_text(120, 255, 120, 2.8, "BOTH TEAMS READY^nGOING DOWN TO THE MAP");
+			big_text(120, 255, 120, 2.8, "BOTH TEAMS READY^n%s", g_bFresh ? "HERE WE GO" : "GOING DOWN TO THE MAP");
 			play_all("buttons/bell1");
 		} else if (get_gametime() >= g_fReadyGo) {
 			game_start(0);
@@ -1698,12 +1995,13 @@ ready_tick() {
 	g_fReadyGo = 0.0;
 
 	if (g_iTickNo % 5 == 0) {
-		new szCap[3][32];
+		new szCap[3][32], szIn[3][24];
 		for (new t = T; t <= CT; t++) {
-			if (g_iCap[t]) get_user_name(g_iCap[t], szCap[t], charsmax(szCap[])); else copy(szCap[t], charsmax(szCap[]), "nobody");
+			if (g_iCap[t]) get_user_name(g_iCap[t], szCap[t], charsmax(szCap[])); else copy(szCap[t], charsmax(szCap[]), g_bFresh && get_gametime() - g_fFreshAt < WAIT_TIME ? "loading" : "nobody");
+			if (g_bFresh) formatex(szIn[t], charsmax(szIn[]), " (%d of %d here)", team_count(t), g_iNext[t]);
 		}
 		set_hudmessage(230, 230, 230, -1.0, 0.10, 0, 0.0, 1.2, 0.0, 0.1, -1);
-		ShowSyncHudMsg(0, g_hudTop, "Captains: type /ready^n^nT   %s: %s^nCT   %s: %s", szCap[T], g_bReady[T] ? "READY" : "not ready", szCap[CT], g_bReady[CT] ? "READY" : "not ready");
+		ShowSyncHudMsg(0, g_hudTop, "Captains: type /ready^n^nT%s   %s: %s^nCT%s   %s: %s", szIn[T], szCap[T], g_bReady[T] ? "READY" : "not ready", szIn[CT], szCap[CT], g_bReady[CT] ? "READY" : "not ready");
 	}
 }
 
@@ -1732,7 +2030,7 @@ cmd_stands(id) {
 
 cmd_ready(id, bool:bReady) {
 	if (!g_bReadyPhase) {
-		client_print_color(id, print_team_default, "%s ^4/ready ^1is for after the team knife round.", g_szPrefix);
+		client_print_color(id, print_team_default, "%s ^4/ready ^1is for after the team knife round and the map pick.", g_szPrefix);
 		return;
 	}
 	for (new t = T; t <= CT; t++) {
@@ -1921,6 +2219,9 @@ game_start(id) {
 		return;
 	}
 
+	if (g_bPick) {
+		pick_stop();
+	}
 	ready_stop();
 	hns_set_status(MATCH_NONE);
 	server_cmd("semiclip_option semiclip 0");       // Capture has its own see-through rules
@@ -2158,7 +2459,7 @@ check_empty() {
 		return;
 	}
 	g_bEmpty = false;
-	if (g_iState != ST_OFF || g_bReadyPhase) {
+	if (g_iState != ST_OFF || g_bReadyPhase || g_bPick) {
 		return;
 	}
 	switch (hns_get_mode()) {
@@ -2193,8 +2494,17 @@ public taskTick() {
 				}
 			}
 			tick_he(dt);
-		} else if (g_iWalls) {
-			he_clear();
+		} else {
+			if (g_iWalls) {
+				he_clear();
+			}
+			if (in_sky()) {                         // no HE from the warm-up in a knife round
+				for (new i = 1; i <= MaxClients; i++) {
+					if (is_user_alive(i) && user_has_weapon(i, CSW_HEGRENADE)) {
+						rg_remove_item(i, "weapon_hegrenade");
+					}
+				}
+			}
 		}
 		return;
 	}
@@ -2443,6 +2753,10 @@ public client_command(id) {
 		}
 	}
 
+	if (g_bFresh && get_gametime() - g_fFreshAt < WAIT_TIME && g_bPlaced[id] && !isUserWatcher(id) && (equali(szCmd, "chooseteam") || equali(szCmd, "jointeam"))) {
+		client_print_color(id, print_team_default, "%s The teams come from the knife round.", g_szPrefix);
+		return PLUGIN_HANDLED;
+	}
 	if (equali(szCmd, "stands") || equali(szCmd, "seat")) {
 		cmd_stands(id);
 		return PLUGIN_HANDLED;
@@ -2462,7 +2776,7 @@ public client_command(id) {
 		if (g_iState == ST_OFF) cmd_start(id);
 	} else if (g_iState == ST_OFF && (equali(szCmd, "captain") || equali(szCmd, "cap"))) {
 		captains_start(id);
-	} else if (g_bReadyPhase && (equali(szCmd, "stop") || equali(szCmd, "cancel"))) {
+	} else if ((g_bReadyPhase || g_bPick) && (equali(szCmd, "stop") || equali(szCmd, "cancel"))) {
 		cmd_stop_ready(id);
 	} else if (g_iState == ST_OFF) {
 		return PLUGIN_CONTINUE;
@@ -2493,6 +2807,9 @@ cmd_start(id) {
 
 cmd_stop_ready(id) {
 	client_print_color(0, print_team_default, "%s ^4%n ^1stopped the start.", g_szPrefix, id);
+	if (g_bPick) {
+		pick_stop();
+	}
 	ready_stop();
 	hns_set_mode(MODE_TRAINING);
 }
@@ -2565,7 +2882,7 @@ capture_menu(id) {
 	new hMenu = menu_create(szText, "handleCaptureMenu");
 	new bool:bOff = g_iState == ST_OFF;
 
-	menu_additem(hMenu, bOff ? (g_bReadyPhase ? "\rStop (waiting for /ready)" : "Captains + knife rounds") : "\rStop Capture");
+	menu_additem(hMenu, bOff ? (g_bPick ? "\rStop (picking the map)" : g_bReadyPhase ? "\rStop (waiting for /ready)" : "Captains + knife rounds") : "\rStop Capture");
 	menu_additem(hMenu, bOff ? "Start Capture right away" : "Restart");
 	menu_additem(hMenu, bOff ? "Team knife round only" : (g_iState == ST_PAUSED ? "Continue" : "Pause"));
 	formatex(szText, charsmax(szText), "Points to win: \y%d", get_pcvar_num(g_pPoints));
@@ -2589,7 +2906,7 @@ public handleCaptureMenu(id, hMenu, item) {
 
 	switch (item) {
 		case 0: {
-			if (!bOff) cmd_stop(id); else if (g_bReadyPhase) cmd_stop_ready(id); else captains_start(id);
+			if (!bOff) cmd_stop(id); else if (g_bReadyPhase || g_bPick) cmd_stop_ready(id); else captains_start(id);
 			return PLUGIN_HANDLED;
 		}
 		case 1: {
