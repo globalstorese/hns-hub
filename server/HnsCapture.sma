@@ -9,7 +9,7 @@
  *   cap_seat                   seats in the stands for spectators, /stands (optional)
  *   cap_flash, cap_smoke      where a flashbang / smoke grenade lies (optional)
  *
- * Everyone has one HE during the match, the bind +HEswitch changes what it does:
+ * Everyone has one HE during the match (and one to practise with in the warm-up), the bind +HEswitch changes what it does:
  *   PUSH  explodes on the first touch and throws enemies, team mates and yourself away (no damage)
  *   WALL  sticks where it lands and a small wall comes up for a while
  *
@@ -177,7 +177,7 @@ public plugin_precache() {
 }
 
 public plugin_init() {
-	register_plugin("Match: Capture", "1.5.5", "Benji");
+	register_plugin("Match: Capture", "1.5.6", "Benji");
 
 	g_pPoints   = create_cvar("hns_cap_points", "15", FCVAR_NONE, "Points to win (6-15)", true, 6.0, true, 15.0);
 	g_pTime     = create_cvar("hns_cap_time", "15", FCVAR_NONE, "Game length in minutes (5, 15 or 20)", true, 1.0, true, 60.0);
@@ -499,6 +499,11 @@ screen_fade(id, Float:fadeTime, Float:fadeHold, alpha) {
 // ---------------------------------------------------------------------------
 
 // Everyone without an HE gets the next one when his time is up. In jail the time runs, the HE waits outside.
+// The HE works in the match, and in the warm-up to practise with.
+bool:he_warmup() {
+	return g_iState == ST_OFF && !g_bReadyPhase && hns_get_mode() == MODE_TRAINING;
+}
+
 tick_he(Float:dt) {
 	for (new i = 1; i <= MaxClients; i++) {
 		if (!is_user_connected(i) || !is_playing(i)) {
@@ -577,18 +582,19 @@ public taskHeHelp(id) {
 }
 
 public rgThrowHe(const id) {
-	if (g_iState == ST_OFF || !get_pcvar_num(g_pHe) || id < 1 || id > MaxClients) {
+	new bool:bWarm = he_warmup();
+	if ((g_iState == ST_OFF && !bWarm) || !get_pcvar_num(g_pHe) || id < 1 || id > MaxClients) {
 		return;
 	}
 	new ent = GetHookChainReturn(ATYPE_INTEGER);
 	if (is_nullent(ent)) {
 		return;
 	}
-	if (g_iState != ST_LIVE) {                          // countdown or pause: he gets it back
+	if (g_iState != ST_LIVE && !bWarm) {                // countdown or pause: he gets it back
 		he_kill(ent);
 		return;
 	}
-	g_fHeWait[id] = get_pcvar_float(g_pHeTime);
+	g_fHeWait[id] = bWarm ? 3.0 : get_pcvar_float(g_pHeTime);
 
 	set_entvar(ent, var_iuser3, HE_MARK + g_iHeMode[id]);
 	set_entvar(ent, var_iuser4, id);
@@ -631,13 +637,36 @@ public touchHe(const ent, const other) {
 	new Float:v[3], Float:vel[3], Float:a[3], Float:b[3], Float:n[3];
 	get_entvar(ent, var_origin, v);
 	get_entvar(ent, var_velocity, vel);
-	if (g_iState != ST_LIVE || !is_user_connected(id) || engfunc(EngFunc_PointContents, v) == CONTENTS_SKY) {
+	if ((g_iState != ST_LIVE && !he_warmup()) || !is_user_connected(id) || engfunc(EngFunc_PointContents, v) == CONTENTS_SKY) {
 		he_kill(ent);
 		return;
 	}
 	new iMode = get_entvar(ent, var_iuser3) - HE_MARK;
 	if (iMode == HE_WALL && other > 0 && (other <= MaxClients || get_entvar(other, var_solid) != SOLID_BSP)) {
-		return;                                         // a wall needs ground or a wall of the map, it bounces off the rest
+		// A player, a flag or another HE wall: the wall comes up at once on the ground right below.
+		new Float:len2 = floatmax(vector_length(vel), 1.0);
+		for (new i = 0; i < 3; i++) {
+			a[i] = v[i] - vel[i] / len2 * 10.0;
+		}
+		b = a;
+		b[2] -= 200.0;
+		new Float:fr2;
+		engfunc(EngFunc_TraceLine, a, b, IGNORE_MONSTERS, ent, 0);
+		get_tr2(0, TR_flFraction, fr2);
+		if (fr2 >= 1.0) {
+			return;                                     // nothing below: it goes on falling
+		}
+		get_tr2(0, TR_vecEndPos, v);
+		get_tr2(0, TR_vecPlaneNormal, n);
+		if (n[2] < 0.7 || engfunc(EngFunc_PointContents, v) == CONTENTS_SKY) {
+			return;
+		}
+		for (new i = 0; i < 3; i++) {
+			vel[i] /= len2;
+		}
+		he_kill(ent);
+		wall_make(id, v, n, vel);
+		return;
 	}
 
 	// What did it hit, and which way does that face?
@@ -1188,6 +1217,10 @@ bool:overlap(a, b) {
 // While the engine moves one player, everyone he may walk through is not solid.
 // They are solid again before weapons fire, so stabs still hit.
 public fwPreThinkPost(id) {
+	if (g_iState == ST_OFF && g_iWalls && is_playing(id)) {
+		walls_let_out(id);
+		return FMRES_IGNORED;
+	}
 	if (g_iState == ST_OFF || !is_playing(id)) {
 		return FMRES_IGNORED;
 	}
@@ -1299,6 +1332,10 @@ public fwAddToFullPackPost(es, e, ent, host, hostflags, player, pSet) {
 }
 
 public rgTakeDamage(const victim, inflictor, attacker, Float:dmg, bits) {
+	if (g_iState == ST_OFF && 1 <= victim <= MaxClients && (bits & DMG_FALL) && get_gametime() < g_fNoFall[victim]) {
+		SetHookChainReturn(ATYPE_INTEGER, 0);
+		return HC_SUPERCEDE;                        // thrown by an HE in the warm-up
+	}
 	if (g_iState == ST_OFF || victim < 1 || victim > MaxClients) {
 		return HC_CONTINUE;
 	}
@@ -2147,6 +2184,18 @@ public taskTick() {
 
 	if (g_iState == ST_OFF) {
 		pre_tick();
+		if (he_warmup()) {
+			for (new i = 1; i <= MaxClients; i++) {
+				if (is_user_connected(i)) {
+					g_iTeam[i] = get_member(i, m_iTeam);
+					g_bAlive[i] = bool:is_user_alive(i);
+					g_fJail[i] = 0.0;
+				}
+			}
+			tick_he(dt);
+		} else if (g_iWalls) {
+			he_clear();
+		}
 		return;
 	}
 	if (hns_get_mode() != MODE_TRAINING) {
