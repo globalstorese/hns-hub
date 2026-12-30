@@ -124,6 +124,7 @@ public OnFrame() {
 	if (t > g_Until) { stop(); return; }
 	for (new i = 0; i < BOTS; i++) if (!is_user_connected(g_Bot[i])) { server_print("[kt_checkbot] somebody kicked %s", NAMES[i]); stop(); return; }
 	if (t - g_Next > 0.05) g_Next = t - 0.05;
+	for (new i = 0; i < BOTS; i++) set_member(g_Bot[i], m_fLastMovement, t);             // or the game kicks the hider as idle
 	new bool:first = true;
 	while (g_Next <= t) {
 		g_Next += FT;
