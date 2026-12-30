@@ -13,6 +13,9 @@
  *   PUSH  explodes on the first touch and throws enemies, team mates and yourself away (no damage)
  *   WALL  sticks where it lands and a small wall comes up for a while
  *
+ * The carrier can throw the flag (slot 5 and left click, or the drop key): the glowing flag flies and bounces like a nade, never more than
+ * hns_cap_flagthrow units away. Where it stops the flag stands up: his team picks it up, the owners send it home.
+ *
  * On such a map /mix, /start, /stop, /pause, /live, /rr, /swap and /score run
  * Capture. On every other map this plugin does nothing except answer /capture.
  *
@@ -56,6 +59,7 @@ enum { HE_PUSH, HE_WALL };
 enum { WHY_STAB, WHY_STAB_FLAG, WHY_STOMP, WHY_FALL };
 
 new const FLAG_MODEL[3][] = { "", "models/hnscap/flag_t.mdl", "models/hnscap/flag_ct.mdl" };
+new const FLAGNADE_V[3][] = { "", "models/hnscap/v_flagnade_t.mdl", "models/hnscap/v_flagnade_ct.mdl" };   // C4 animation order
 new const NADE_MODEL[2][] = { "models/w_flashbang.mdl", "models/w_smokegrenade.mdl" };
 new const NADE_ITEM[2][] = { "weapon_flashbang", "weapon_smokegrenade" };
 new const NADE_NAME[2][] = { "flashbang", "smoke grenade" };
@@ -110,6 +114,15 @@ new g_sprBoom, g_sprBeam;
 new g_iFlagEnt[3];
 new g_iFlagBy[3];                       // who carries the T / CT flag, 0 = on its stand
 new g_iScore[3];
+
+// A thrown flag: first the nade flies, then the flag stands where it stopped
+new bool:g_bLoose[3], bool:g_bLanded[3];
+new g_iFlagNade[3], g_iThrower[3];
+new Float:g_fLoose[3];                  // seconds until it goes home by itself
+new Float:g_fThrown[3], Float:g_vThrow[3][3];
+new bool:g_bHold[3], Float:g_vHold[3][3];   // stopped in the air by a pause
+new Float:g_fTook[MAX_PLAYERS + 1], Float:g_fC4Off[MAX_PLAYERS + 1];
+new g_pThrowFar, g_pThrowSpeed, g_pGround;
 new Float:g_fLeft;                      // seconds left in the game
 new Float:g_fFreeze;
 new Float:g_fLastTick;
@@ -174,6 +187,10 @@ public plugin_precache() {
 	if (containi(szMap, "capture") != -1 || equali(szMap, "kaytos_aphelium")) {
 		precache_model(FLAG_MODEL[T]);
 		precache_model(FLAG_MODEL[CT]);
+		for (new t = T; t <= CT; t++) {
+			precache_model(FLAGNADE_V[t]);
+		}
+		precache_sound("weapons/he_bounce-1.wav");
 		precache_model(NADE_MODEL[NADE_FLASH]);
 		precache_model(NADE_MODEL[NADE_SMOKE]);
 		precache_model(WALL_MODEL);
@@ -186,7 +203,7 @@ public plugin_precache() {
 }
 
 public plugin_init() {
-	register_plugin("Match: Capture", "1.6.0", "Benji");
+	register_plugin("Match: Capture", "1.7.0", "Benji");
 
 	g_pPoints   = create_cvar("hns_cap_points", "15", FCVAR_NONE, "Points to win (6-15)", true, 6.0, true, 15.0);
 	g_pTime     = create_cvar("hns_cap_time", "15", FCVAR_NONE, "Game length in minutes (5, 15 or 20)", true, 1.0, true, 60.0);
@@ -206,6 +223,10 @@ public plugin_init() {
 	g_pHePush   = create_cvar("hns_cap_hepush", "450", FCVAR_NONE, "How hard the HE pushes", true, 100.0, true, 1500.0);
 	g_pHeRadius = create_cvar("hns_cap_heradius", "200", FCVAR_NONE, "How far the push reaches", true, 50.0, true, 600.0);
 	g_pHeWall   = create_cvar("hns_cap_hewalltime", "10", FCVAR_NONE, "Seconds an HE wall stands", true, 1.0, true, 60.0);
+
+	g_pThrowFar   = create_cvar("hns_cap_flagthrow", "200", FCVAR_NONE, "How far the flag can be thrown, in units (40 = 1 m), 0 = no throwing", true, 0.0, true, 1000.0);
+	g_pThrowSpeed = create_cvar("hns_cap_flagthrowspeed", "400", FCVAR_NONE, "How fast a thrown flag flies", true, 100.0, true, 1000.0);
+	g_pGround     = create_cvar("hns_cap_flagground", "8", FCVAR_NONE, "Seconds a thrown flag lies there before it goes home", true, 1.0, true, 60.0);
 
 	g_pAA       = create_cvar("hns_cap_airaccelerate", "100", FCVAR_NONE, "sv_airaccelerate on this map", true, 1.0, true, 1000.0);
 	g_pSvAA     = get_cvar_pointer("sv_airaccelerate");
@@ -236,6 +257,9 @@ public plugin_init() {
 	RegisterHookChain(RG_PlayerBlind, "rgPlayerBlind", false);
 	RegisterHookChain(RG_ThrowHeGrenade, "rgThrowHe", true);
 	RegisterHam(Ham_Weapon_PrimaryAttack, "weapon_knife", "hamKnifePrimary", false);
+	RegisterHam(Ham_Weapon_PrimaryAttack, "weapon_c4", "hamFlagThrow", false);
+	RegisterHam(Ham_Item_Deploy, "weapon_c4", "hamFlagDeploy", true);
+	register_srvcmd("hns_cap_info", "cmdInfo");
 
 	g_msgDeath = get_user_msgid("DeathMsg");
 	g_msgRoundTime = get_user_msgid("RoundTime");
@@ -991,6 +1015,7 @@ flag_home(team) {
 	new ent = g_iFlagEnt[team];
 	new id = g_iFlagBy[team];
 	g_iFlagBy[team] = 0;
+	loose_end(team);
 
 	if (id) {
 		g_iCarry[id] = 0;
@@ -1005,6 +1030,7 @@ flag_home(team) {
 	new Float:vAng[3];
 	vAng[1] = angle_to_mid(team) + 90.0;            // the cloth is seen in full from the middle
 
+	set_entvar(ent, var_effects, get_entvar(ent, var_effects) & ~EF_NODRAW);
 	set_entvar(ent, var_aiment, 0);
 	set_entvar(ent, var_movetype, MOVETYPE_NONE);
 	set_entvar(ent, var_solid, SOLID_TRIGGER);
@@ -1016,6 +1042,10 @@ flag_home(team) {
 
 flag_take(team, id) {
 	new ent = g_iFlagEnt[team];
+	new bool:bPass = g_bLoose[team];
+	loose_end(team);
+	g_fTook[id] = get_gametime();
+	set_entvar(ent, var_effects, get_entvar(ent, var_effects) & ~EF_NODRAW);
 	g_iFlagBy[team] = id;
 	g_iCarry[id] = team;
 
@@ -1026,9 +1056,13 @@ flag_take(team, id) {
 	carrier_glow(id, team);
 
 	play_all("buttons/blip2");
+	if (bPass) {
+		client_print_color(0, print_team_default, "%s ^3%n ^1picked up the ^4%s ^1flag.", g_szPrefix, id, TEAM_NAME[team]);
+		return;
+	}
 	client_print_color(0, print_team_default, "%s ^3%n ^1took the ^4%s ^1flag! He can be stabbed ^4anywhere^1.", g_szPrefix, id, TEAM_NAME[team]);
 	big_text(team == T ? 255 : 80, team == T ? 80 : 150, team == T ? 80 : 255, 3.0, "%n TOOK THE %s FLAG", id, TEAM_NAME[team]);
-	if (g_iFlagBy[T] && g_iFlagBy[CT]) {
+	if (flag_away(T) && flag_away(CT)) {
 		client_print_color(0, print_team_default, "%s ^4Both flags are taken^1! Nobody can score until a team gets its own flag back.", g_szPrefix);
 	}
 }
@@ -1057,13 +1091,334 @@ carrier_glow(id, team) {
 }
 
 public touchFlag(const ent, const id) {
-	if (g_iState != ST_LIVE || id < 1 || id > MaxClients || !is_playing(id) || g_fJail[id] > 0.0 || g_iCarry[id]) {
+	if (g_iState != ST_LIVE || id < 1 || id > MaxClients || !is_playing(id) || g_fJail[id] > 0.0) {
 		return;
 	}
 	new team = ent == g_iFlagEnt[T] ? T : CT;
+	if (g_bLoose[team]) {
+		loose_touch(team, id);
+		return;
+	}
+	if (g_iCarry[id]) {
+		return;
+	}
 	if (g_iTeam[id] != team && !g_iFlagBy[team]) {
 		flag_take(team, id);
 	}
+}
+
+bool:flag_away(team) {
+	return g_iFlagBy[team] || g_bLoose[team];
+}
+
+// ---------------------------------------------------------------------------
+// Throwing the flag
+// ---------------------------------------------------------------------------
+
+// The flag is in the C4 slot. Whoever carries it has the item, nobody else.
+flag_items() {
+	for (new i = 1; i <= MaxClients; i++) {
+		if (!is_user_alive(i)) {
+			continue;
+		}
+		new bool:bHas = bool:user_has_weapon(i, CSW_C4);
+		new bool:bWant = g_iCarry[i] && get_pcvar_num(g_pThrowFar) > 0;
+		if (bWant && !bHas) {
+			new iSwitch = get_member(i, m_iAutoWepSwitch);
+			set_member(i, m_iAutoWepSwitch, 0);         // his knife stays in his hand
+			rg_give_item(i, "weapon_c4");
+			set_member(i, m_iAutoWepSwitch, iSwitch);
+		} else if (!bWant && bHas && get_gametime() >= g_fC4Off[i]) {
+			new bool:bInHand = get_user_weapon(i) == CSW_C4;
+			rg_remove_item(i, "weapon_c4");
+			if (bInHand) {
+				engclient_cmd(i, "weapon_knife");
+			}
+		}
+	}
+}
+
+public hamFlagDeploy(const wpn) {
+	new id = get_member(wpn, m_pPlayer);
+	if (id >= 1 && id <= MaxClients && g_iCarry[id]) {
+		set_entvar(id, var_viewmodel, FLAGNADE_V[g_iCarry[id]]);
+		set_entvar(id, var_weaponmodel, "models/p_hegrenade.mdl");
+	}
+}
+
+public hamFlagThrow(const wpn) {
+	new id = get_member(wpn, m_pPlayer);
+	if (id < 1 || id > MaxClients || g_iState == ST_OFF) {
+		return HAM_IGNORED;
+	}
+	set_member(wpn, m_Weapon_flNextPrimaryAttack, 0.3);
+	flag_throw(id, true);
+	return HAM_SUPERCEDE;
+}
+
+// server console: how the game stands
+public cmdInfo() {
+	server_print("[capture] state %d pause %d tick %d left %.0f score %d:%d", g_iState, g_iPause, g_iTickNo, g_fLeft, g_iScore[T], g_iScore[CT]);
+	for (new t = T; t <= CT; t++) {
+		server_print("[capture] %s flag: carrier %d thrown %d lies %d seconds %.1f", TEAM_NAME[t], g_iFlagBy[t], g_bLoose[t], g_bLanded[t], g_fLoose[t]);
+	}
+}
+
+cmdDropFlag(id) {
+	if (g_iState == ST_OFF) {
+		return PLUGIN_CONTINUE;
+	}
+	if (g_iCarry[id]) {
+		flag_throw(id, get_user_weapon(id) == CSW_C4);
+		return PLUGIN_HANDLED;
+	}
+	return user_has_weapon(id, CSW_C4) ? PLUGIN_HANDLED : PLUGIN_CONTINUE;
+}
+
+flag_throw(id, bool:bInHand) {
+	new team = g_iCarry[id];
+	new Float:now = get_gametime();
+	if (g_iState != ST_LIVE || !team || !is_playing(id) || g_fJail[id] > 0.0 || now < g_fTook[id] + 0.4 || !get_pcvar_num(g_pThrowFar)) {
+		return;
+	}
+	new nade = rg_create_entity("info_target");
+	if (is_nullent(nade)) {
+		return;
+	}
+	new Float:v[3], Float:a[3], Float:dir[3];
+	get_entvar(id, var_origin, v);
+	get_entvar(id, var_view_ofs, a);
+	v[2] += a[2];
+	get_entvar(id, var_v_angle, a);
+	angle_vector(a, ANGLEVECTOR_FORWARD, dir);
+	new Float:fSpeed = get_pcvar_float(g_pThrowSpeed);
+	for (new i = 0; i < 3; i++) {
+		dir[i] *= fSpeed;
+	}
+
+	// the flag leaves his back
+	new ent = g_iFlagEnt[team];
+	g_iCarry[id] = 0;
+	g_iFlagBy[team] = 0;
+	carrier_glow(id, 0);
+	set_entvar(ent, var_aiment, 0);
+	set_entvar(ent, var_movetype, MOVETYPE_NONE);
+	set_entvar(ent, var_solid, SOLID_NOT);
+	set_entvar(ent, var_effects, get_entvar(ent, var_effects) | EF_NODRAW);
+
+	g_bLoose[team] = true;
+	g_bLanded[team] = g_bHold[team] = false;
+	g_iThrower[team] = id;
+	g_fThrown[team] = now;
+	g_fLoose[team] = get_pcvar_float(g_pGround);
+	g_vThrow[team] = v;
+	g_iFlagNade[team] = nade;
+
+	set_entvar(nade, var_classname, "cap_flagnade");
+	engfunc(EngFunc_SetModel, nade, FLAG_MODEL[team]);          // you see the flag itself fly
+	engfunc(EngFunc_SetSize, nade, Float:{ -3.0, -3.0, 0.0 }, Float:{ 3.0, 3.0, 6.0 });
+	engfunc(EngFunc_SetOrigin, nade, v);
+	set_entvar(nade, var_iuser1, team);
+	set_entvar(nade, var_solid, SOLID_TRIGGER);         // flies through players, whoever is close catches it
+	set_entvar(nade, var_movetype, MOVETYPE_BOUNCE);
+	set_entvar(nade, var_gravity, 1.0);
+	set_entvar(nade, var_friction, 0.55);
+	set_entvar(nade, var_velocity, dir);
+	a[0] = 20.0;
+	a[2] = 0.0;
+	set_entvar(nade, var_angles, a);
+	set_entvar(nade, var_avelocity, Float:{ 420.0, 90.0, 0.0 });
+	flag_anim(nade, 1);
+	new Float:c[3];
+	c[0] = team == T ? 255.0 : 30.0;
+	c[1] = team == T ? 30.0 : 100.0;
+	c[2] = team == T ? 30.0 : 255.0;
+	set_entvar(nade, var_renderfx, kRenderFxGlowShell);
+	set_entvar(nade, var_rendercolor, c);
+	set_entvar(nade, var_renderamt, 25.0);
+	SetTouch(nade, "touchFlagNade");
+	SetThink(nade, "thinkFlagNade");
+	set_entvar(nade, var_nextthink, now + 0.02);
+
+	message_begin(MSG_BROADCAST, SVC_TEMPENTITY);
+	write_byte(TE_BEAMFOLLOW);
+	write_short(nade);
+	write_short(g_sprBeam);
+	write_byte(5);
+	write_byte(4);
+	write_byte(floatround(c[0]));
+	write_byte(floatround(c[1]));
+	write_byte(floatround(c[2]));
+	write_byte(200);
+	message_end();
+
+	if (bInHand) {                                      // the throw is seen before the empty hand goes
+		g_fC4Off[id] = now + 0.35;
+		set_entvar(id, var_weaponanim, 2);
+		message_begin(MSG_ONE, SVC_WEAPONANIM, .player = id);
+		write_byte(2);
+		write_byte(0);
+		message_end();
+	}
+	rg_set_animation(id, PLAYER_ATTACK1);
+	client_print_color(0, print_team_default, "%s ^3%n ^1threw the ^4%s ^1flag!", g_szPrefix, id, TEAM_NAME[team]);
+}
+
+// Hits a wall or the floor: bounces lower every time and gets slower, like a nade.
+public touchFlagNade(const ent, const other) {
+	if (other >= 1 && other <= MaxClients) {
+		return;                                         // players are looked for in the think
+	}
+	new Float:v[3];
+	get_entvar(ent, var_velocity, v);
+	if (vector_length(v) > 60.0) {
+		emit_sound(ent, CHAN_VOICE, "weapons/he_bounce-1.wav", 0.35, ATTN_NORM, 0, PITCH_NORM);
+	}
+	v[0] *= 0.75;
+	v[1] *= 0.75;
+	set_entvar(ent, var_velocity, v);
+}
+
+public thinkFlagNade(const ent) {
+	new team = get_entvar(ent, var_iuser1);
+	if ((team != T && team != CT) || g_iFlagNade[team] != ent) {
+		return;
+	}
+	new Float:now = get_gametime();
+	set_entvar(ent, var_nextthink, now + 0.02);
+	new Float:v[3], Float:vel[3];
+
+	if (g_iState != ST_LIVE) {                          // a pause: it hangs in the air
+		if (!g_bHold[team]) {
+			g_bHold[team] = true;
+			get_entvar(ent, var_velocity, vel);
+			g_vHold[team] = vel;
+			set_entvar(ent, var_movetype, MOVETYPE_NONE);
+			set_entvar(ent, var_velocity, NULL_VECTOR);
+		}
+		g_fThrown[team] += 0.02;
+		return;
+	}
+	if (g_bHold[team]) {
+		g_bHold[team] = false;
+		vel = g_vHold[team];
+		set_entvar(ent, var_movetype, MOVETYPE_BOUNCE);
+		set_entvar(ent, var_velocity, vel);
+	}
+
+	get_entvar(ent, var_origin, v);
+	get_entvar(ent, var_velocity, vel);
+	new c = engfunc(EngFunc_PointContents, v);
+	if (c == CONTENTS_SKY || c == CONTENTS_SOLID) {
+		flag_lost(team);
+		return;
+	}
+
+	// never further than this from where it was thrown
+	new Float:x = v[0] - g_vThrow[team][0], Float:y = v[1] - g_vThrow[team][1], Float:fFar = get_pcvar_float(g_pThrowFar);
+	if (x * x + y * y >= (fFar - 6.0) * (fFar - 6.0) && x * vel[0] + y * vel[1] > 0.0) {
+		vel[0] = vel[1] = 0.0;
+		set_entvar(ent, var_velocity, vel);
+	}
+
+	new Float:p[3];
+	for (new i = 1; i <= MaxClients; i++) {
+		if (!is_user_connected(i) || !is_playing(i) || g_fJail[i] > 0.0) {
+			continue;
+		}
+		get_entvar(i, var_origin, p);
+		if (floatabs(p[0] - v[0]) < 28.0 && floatabs(p[1] - v[1]) < 28.0 && floatabs(p[2] - v[2]) < 48.0 && loose_touch(team, i)) {
+			return;
+		}
+	}
+
+	if (g_iTickNo % 2 == 0) {
+		flag_light(team, v);
+	}
+	if (((get_entvar(ent, var_flags) & FL_ONGROUND) && vector_length(vel) < 25.0) || now > g_fThrown[team] + 5.0) {
+		flag_land(team, v);
+	}
+}
+
+// It stopped: the flag stands up here.
+flag_land(team, const Float:v[3]) {
+	new ent = g_iFlagEnt[team];
+	nade_gone(team);
+	g_bLanded[team] = true;
+	new Float:vAng[3], Float:o[3];
+	o = v;
+	vAng[1] = angle_to_mid(team) + 90.0;
+	set_entvar(ent, var_effects, get_entvar(ent, var_effects) & ~EF_NODRAW);
+	set_entvar(ent, var_angles, vAng);
+	set_entvar(ent, var_solid, SOLID_TRIGGER);
+	flag_anim(ent, 0);
+	engfunc(EngFunc_SetSize, ent, Float:{ -24.0, -24.0, 0.0 }, Float:{ 24.0, 24.0, 72.0 });
+	engfunc(EngFunc_SetOrigin, ent, o);
+}
+
+nade_gone(team) {
+	new ent = g_iFlagNade[team];
+	g_iFlagNade[team] = 0;
+	if (ent && !is_nullent(ent)) {
+		SetThink(ent, "");
+		he_kill(ent);
+	}
+}
+
+loose_end(team) {
+	nade_gone(team);
+	g_bLoose[team] = g_bLanded[team] = g_bHold[team] = false;
+}
+
+flag_lost(team) {
+	flag_home(team);
+	client_print_color(0, print_team_default, "%s The ^4%s ^1flag is back on its stand.", g_szPrefix, TEAM_NAME[team]);
+}
+
+// Someone is at a thrown flag. The owners send it home, the others carry on.
+bool:loose_touch(team, id) {
+	if (g_iTeam[id] == team) {
+		flag_home(team);
+		play_all("buttons/blip2");
+		client_print_color(0, print_team_default, "%s ^3%n ^1saved the ^4%s ^1flag. It is back on its stand.", g_szPrefix, id, TEAM_NAME[team]);
+		return true;
+	}
+	if (g_iCarry[id] || (id == g_iThrower[team] && get_gametime() < g_fThrown[team] + 0.6)) {
+		return false;
+	}
+	flag_take(team, id);
+	return true;
+}
+
+tick_loose(Float:dt) {
+	new Float:v[3];
+	for (new t = T; t <= CT; t++) {
+		if (!g_bLoose[t] || !g_bLanded[t]) {
+			continue;
+		}
+		get_entvar(g_iFlagEnt[t], var_origin, v);
+		v[2] += 20.0;
+		flag_light(t, v);
+		g_fLoose[t] -= dt;
+		if (g_fLoose[t] <= 0.0) {
+			flag_lost(t);
+		}
+	}
+}
+
+flag_light(team, const Float:v[3]) {
+	engfunc(EngFunc_MessageBegin, MSG_PVS, SVC_TEMPENTITY, v, 0);
+	write_byte(TE_DLIGHT);
+	engfunc(EngFunc_WriteCoord, v[0]);
+	engfunc(EngFunc_WriteCoord, v[1]);
+	engfunc(EngFunc_WriteCoord, v[2]);
+	write_byte(14);
+	write_byte(team == T ? 255 : 20);
+	write_byte(team == T ? 20 : 80);
+	write_byte(team == T ? 20 : 255);
+	write_byte(2);
+	write_byte(0);
+	message_end();
 }
 
 flag_score(id) {
@@ -1279,11 +1634,12 @@ public fwPostThink(id) {
 		&& floatabs(v[1] - g_vFlag[team][1]) < TOUCH_XY
 		&& floatabs(v[2] - g_vFlag[team][2]) < TOUCH_Z) {
 		// Only with his own flag on the stand. Both flags out: one team has to take its flag back first.
-		if (!g_iFlagBy[team]) {
+		if (!flag_away(team)) {
 			flag_score(id);
 		} else if (get_gametime() > g_fNoScore[id] + 2.0) {
 			g_fNoScore[id] = get_gametime();
-			client_print(id, print_center, "Your flag is taken! Stab %n to get it back, then you can score.", g_iFlagBy[team]);
+			if (g_bLoose[team]) client_print(id, print_center, "Your own flag is not home! Touch it, then you can score.");
+			else client_print(id, print_center, "Your flag is taken! Stab %n to get it back, then you can score.", g_iFlagBy[team]);
 		}
 	}
 	return FMRES_IGNORED;
@@ -2389,7 +2745,9 @@ game_off() {
 		}
 		g_fJail[i] = 0.0;
 		g_iCarry[i] = 0;
+		g_fC4Off[i] = 0.0;
 	}
+	flag_items();
 	ClearSyncHud(0, g_hudTop);
 	ClearSyncHud(0, g_hudMe);
 }
@@ -2540,6 +2898,7 @@ public taskTick() {
 			tick_jail(dt);
 			tick_nades(dt);
 			tick_he(dt);
+			tick_loose(dt);
 			if (g_iState == ST_LIVE && !g_bSudden) {
 				g_fLeft -= dt;
 				if (g_fLeft <= 0.0) {
@@ -2556,6 +2915,9 @@ public taskTick() {
 		}
 	}
 
+	if (g_iState != ST_OFF) {
+		flag_items();
+	}
 	if (g_iState != ST_OFF && g_iTickNo % 5 == 0) {
 		show_huds();
 	}
@@ -2615,6 +2977,9 @@ show_huds() {
 	for (new t = T; t <= CT; t++) {
 		if (g_iFlagBy[t]) {
 			formatex(szFlag[t], charsmax(szFlag[]), "%n has it", g_iFlagBy[t]);
+		} else if (g_bLoose[t]) {
+			if (g_bLanded[t]) formatex(szFlag[t], charsmax(szFlag[]), "on the ground %d", floatround(g_fLoose[t], floatround_ceil));
+			else copy(szFlag[t], charsmax(szFlag[]), "thrown");
 		} else {
 			copy(szFlag[t], charsmax(szFlag[]), "home");
 		}
@@ -2644,9 +3009,12 @@ show_huds() {
 		} else if (g_iCarry[i] && g_iFlagBy[g_iTeam[i]]) {
 			set_hudmessage(255, 160, 60, -1.0, 0.80, 0, 0.0, 1.2, 0.0, 0.1, -1);
 			ShowSyncHudMsg(i, g_hudMe, "YOU HAVE THE FLAG - but %n has yours^nYour team must get it back before you can score%s", g_iFlagBy[g_iTeam[i]], szHe);
+		} else if (g_iCarry[i] && g_bLoose[g_iTeam[i]]) {
+			set_hudmessage(255, 160, 60, -1.0, 0.80, 0, 0.0, 1.2, 0.0, 0.1, -1);
+			ShowSyncHudMsg(i, g_hudMe, "YOU HAVE THE FLAG - but your own flag is not home^nTouch it to send it home%s", szHe);
 		} else if (g_iCarry[i]) {
 			set_hudmessage(255, 220, 60, -1.0, 0.80, 0, 0.0, 1.2, 0.0, 0.1, -1);
-			ShowSyncHudMsg(i, g_hudMe, "YOU HAVE THE FLAG - run to your own flag^nJump on an enemy's head to jail him%s", szHe);
+			ShowSyncHudMsg(i, g_hudMe, "YOU HAVE THE FLAG - run to your own flag^nJump on an enemy's head to jail him%s%s", get_pcvar_num(g_pThrowFar) ? "^nThrow it: G, or 5 and left click" : "", szHe);
 		} else if (is_intruder(i)) {
 			set_hudmessage(255, 80, 80, -1.0, 0.80, 0, 0.0, 1.2, 0.0, 0.1, -1);
 			ShowSyncHudMsg(i, g_hudMe, "ENEMY SIDE - they can stab you%s", szHe);
@@ -2730,6 +3098,9 @@ public client_command(id) {
 	}
 
 	if (g_iState != ST_OFF) {
+		if (equali(szCmd, "drop") && is_playing(id) && cmdDropFlag(id) == PLUGIN_HANDLED) {
+			return PLUGIN_HANDLED;                      // the drop key throws the flag
+		}
 		if (equali(szCmd, "+hook")) {
 			return PLUGIN_HANDLED;
 		}
@@ -2840,6 +3211,7 @@ public cmdCapture(id) {
 	if (!isUserWatcher(id)) {
 		client_print_color(id, print_team_default, "%s ^4Capture^1: take the enemy flag and bring it to your own flag for ^4+%d^1. Every flag starts a new round.", g_szPrefix, get_pcvar_num(g_pPerFlag));
 		client_print_color(id, print_team_default, "%s On the enemy side you can't stab but they can. Stabbed = jail ^4%d^1s, with the flag ^4%d^1s.", g_szPrefix, get_pcvar_num(g_pJail), get_pcvar_num(g_pJailFlag));
+		if (get_pcvar_num(g_pThrowFar)) client_print_color(id, print_team_default, "%s Throw the flag to a team mate: ^4G^1, or slot ^45 ^1and left click. If an enemy touches it, it goes home.", g_szPrefix);
 		client_print_color(id, print_team_default, "%s Everyone is solid: block and boost. With the flag, jumping on an enemy's head jails him.", g_szPrefix);
 		return PLUGIN_HANDLED;
 	}
